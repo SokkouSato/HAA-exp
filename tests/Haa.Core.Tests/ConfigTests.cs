@@ -1201,6 +1201,141 @@ public static class ConfigTests
                 CleanupDir(stressDir);
             }
         });
+
+        runner.Add("Config.LegacyCombatOptions_MigrateToDecoupledKeysResolveUniqueRelativePathAndStripHidden", () =>
+        {
+            var dir = CreateTempDir();
+            try
+            {
+                // Prepare presets: one unique bare filename inside a subfolder, plus two duplicate filenames in different subfolders.
+                var subA = Path.Combine(dir, "data", "auto_combat", "sub_a");
+                var subB = Path.Combine(dir, "data", "auto_combat", "sub_b");
+                Directory.CreateDirectory(subA);
+                Directory.CreateDirectory(subB);
+                File.WriteAllText(Path.Combine(subA, "unique_team.json"), """{"team":{"LEADER":{"name":"moritaka","id":4}}}""");
+                File.WriteAllText(Path.Combine(subA, "dup.json"), """{"team":{"LEADER":{"name":"moritaka","id":4}}}""");
+                File.WriteAllText(Path.Combine(subB, "dup.json"), """{"team":{"LEADER":{"name":"horkeu","id":10}}}""");
+                File.WriteAllText(Path.Combine(subB, "solo_script.json"), """{"fight":{"action":{"1":[]}}}""");
+
+                var cfg = new HaaConfig();
+                var profile = HaaProfile.CreateDefault();
+                var combatInstanceId = LegacyConfigMigrator.CreateDeterministicInstanceId(profile.Id, "Combat.Entry", 0);
+                var dungeonInstanceId = LegacyConfigMigrator.CreateDeterministicInstanceId(profile.Id, "Dungeon.Entry", 0);
+
+                profile.Tasks.Add(new TaskEntryConfig
+                {
+                    InstanceId = combatInstanceId,
+                    TaskTypeId = "Combat.Entry",
+                    Entry = "Combat.Entry",
+                    DisplayName = "体力作战",
+                    Enabled = true,
+                    Options = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+                    {
+                        ["choose_stage_AP"] = new OptionValue { Value = "金币n3" },
+                        ["json_load"] = new OptionValue { Value = "统一从选择的json文件中自动获取" },
+                        ["select_json"] = new OptionValue
+                        {
+                            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["全部文件名"] = "unique_team.json" }
+                        },
+                        ["select_formation"] = new OptionValue
+                        {
+                            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["编队文件名"] = "stale_form.json" }
+                        },
+                        ["select_combat_list"] = new OptionValue
+                        {
+                            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["战斗列表文件名"] = "stale_script.json" }
+                        },
+                        ["A"] = new OptionValue { Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["Level"] = "invalid" } }
+                    }
+                });
+
+                profile.Tasks.Add(new TaskEntryConfig
+                {
+                    InstanceId = dungeonInstanceId,
+                    TaskTypeId = "Dungeon.Entry",
+                    Entry = "Dungeon.Entry",
+                    DisplayName = "地城作战",
+                    Enabled = true,
+                    Options = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+                    {
+                        ["choose_stage_dungeon"] = new OptionValue { Value = "东京地城" },
+                        ["json_load"] = new OptionValue
+                        {
+                            Value = "自定义选择组合",
+                            Children = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+                            {
+                                ["select_json"] = new OptionValue
+                                {
+                                    Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["全部文件名"] = "inactive_preset.json" }
+                                },
+                                ["select_combat_list"] = new OptionValue
+                                {
+                                    Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["战斗列表文件名"] = "solo_script.json" }
+                                }
+                            }
+                        }
+                    }
+                });
+
+                // Second combat task with ambiguous duplicate bare filename: must NOT guess between sub_a/dup.json and sub_b/dup.json.
+                var dupCombatInstanceId = LegacyConfigMigrator.CreateDeterministicInstanceId(profile.Id, "Combat.Entry", 1);
+                profile.Tasks.Add(new TaskEntryConfig
+                {
+                    InstanceId = dupCombatInstanceId,
+                    TaskTypeId = "Combat.Entry",
+                    Entry = "Combat.Entry",
+                    DisplayName = "体力作战 #2",
+                    Enabled = true,
+                    Options = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+                    {
+                        ["json_load"] = new OptionValue { Value = "统一从选择的json文件中自动获取" },
+                        ["select_json"] = new OptionValue
+                        {
+                            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["全部文件名"] = "dup.json" }
+                        }
+                    }
+                });
+
+                cfg.Profiles.Add(profile);
+                var cfgDir = Path.Combine(dir, "config");
+                Directory.CreateDirectory(cfgDir);
+                File.WriteAllText(Path.Combine(cfgDir, "haa.json"), JsonSerializer.Serialize(cfg, ConfigStore.SerializerOptions));
+
+                using var store = new ConfigStore(dir, doc);
+                var loadedProfile = store.Current.GetActiveProfile();
+
+                var combat = loadedProfile.Tasks.First(t => t.InstanceId == combatInstanceId);
+                Assert.Equal(combatInstanceId, combat.InstanceId);
+                Assert.Equal("金币n3", combat.Options["choose_stage_AP"].Value);
+                Assert.Equal("sub_a/unique_team.json", combat.Options[OptionCompiler.CombatPresetOptionKey].Value);
+                Assert.False(combat.Options.ContainsKey(OptionCompiler.CombatScriptOptionKey),
+                    "Inactive select_combat_list under unified json_load must not migrate.");
+                foreach (var hiddenKey in doc.GetTaskCapabilities("Combat.Entry").EffectiveReplacedHiddenOptions)
+                    Assert.False(combat.Options.ContainsKey(hiddenKey), $"Hidden key '{hiddenKey}' must be stripped.");
+
+                var dungeon = loadedProfile.Tasks.First(t => t.InstanceId == dungeonInstanceId);
+                Assert.Equal(dungeonInstanceId, dungeon.InstanceId);
+                Assert.Equal("东京地城", dungeon.Options["choose_stage_dungeon"].Value);
+                Assert.False(dungeon.Options.ContainsKey(OptionCompiler.CombatPresetOptionKey),
+                    "Inactive select_json under custom json_load must not migrate.");
+                Assert.Equal("sub_b/solo_script.json", dungeon.Options[OptionCompiler.CombatScriptOptionKey].Value);
+                foreach (var hiddenKey in doc.GetTaskCapabilities("Dungeon.Entry").EffectiveReplacedHiddenOptions)
+                    Assert.False(dungeon.Options.ContainsKey(hiddenKey), $"Hidden key '{hiddenKey}' must be stripped.");
+
+                var dupCombat = loadedProfile.Tasks.First(t => t.InstanceId == dupCombatInstanceId);
+                Assert.Equal("dup.json", dupCombat.Options[OptionCompiler.CombatPresetOptionKey].Value);
+
+                // Re-running normalization is strictly idempotent.
+                var snapshotBefore = JsonSerializer.Serialize(loadedProfile, ConfigStore.SerializerOptions);
+                LegacyConfigMigrator.EnsureProfileTasksMatchInterface(loadedProfile, doc, appRoot: dir);
+                var snapshotAfter = JsonSerializer.Serialize(loadedProfile, ConfigStore.SerializerOptions);
+                Assert.Equal(snapshotBefore, snapshotAfter);
+            }
+            finally
+            {
+                CleanupDir(dir);
+            }
+        });
     }
 
     private sealed class FakeRunnerSession : IMaaSession

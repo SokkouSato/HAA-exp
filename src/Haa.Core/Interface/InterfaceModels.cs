@@ -85,7 +85,9 @@ public sealed record TaskCapabilitySpec(
     string? CombatScriptTargetNode = null,
     string? TeamOption = null,
     IReadOnlySet<string>? ReplacedHiddenOptions = null,
-    IReadOnlySet<string>? AdvancedOptions = null)
+    IReadOnlySet<string>? AdvancedOptions = null,
+    string? FormationTargetNode = null,
+    string? SupportTargetNode = null)
 {
     public static readonly IReadOnlySet<string> EmptyOptionSet =
         new HashSet<string>(StringComparer.Ordinal);
@@ -98,7 +100,9 @@ public sealed record TaskCapabilitySpec(
         CombatScriptTargetNode: null,
         TeamOption: null,
         ReplacedHiddenOptions: EmptyOptionSet,
-        AdvancedOptions: EmptyOptionSet);
+        AdvancedOptions: EmptyOptionSet,
+        FormationTargetNode: null,
+        SupportTargetNode: null);
 
     public IReadOnlySet<string> EffectiveReplacedHiddenOptions => ReplacedHiddenOptions ?? EmptyOptionSet;
     public IReadOnlySet<string> EffectiveAdvancedOptions => AdvancedOptions ?? EmptyOptionSet;

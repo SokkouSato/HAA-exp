@@ -619,8 +619,14 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         vm.TaskQueue.SelectTask(combat);
         Assert.True(vm.TaskQueue.IsCombatTaskSelected);
         vm.TaskQueue.SelectedCombatPresetFile = "masakado_farm.json";
-        Assert.Equal("统一从选择的json文件中自动获取", combat.Model.Options["json_load"].Value);
-        Assert.Equal("masakado_farm.json", combat.Model.Options["select_json"].Inputs!["全部文件名"]);
+        Assert.Equal("masakado_farm.json", combat.Model.Options[OptionCompiler.CombatPresetOptionKey].Value);
+        Assert.False(combat.Model.Options.ContainsKey("json_load"));
+        Assert.False(combat.Model.Options.ContainsKey("select_json"));
+
+        var compiledPresetOnly = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
 
         // SwipesPerTab (0..10) maps cleanly to MaxPagesPerTab (1..11)
         vm.Copilot.SwipesPerTab = 0;
@@ -628,14 +634,26 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         vm.Copilot.SwipesPerTab = 4;
         Assert.Equal(5, vm.Copilot.MaxPagesPerTab);
 
-        // Combat script selector overrides Global.AutoCombat cleanly
+        // Combat script selector overrides Global.AutoCombat cleanly while keeping preset formation/support
         vm.TaskQueue.SelectedCombatScript = "__official__";
         var compiledOfficial = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.Equal("masakado_farm.json", compiledOfficial.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
         Assert.Equal("", compiledOfficial.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
 
         vm.TaskQueue.SelectedCombatScript = "masakado_farm.json";
         var compiledScript = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
         Assert.Equal("masakado_farm.json", compiledScript.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+
+        // Clearing both dropdowns removes dedicated keys and emits zero preset/script overrides
+        vm.TaskQueue.SelectedCombatPresetFile = "";
+        vm.TaskQueue.SelectedCombatScript = "";
+        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatPresetOptionKey));
+        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatScriptOptionKey));
+        Assert.False(combat.Model.Options.ContainsKey("json_load"));
+        var compiledCleared = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.True(compiledCleared.PipelineOverride["Global.AutoCombat.SelectSupport"] is null);
+        Assert.True(compiledCleared.PipelineOverride["Global.AutoCombat.Formation"] is null);
+        Assert.True(compiledCleared.PipelineOverride["Global.AutoCombat"] is null);
     }
     finally { Cleanup(dir); }
 });
@@ -1922,6 +1940,8 @@ testRunner.Add("Module33.TaskCapabilities_ExampleEntryDrivesTaskQueueViewModelWi
             },
             "Example.Entry": {
               "supportsFormation": true,
+              "formationTargetNode": "Example.Formation",
+              "supportTargetNode": "Example.SelectSupport",
               "supportsCombatScript": true,
               "combatScriptTargetNode": "Example.AutoCombat",
               "teamOption": "select_team",
@@ -1998,15 +2018,20 @@ testRunner.Add("Module33.TaskCapabilities_ExampleEntryDrivesTaskQueueViewModelWi
         Assert.True(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "example_adv_opt"));
         Assert.False(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "legacy_hidden_opt"));
 
-        // Selecting preset & combat script on Example.Entry writes options and compiles to Example.AutoCombat
+        // Selecting preset & combat script on Example.Entry writes decoupled keys and compiles to Example.* target nodes
         vm.TaskQueue.SelectedCombatPresetFile = "example_team.json";
-        Assert.Equal("统一从选择的json文件中自动获取", exampleTask.Model.Options["json_load"].Value);
-        Assert.Equal("example_team.json", exampleTask.Model.Options["select_json"].Inputs!["全部文件名"]);
+        Assert.Equal("example_team.json", exampleTask.Model.Options[OptionCompiler.CombatPresetOptionKey].Value);
+        Assert.False(exampleTask.Model.Options.ContainsKey("json_load"));
+        Assert.False(exampleTask.Model.Options.ContainsKey("select_json"));
 
         vm.TaskQueue.SelectedCombatScript = "example_team.json";
-        Assert.Equal("example_team.json", exampleTask.Model.Options["haa_combat_script"].Value);
+        Assert.Equal("example_team.json", exampleTask.Model.Options[OptionCompiler.CombatScriptOptionKey].Value);
 
         var compiled = OptionCompiler.CompileTaskOverride(customDoc, "Example.Entry", exampleTask.Model.Options);
+        Assert.Equal("example_team.json",
+            compiled.PipelineOverride["Example.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("example_team.json",
+            compiled.PipelineOverride["Example.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
         Assert.Equal("example_team.json",
             compiled.PipelineOverride["Example.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
 
@@ -3332,6 +3357,71 @@ testRunner.Add("OptionField.SanitizesMiddleDots_CompactNumericGrid_AndCustomStag
         var dailyField = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "custom_stage_AP");
         Assert.True(dailyField.IsNested);
         Assert.Equal("输入副本或关卡名称关键词", dailyField.InputItems[0].Placeholder);
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.Add("CombatPreset.DuplicateSubfolderNamesUseRelativePathAndClearingNeverResurrectsLegacy", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var subA = Path.Combine(dir, "data", "auto_combat", "event_a");
+        var subB = Path.Combine(dir, "data", "auto_combat", "event_b");
+        Directory.CreateDirectory(subA);
+        Directory.CreateDirectory(subB);
+        File.WriteAllText(Path.Combine(subA, "boss.json"),
+            """{"team":{"LEADER":{"name":"moritaka","id":4}},"fight":{"action":{"1":[]}}}""");
+        File.WriteAllText(Path.Combine(subB, "boss.json"),
+            """{"team":{"LEADER":{"name":"horkeu","id":10}},"fight":{"action":{"1":[],"2":[]}}}""");
+
+        vm.TaskQueue.RefreshCombatPresetChoices();
+
+        var presetA = vm.TaskQueue.CombatPresetChoices.FirstOrDefault(c => c.Key == "event_a/boss.json");
+        var presetB = vm.TaskQueue.CombatPresetChoices.FirstOrDefault(c => c.Key == "event_b/boss.json");
+        Assert.NotNull(presetA);
+        Assert.NotNull(presetB);
+        Assert.Contains("event_a", presetA!.Label);
+        Assert.Contains("event_b", presetB!.Label);
+
+        var scriptA = vm.TaskQueue.CombatScriptChoices.FirstOrDefault(c => c.Key == "event_a/boss.json");
+        var scriptB = vm.TaskQueue.CombatScriptChoices.FirstOrDefault(c => c.Key == "event_b/boss.json");
+        Assert.NotNull(scriptA);
+        Assert.NotNull(scriptB);
+        Assert.Contains("event_a", scriptA!.Label);
+        Assert.Contains("event_b", scriptB!.Label);
+
+        var combat = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Combat.Entry");
+        var reward = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Reward.Entry");
+        vm.TaskQueue.SelectTask(combat);
+
+        // Inject stale hidden legacy keys before selecting/clearing to verify they are stripped and never resurrected.
+        combat.Model.Options["json_load"] = new OptionValue { Value = "自定义选择组合" };
+        combat.Model.Options["select_combat_list"] = new OptionValue
+        {
+            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["战斗列表文件名"] = "stale_legacy.json" }
+        };
+
+        vm.TaskQueue.SelectedCombatPresetFile = "event_a/boss.json";
+        vm.TaskQueue.SelectedCombatScript = "event_b/boss.json";
+        Assert.Equal("event_a/boss.json", combat.Model.Options[OptionCompiler.CombatPresetOptionKey].Value);
+        Assert.Equal("event_b/boss.json", combat.Model.Options[OptionCompiler.CombatScriptOptionKey].Value);
+        Assert.False(combat.Model.Options.ContainsKey("json_load"));
+        Assert.False(combat.Model.Options.ContainsKey("select_combat_list"));
+
+        // Clearing script and switching tasks back must not resurrect stale select_combat_list.
+        combat.Model.Options["select_combat_list"] = new OptionValue
+        {
+            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["战斗列表文件名"] = "stale_legacy.json" }
+        };
+        vm.TaskQueue.SelectedCombatScript = "";
+        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatScriptOptionKey));
+        Assert.False(combat.Model.Options.ContainsKey("select_combat_list"));
+
+        vm.TaskQueue.SelectTask(reward);
+        vm.TaskQueue.SelectTask(combat);
+        Assert.Equal("event_a/boss.json", vm.TaskQueue.SelectedCombatPresetFile);
+        Assert.Equal("", vm.TaskQueue.SelectedCombatScript);
     }
     finally { Cleanup(dir); }
 });
