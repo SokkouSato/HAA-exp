@@ -188,6 +188,10 @@
         },
         "next": [
             "CheckWeeklyMissions.Stop"
+        ],
+        "on_error": [
+            "[JumpBack]Global.Entry",
+            "CheckWeeklyMissions.Stop"
         ]
     }
 }

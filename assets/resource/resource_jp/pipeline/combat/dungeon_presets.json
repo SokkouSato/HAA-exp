@@ -1,4 +1,31 @@
 {
+    "Dungeon.Babylon24.Choice": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "バビロン.*24"
+                ]
+            }
+        }
+    },
+    "Dungeon.Babylon24.Explore": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "^探索$"
+                ]
+            }
+        }
+    },
+    "Dungeon.Babylon24.Episode": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "ランク経験値の登[竜龍]門\\s*[/／]\\s*上級"
+                ]
+            }
+        }
+    },
     "Dungeon.Woods.Life.Choice": {
         "recognition": {
             "param": {

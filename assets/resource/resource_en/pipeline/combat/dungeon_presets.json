@@ -1,9 +1,29 @@
 {
+    "Dungeon.Babylon24.Choice": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "Babylon.*24",
+                    "バビロン.*24"
+                ]
+            }
+        }
+    },
     "Dungeon.Babylon24.Explore": {
         "recognition": {
             "param": {
                 "expected": [
                     "^Exploration$"
+                ]
+            }
+        }
+    },
+    "Dungeon.Babylon24.Episode": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "ランク経験値の登[竜龍]門\\s*[/／]\\s*上[级級]",
+                    "Rank\\s*EXP"
                 ]
             }
         }
