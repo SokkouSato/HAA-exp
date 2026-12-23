@@ -172,6 +172,7 @@ public sealed class TaskRunner : IDisposable
     private readonly LogCompactor _logCompactor = new();
 
     private readonly object _stateLock = new();
+    private readonly SemaphoreSlim _sessionGate = new(1, 1);
     private readonly object _logLock = new();
     private readonly object _chainLock = new();
     private readonly HashSet<string> _visitedChainProfileIds = new(StringComparer.OrdinalIgnoreCase);
@@ -291,11 +292,14 @@ public sealed class TaskRunner : IDisposable
         IAgentProcessHandle? agentProc = null;
         IMaaSession? session = null;
         TaskRunOutcome? outcome = null;
+        var gateAcquired = false;
         var shouldExecuteExitAction = false;
         var exitActionRunSucceeded = false;
 
         try
         {
+            await _sessionGate.WaitAsync(runCts.Token).ConfigureAwait(false);
+            gateAcquired = true;
             outcome = await ExecuteRunBodyAsync().ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -317,45 +321,63 @@ public sealed class TaskRunner : IDisposable
                 startupRecorded = true;
             }
 
-            // Non-blocking teardown off the UI thread. Native controller destruction can wait for an in-flight
-            // device connection (several seconds), so Stop() only waits a bounded moment and lets cleanup finish
-            // in the background instead of leaving the UI stuck in "stopping".
-            var stopStartTs = Stopwatch.GetTimestamp();
-            var teardown = Task.Run(async () =>
+            // Off-UI-thread teardown: keep RunnerPhase.Stopping active and hold _sessionGate until
+            // native session disposal and agent process cleanup fully complete so back-to-back runs
+            // never overlap native device handles or agent cleanup.
+            var activeAgentProc = Volatile.Read(ref agentProc);
+            var hasTeardownWork = session is not null || activeAgentProc is not null;
+            if (hasTeardownWork)
             {
-                try
+                bool enteredStopping;
+                lock (_stateLock)
                 {
-                    if (session is not null)
-                    {
-                        try { session.DisconnectAgent(); } catch { }
-                    }
-                    var activeAgentProc = Volatile.Read(ref agentProc);
-                    if (activeAgentProc is not null)
-                    {
-                        var exited = await activeAgentProc.WaitForExitAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(false);
-                        if (!exited)
-                            activeAgentProc.KillTree();
-                        activeAgentProc.Dispose();
-                    }
-                    if (session is not null)
-                    {
-                        session.TaskerEvent -= OnTaskerEvent;
-                        session.Dispose();
-                    }
+                    enteredStopping = _phase != RunnerPhase.Stopping;
+                    _phase = RunnerPhase.Stopping;
+                    _activeSession = null;
+                    _activeAgentProc = null;
                 }
-                catch
+                if (enteredStopping)
+                    PhaseChanged?.Invoke(RunnerPhase.Stopping);
+            }
+
+            var stopStartTs = Stopwatch.GetTimestamp();
+            var teardown = hasTeardownWork
+                ? Task.Run(async () =>
                 {
-                    // Best-effort cleanup only.
-                }
-            });
-            await Task.WhenAny(teardown, Task.Delay(TimeSpan.FromMilliseconds(2500))).ConfigureAwait(false);
+                    try
+                    {
+                        if (session is not null)
+                        {
+                            try { session.DisconnectAgent(); } catch { }
+                        }
+                        if (activeAgentProc is not null)
+                        {
+                            var exited = await activeAgentProc.WaitForExitAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(false);
+                            if (!exited)
+                                activeAgentProc.KillTree();
+                            activeAgentProc.Dispose();
+                        }
+                        if (session is not null)
+                        {
+                            session.TaskerEvent -= OnTaskerEvent;
+                            session.Dispose();
+                        }
+                    }
+                    catch
+                    {
+                        // Best-effort cleanup only.
+                    }
+                })
+                : Task.CompletedTask;
+
+            await teardown.ConfigureAwait(false);
             if (session is not null)
                 session.StageTimingRecorded -= OnSessionStageTiming;
 
-            var stopDetail = session is null && Volatile.Read(ref agentProc) is null
+            var stopDetail = !hasTeardownWork
                 ? "no_session"
-                : teardown.IsCompleted ? "clean" : "timeout";
-            RecordStage(new StageTimingRecord(runId, "stop", GetElapsedMs(stopStartTs), teardown.IsCompleted, stopDetail));
+                : teardown.IsCompletedSuccessfully ? "clean" : "timeout";
+            RecordStage(new StageTimingRecord(runId, "stop", GetElapsedMs(stopStartTs), teardown.IsCompletedSuccessfully, stopDetail));
 
             RecordStage(new StageTimingRecord(
                 runId,
@@ -372,6 +394,8 @@ public sealed class TaskRunner : IDisposable
                 _runCts = null;
                 _phase = RunnerPhase.Idle;
             }
+            if (gateAcquired)
+                _sessionGate.Release();
             PhaseChanged?.Invoke(RunnerPhase.Idle);
         }
 

@@ -964,7 +964,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="当前方案" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding ActiveProfile, Mode=TwoWay}" DisplayMemberPath="Name" Width="220" HorizontalAlignment="Left" />
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding ActiveProfile, Mode=TwoWay}" IsEnabled="{Binding CanEditProfiles}" DisplayMemberPath="Name" Width="220" HorizontalAlignment="Left" />
                         </Grid>
                         <StackPanel Orientation="Horizontal">
                             <Button Content="新建方案" Command="{Binding CreateProfileCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,8,0" />

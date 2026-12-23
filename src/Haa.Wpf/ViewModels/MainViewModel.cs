@@ -40,9 +40,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly ICharacterCatalogService _characterCatalog;
     private readonly IMaaConnectOptionsBuilder _connectOptionsBuilder;
     private readonly DeviceConnectionReadModel _connectionReadModel;
+    private readonly object _pendingScheduleLock = new();
+    private PendingScheduledRun? _pendingScheduledRun;
     private int _postStartupTasksStarted;
     private int _startupAutoRunTriggered;
+    private int _disposed;
     private CopilotViewModel? _copilot;
+
+    private sealed record PendingScheduledRun(
+        int? SlotIndex,
+        ScheduleSlotConfig? Slot,
+        string? LogMessage);
 
     public event Action? BringToFrontRequested;
     public event Action? TrayPreferencesChanged;
@@ -158,7 +166,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             onAccentColorChanged: accent => _applyAccentColor?.Invoke(accent),
             scheduledTaskCommandRunner: scheduledTaskCommandRunner,
             exePathProvider: exePathProvider,
-            retentionPolicy: _retentionPolicy);
+            retentionPolicy: _retentionPolicy,
+            isRunnerBusy: () => _runner.IsBusy);
         Settings.Profiles.CollectionChanged += (_, _) => TaskQueue.PostAction.RefreshProfiles();
 
         _runner.PhaseChanged += OnRunnerPhaseChanged;
@@ -422,6 +431,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void OnRunnerPhaseChanged(RunnerPhase phase)
     {
         UpdateSleepInhibition(phase != RunnerPhase.Idle);
+        Settings.NotifyRunnerBusyChanged();
+        if (phase == RunnerPhase.Idle)
+            ScheduleDrainPendingRun();
     }
 
     private void UpdateSleepInhibition(bool running)
@@ -594,8 +606,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void DispatchScheduledRun(int? slotIndex, ScheduleSlotConfig? slot, string? logMessage)
     {
-        _dispatcher.BeginInvoke(async () =>
+        _dispatcher.BeginInvoke(() => _ = DispatchScheduledRunOnUiThreadAsync(slotIndex, slot, logMessage));
+    }
+
+    internal async Task DispatchScheduledRunOnUiThreadAsync(int? slotIndex, ScheduleSlotConfig? slot, string? logMessage)
+    {
+        try
         {
+            if (Volatile.Read(ref _disposed) != 0)
+                return;
+
             if (!string.IsNullOrWhiteSpace(logMessage))
                 TaskQueue.AppendLogOnUiThread(new HaaLogEntry(_schedulerClock(), LogLevel.Info, "Schedule", logMessage));
 
@@ -606,24 +626,100 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (sched.ForceStart && sched.ShowWindowBeforeForceStart)
                 BringToFrontRequested?.Invoke();
 
-            if (TaskQueue.IsRunning)
+            if (_runner.IsBusy || TaskQueue.IsRunning)
             {
-                if (!sched.ForceStart) return;
+                if (!sched.ForceStart)
+                    return;
+
+                lock (_pendingScheduleLock)
+                    _pendingScheduledRun = new PendingScheduledRun(slotIndex, slot, logMessage);
+
                 _runner.Stop();
-                for (int i = 0; i < 40 && TaskQueue.IsRunning; i++)
-                    await Task.Delay(200);
+
+                // Handle the race where the runner transitioned to Idle right before _pendingScheduledRun was stored.
+                if (!_runner.IsBusy && !TaskQueue.IsRunning)
+                    await DrainPendingScheduledRunOnUiThreadAsync();
+                return;
             }
 
-            if (sched.UseCustomProfilePerSlot && slot is not null && !string.IsNullOrWhiteSpace(slot.ProfileId))
+            await ExecuteScheduledRunNowOnUiThreadAsync(slot);
+        }
+        catch (Exception ex)
+        {
+            LogScheduledDispatchError(ex);
+        }
+    }
+
+    private void ScheduleDrainPendingRun()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        lock (_pendingScheduleLock)
+        {
+            if (_pendingScheduledRun is null)
+                return;
+        }
+
+        _dispatcher.BeginInvoke(() => _ = DrainPendingScheduledRunOnUiThreadAsync());
+    }
+
+    private async Task DrainPendingScheduledRunOnUiThreadAsync()
+    {
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                return;
+
+            if (_runner.IsBusy || TaskQueue.IsRunning)
+                return;
+
+            PendingScheduledRun? pending;
+            lock (_pendingScheduleLock)
             {
-                var target = Settings.Profiles.FirstOrDefault(p => string.Equals(p.Id, slot.ProfileId, StringComparison.OrdinalIgnoreCase));
-                if (target is not null && !ReferenceEquals(Settings.ActiveProfile, target))
-                    Settings.ActiveProfile = target;
+                pending = _pendingScheduledRun;
+                _pendingScheduledRun = null;
             }
 
-            if (!TaskQueue.IsRunning)
-                await TaskQueue.LinkStartOrStopAsync();
-        });
+            if (pending is null)
+                return;
+
+            await ExecuteScheduledRunNowOnUiThreadAsync(pending.Slot);
+        }
+        catch (Exception ex)
+        {
+            LogScheduledDispatchError(ex);
+        }
+    }
+
+    private async Task ExecuteScheduledRunNowOnUiThreadAsync(ScheduleSlotConfig? slot)
+    {
+        var sched = _configStore.Current.Schedule;
+        if (sched.UseCustomProfilePerSlot && slot is not null && !string.IsNullOrWhiteSpace(slot.ProfileId))
+        {
+            var target = Settings.Profiles.FirstOrDefault(p => string.Equals(p.Id, slot.ProfileId, StringComparison.OrdinalIgnoreCase));
+            if (target is not null && !ReferenceEquals(Settings.ActiveProfile, target))
+                Settings.ActiveProfile = target;
+        }
+
+        if (!_runner.IsBusy && !TaskQueue.IsRunning)
+            await TaskQueue.LinkStartOrStopAsync();
+    }
+
+    private void LogScheduledDispatchError(Exception ex)
+    {
+        DateTime ts;
+        try { ts = _schedulerClock(); }
+        catch { ts = DateTime.Now; }
+
+        try
+        {
+            TaskQueue.AppendLogOnUiThread(new HaaLogEntry(ts, LogLevel.Error, "Schedule", $"定时任务调度异常：{ex.Message}"));
+        }
+        catch
+        {
+            // Never let logging failures propagate out of fault-isolated scheduled dispatch.
+        }
     }
 
     public async Task<bool> SwitchAndRunProfileAsync(string targetProfileId, CancellationToken ct = default)
@@ -748,6 +844,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        Interlocked.Exchange(ref _disposed, 1);
+        lock (_pendingScheduleLock)
+            _pendingScheduledRun = null;
         _configStore.SaveFailed -= OnConfigSaveFailed;
         _configStore.Saved -= OnConfigSaved;
         _scheduler.SlotTriggered -= OnScheduledSlotTriggered;

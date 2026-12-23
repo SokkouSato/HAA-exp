@@ -32,6 +32,7 @@ public sealed class NativeMaaSession : IMaaSession
     private nint _controller;
     private nint _tasker;
     private nint _agentClient;
+    private Task<bool>? _activeAgentConnectTask;
     private bool _controllerBound;
     private bool _controllerSinkRegistered;
     private long _taskerSinkId;
@@ -289,36 +290,70 @@ public sealed class NativeMaaSession : IMaaSession
 
     public async Task<bool> ConnectAgentAsync(TimeSpan timeout, CancellationToken ct = default)
     {
-        ThrowIfDisposed();
-        nint client;
-        lock (_handleLock)
-            client = _agentClient;
-
-        if (client == nint.Zero)
-            throw new InvalidOperationException("AgentClient not prepared.");
-
         var startTs = Stopwatch.GetTimestamp();
         var ok = false;
         try
         {
-            MaaNative.MaaAgentClientSetTimeout(client, (long)Math.Max(1000, timeout.TotalMilliseconds));
-
-            // Run native blocking connect on threadpool with cancellation/timeout guard.
-            var connectTask = Task.Run(() => MaaNative.MaaAgentClientConnect(client) != 0);
-            var completed = await Task.WhenAny(connectTask, Task.Delay(timeout + TimeSpan.FromSeconds(2), ct));
-            if (completed != connectTask)
-            {
-                try { MaaNative.MaaAgentClientDisconnect(client); } catch { }
-                ct.ThrowIfCancellationRequested();
-                return false;
-            }
-
-            ok = await connectTask;
+            ok = await ConnectAgentCoreAsync(
+                timeout,
+                ct,
+                setTimeout: (client, ms) => MaaNative.MaaAgentClientSetTimeout(client, ms),
+                connect: client => MaaNative.MaaAgentClientConnect(client) != 0,
+                disconnect: client => MaaNative.MaaAgentClientDisconnect(client)).ConfigureAwait(false);
             return ok;
         }
         finally
         {
             RecordStageTiming("startup", startTs, ok, "connect_agent");
+        }
+    }
+
+    internal async Task<bool> ConnectAgentCoreAsync(
+        TimeSpan timeout,
+        CancellationToken ct,
+        Action<nint, long> setTimeout,
+        Func<nint, bool> connect,
+        Action<nint> disconnect,
+        TimeSpan? timeoutBuffer = null)
+    {
+        nint client;
+        Task<bool> connectTask;
+        lock (_handleLock)
+        {
+            ThrowIfDisposed();
+            client = _agentClient;
+            if (client == nint.Zero)
+                throw new InvalidOperationException("AgentClient not prepared.");
+
+            setTimeout(client, (long)Math.Max(1000, timeout.TotalMilliseconds));
+            connectTask = Task.Run(() => connect(client));
+            _activeAgentConnectTask = connectTask;
+        }
+
+        try
+        {
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var effectiveWait = timeout + (timeoutBuffer ?? TimeSpan.FromSeconds(2));
+            var delayTask = Task.Delay(effectiveWait, delayCts.Token);
+            var completed = await Task.WhenAny(connectTask, delayTask).ConfigureAwait(false);
+            if (completed != connectTask)
+            {
+                try { disconnect(client); } catch { }
+                try { await connectTask.ConfigureAwait(false); } catch { }
+                ct.ThrowIfCancellationRequested();
+                return false;
+            }
+
+            delayCts.Cancel();
+            return await connectTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_handleLock)
+            {
+                if (ReferenceEquals(_activeAgentConnectTask, connectTask))
+                    _activeAgentConnectTask = null;
+            }
         }
     }
 
@@ -639,18 +674,55 @@ public sealed class NativeMaaSession : IMaaSession
 
     private void DestroyAgentClient()
     {
+        if (_ownsNativeHandles)
+        {
+            DestroyAgentClientCore(
+                disconnect: client => MaaNative.MaaAgentClientDisconnect(client),
+                destroy: client => MaaNative.MaaAgentClientDestroy(client));
+        }
+        else
+        {
+            DestroyAgentClientCore(
+                disconnect: static _ => { },
+                destroy: static _ => { });
+        }
+    }
+
+    internal void DestroyAgentClientCore(Action<nint> disconnect, Action<nint> destroy)
+    {
         nint client;
+        Task<bool>? connectTask;
         lock (_handleLock)
         {
             client = _agentClient;
             _agentClient = nint.Zero;
+            connectTask = _activeAgentConnectTask;
             _controllerSinkRegistered = false;
         }
-        if (_ownsNativeHandles && client != nint.Zero)
+        if (client != nint.Zero)
         {
-            try { MaaNative.MaaAgentClientDisconnect(client); } catch { }
-            MaaNative.MaaAgentClientDestroy(client);
+            try { disconnect(client); } catch { }
+            if (connectTask is not null && !connectTask.IsCompleted)
+            {
+                try { connectTask.GetAwaiter().GetResult(); } catch { }
+            }
+            lock (_handleLock)
+            {
+                if (ReferenceEquals(_activeAgentConnectTask, connectTask))
+                    _activeAgentConnectTask = null;
+            }
+            destroy(client);
         }
+    }
+
+    internal static NativeMaaSession CreateForAgentSyncTest(nint fakeAgentClient)
+    {
+        var session = (NativeMaaSession)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(NativeMaaSession));
+        typeof(NativeMaaSession).GetField("_handleLock", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(session, new object());
+        typeof(NativeMaaSession).GetField("_agentClient", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(session, fakeAgentClient);
+        return session;
     }
 
     private void ThrowIfDisposed()

@@ -548,16 +548,16 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
         SelectTaskCommand = new RelayCommand<TaskItemViewModel>(SelectTask);
         SelectPostActionCommand = new RelayCommand(SelectPostAction);
-        AddTaskCommand = new RelayCommand<InterfaceTaskConfig>(AddTaskFromTemplate);
-        DuplicateTaskCommand = new RelayCommand<TaskItemViewModel>(DuplicateTask);
-        RenameTaskCommand = new RelayCommand<TaskItemViewModel>(RenameTask);
-        DeleteTaskCommand = new RelayCommand<TaskItemViewModel>(DeleteTask);
-        MoveTaskUpCommand = new RelayCommand<TaskItemViewModel>(t => MoveTask(t, -1));
-        MoveTaskDownCommand = new RelayCommand<TaskItemViewModel>(t => MoveTask(t, +1));
+        AddTaskCommand = new RelayCommand<InterfaceTaskConfig>(AddTaskFromTemplate, _ => !IsRunning);
+        DuplicateTaskCommand = new RelayCommand<TaskItemViewModel>(DuplicateTask, _ => !IsRunning);
+        RenameTaskCommand = new RelayCommand<TaskItemViewModel>(RenameTask, _ => !IsRunning);
+        DeleteTaskCommand = new RelayCommand<TaskItemViewModel>(DeleteTask, _ => !IsRunning);
+        MoveTaskUpCommand = new RelayCommand<TaskItemViewModel>(t => MoveTask(t, -1), _ => !IsRunning);
+        MoveTaskDownCommand = new RelayCommand<TaskItemViewModel>(t => MoveTask(t, +1), _ => !IsRunning);
         RunSingleTaskCommand = new RelayCommand<TaskItemViewModel>(t => _ = RunSubsetAsync(t, fromHere: false), _ => !IsRunning);
         RunFromHereCommand = new RelayCommand<TaskItemViewModel>(t => _ = RunSubsetAsync(t, fromHere: true), _ => !IsRunning);
-        SelectAllCommand = new RelayCommand(() => SetAllEnabled(true));
-        ClearSelectionCommand = new RelayCommand(ClearOrInverseSelection);
+        SelectAllCommand = new RelayCommand(() => SetAllEnabled(true), () => !IsRunning);
+        ClearSelectionCommand = new RelayCommand(ClearOrInverseSelection, () => !IsRunning);
         LinkStartOrStopCommand = new RelayCommand(() => _ = LinkStartOrStopAsync());
         CopyLogsCommand = new RelayCommand(CopyLogs);
         ClearLogsCommand = new RelayCommand(ClearLogs);
@@ -1227,7 +1227,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void AddTaskFromTemplate(InterfaceTaskConfig? template)
     {
-        if (template is null) return;
+        if (IsRunning || template is null) return;
         var entry = new TaskEntryConfig
         {
             InstanceId = TaskEntryConfig.CreateInstanceId(),
@@ -1250,7 +1250,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void DuplicateTask(TaskItemViewModel? item)
     {
-        if (item is null) return;
+        if (IsRunning || item is null) return;
         var baseName = string.IsNullOrWhiteSpace(item.DisplayName) ? item.Name : item.DisplayName;
         var clone = new TaskEntryConfig
         {
@@ -1278,7 +1278,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void RenameTask(TaskItemViewModel? item)
     {
-        if (item is null) return;
+        if (IsRunning || item is null) return;
         var newName = _dialogs.PromptText("重命名任务", "请输入新的任务名称：", item.DisplayName);
         if (string.IsNullOrWhiteSpace(newName)) return;
         item.DisplayName = newName.Trim();
@@ -1288,7 +1288,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void DeleteTask(TaskItemViewModel? item)
     {
-        if (item is null) return;
+        if (IsRunning || item is null) return;
         var idx = FindTaskIndexByInstanceId(item.InstanceId);
         if (idx < 0) return;
 
@@ -1305,7 +1305,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void MoveTask(TaskItemViewModel? item, int delta)
     {
-        if (item is null) return;
+        if (IsRunning || item is null) return;
         var oldIdx = FindTaskIndexByInstanceId(item.InstanceId);
         var newIdx = oldIdx + delta;
         if (oldIdx < 0 || newIdx < 0 || newIdx >= Tasks.Count) return;
@@ -1316,6 +1316,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void ClearOrInverseSelection()
     {
+        if (IsRunning) return;
         if (_configStore.Current.Ui.InverseInsteadOfClear)
         {
             foreach (var t in Tasks)
@@ -1331,6 +1332,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void SetAllEnabled(bool enabled)
     {
+        if (IsRunning) return;
         foreach (var t in Tasks)
             t.IsEnabled = enabled;
         OnPropertyChanged(nameof(SelectAllState));
@@ -1483,8 +1485,16 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
             OnPropertyChanged(nameof(IsRunning));
             OnPropertyChanged(nameof(ShowTaskHoverActions));
             OnPropertyChanged(nameof(StartButtonText));
+            AddTaskCommand.RaiseCanExecuteChanged();
+            DuplicateTaskCommand.RaiseCanExecuteChanged();
+            RenameTaskCommand.RaiseCanExecuteChanged();
+            DeleteTaskCommand.RaiseCanExecuteChanged();
+            MoveTaskUpCommand.RaiseCanExecuteChanged();
+            MoveTaskDownCommand.RaiseCanExecuteChanged();
             RunSingleTaskCommand.RaiseCanExecuteChanged();
             RunFromHereCommand.RaiseCanExecuteChanged();
+            SelectAllCommand.RaiseCanExecuteChanged();
+            ClearSelectionCommand.RaiseCanExecuteChanged();
         });
     }
 
