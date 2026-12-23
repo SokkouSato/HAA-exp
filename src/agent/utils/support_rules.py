@@ -9,6 +9,10 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+MAX_EXPRESSION_LENGTH: int = 4096
+MAX_RECURSION_DEPTH: int = 64
+MAX_REGEX_PATTERN_LENGTH: int = 128
+
 try:
     import re._parser as _re_parser
 except ImportError:  # pragma: no cover - Python < 3.11 fallback
@@ -18,8 +22,6 @@ try:
     import re2 as _re2  # type: ignore[import-not-found]
 except ImportError:
     _re2 = None
-
-MAX_REGEX_PATTERN_LENGTH: int = 128
 
 _RE_REPEAT_OPS = frozenset(
     op for op in (
@@ -267,8 +269,19 @@ def _validate_call_node(node: ast.Call) -> str:
 
 
 def _parse_score_ast(expression: str) -> ast.Expression:
+    stripped = str(expression or "").strip()
+    if len(stripped) > MAX_EXPRESSION_LENGTH:
+        raise ValueError(f"公式长度超过上限（最多 {MAX_EXPRESSION_LENGTH} 个字符）")
     # Normalize embedded newlines/tabs to spaces so whitespace handling matches C# SkipWs().
-    normalized = re.sub(r"\s+", " ", expression).strip()
+    normalized = re.sub(r"\s+", " ", stripped)
+    paren_depth = 0
+    for ch in normalized:
+        if ch == "(":
+            paren_depth += 1
+            if 1 + paren_depth > MAX_RECURSION_DEPTH:
+                raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+        elif ch == ")":
+            paren_depth = max(0, paren_depth - 1)
     if re.search(r",\s*\)", normalized):
         raise ValueError("函数参数列表不能以逗号结尾")
     if re.search(r"\b\d+(?:\.\d*)?[eE][+-]?\d+", normalized):
@@ -277,6 +290,8 @@ def _parse_score_ast(expression: str) -> ast.Expression:
         return ast.parse(normalized, mode="eval")
     except SyntaxError as exc:
         raise ValueError(f"公式语法错误: {exc.msg}") from exc
+    except RecursionError as exc:
+        raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）") from exc
 
 
 def extract_expression_variables(expression: str) -> set[str]:
@@ -287,9 +302,11 @@ def extract_expression_variables(expression: str) -> set[str]:
     tree = _parse_score_ast(expr)
     used: set[str] = set()
 
-    def _visit(node: ast.AST) -> None:
+    def _visit(node: ast.AST, depth: int = 0) -> None:
+        if depth > MAX_RECURSION_DEPTH:
+            raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
         if isinstance(node, ast.Expression):
-            _visit(node.body)
+            _visit(node.body, depth + 1)
         elif isinstance(node, ast.Constant):
             if not (isinstance(node.value, (int, float)) and not isinstance(node.value, bool)):
                 raise ValueError(f"公式仅允许数字常量: {node.value!r}")
@@ -299,18 +316,25 @@ def extract_expression_variables(expression: str) -> set[str]:
                 raise ValueError(f"未知评分变量: {node.id}")
             used.add(canonical)
         elif isinstance(node, ast.UnaryOp):
-            if type(node.op) not in _UNARY_OPS:
-                raise ValueError(f"不支持的一元运算: {type(node.op).__name__}")
-            _visit(node.operand)
+            cur_node: ast.AST = node
+            unary_depth = depth
+            while isinstance(cur_node, ast.UnaryOp):
+                if type(cur_node.op) not in _UNARY_OPS:
+                    raise ValueError(f"不支持的一元运算: {type(cur_node.op).__name__}")
+                unary_depth += 1
+                if unary_depth > MAX_RECURSION_DEPTH:
+                    raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+                cur_node = cur_node.operand
+            _visit(cur_node, unary_depth)
         elif isinstance(node, ast.BinOp):
             if type(node.op) not in _BIN_OPS:
                 raise ValueError(f"不支持的二元运算: {type(node.op).__name__}")
-            _visit(node.left)
-            _visit(node.right)
+            _visit(node.left, depth + 1)
+            _visit(node.right, depth + 1)
         elif isinstance(node, ast.Call):
             _validate_call_node(node)
             for arg in node.args:
-                _visit(arg)
+                _visit(arg, depth + 1)
         else:
             raise ValueError(f"公式包含不支持的语法: {type(node).__name__}")
 
@@ -334,9 +358,11 @@ def eval_score_expression(expression: str, candidate: dict[str, Any]) -> float:
         raise ValueError("公式不能为空")
     tree = _parse_score_ast(expr)
 
-    def _eval(node: ast.AST) -> float:
+    def _eval(node: ast.AST, depth: int = 0) -> float:
+        if depth > MAX_RECURSION_DEPTH:
+            raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
         if isinstance(node, ast.Expression):
-            return _eval(node.body)
+            return _eval(node.body, depth + 1)
         if isinstance(node, ast.Constant):
             if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
                 return float(node.value)
@@ -352,19 +378,30 @@ def eval_score_expression(expression: str, candidate: dict[str, Any]) -> float:
                 val = to_number(candidate.get("S" + canonical))
             return val
         if isinstance(node, ast.UnaryOp):
-            op_fn = _UNARY_OPS.get(type(node.op))
-            if op_fn is None:
-                raise ValueError(f"不支持的一元运算: {type(node.op).__name__}")
-            return float(op_fn(_eval(node.operand)))
+            cur_node: ast.AST = node
+            unary_depth = depth
+            negate = False
+            while isinstance(cur_node, ast.UnaryOp):
+                op_type = type(cur_node.op)
+                if op_type not in _UNARY_OPS:
+                    raise ValueError(f"不支持的一元运算: {op_type.__name__}")
+                unary_depth += 1
+                if unary_depth > MAX_RECURSION_DEPTH:
+                    raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+                if op_type is ast.USub:
+                    negate = not negate
+                cur_node = cur_node.operand
+            val = _eval(cur_node, unary_depth)
+            return float(-val if negate else val)
         if isinstance(node, ast.BinOp):
             op_fn = _BIN_OPS.get(type(node.op))
             if op_fn is None:
                 raise ValueError(f"不支持的二元运算: {type(node.op).__name__}")
-            return float(op_fn(_eval(node.left), _eval(node.right)))
+            return float(op_fn(_eval(node.left, depth + 1), _eval(node.right, depth + 1)))
         if isinstance(node, ast.Call):
             fn_name = _validate_call_node(node)
             fn = _SAFE_FUNCS[fn_name]
-            args = [_eval(arg) for arg in node.args]
+            args = [_eval(arg, depth + 1) for arg in node.args]
             return float(fn(*args))
         raise ValueError(f"不支持的表达式节点: {type(node).__name__}")
 
@@ -385,6 +422,8 @@ _STR_EXPR_VARS: dict[str, str] = {
 
 
 def _tokenize_filter_expr(expr: str) -> list[tuple[str, str]]:
+    if len(expr) > MAX_EXPRESSION_LENGTH:
+        raise ValueError(f"过滤表达式长度超过上限（最多 {MAX_EXPRESSION_LENGTH} 个字符）")
     tokens: list[tuple[str, str]] = []
     i = 0
     n = len(expr)
@@ -495,6 +534,7 @@ def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[
     used: set[str] = set()
     str_preds: list[tuple[str, str, str]] = []
     pos = 0
+    depth = 0
 
     def cur():
         return tokens[pos]
@@ -505,11 +545,22 @@ def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[
         pos += 1
         return t
 
+    def enter_depth() -> None:
+        nonlocal depth
+        depth += 1
+        if depth > MAX_RECURSION_DEPTH:
+            raise ValueError(f"过滤表达式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+
     def p_or():
-        p_and()
-        while cur()[0] == "OR":
-            adv()
+        nonlocal depth
+        enter_depth()
+        try:
             p_and()
+            while cur()[0] == "OR":
+                adv()
+                p_and()
+        finally:
+            depth -= 1
 
     def p_and():
         p_not()
@@ -518,11 +569,16 @@ def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[
             p_not()
 
     def p_not():
-        if cur()[0] == "NOT":
-            adv()
-            p_not()
-            return
-        p_primary()
+        nonlocal depth
+        negations = 0
+        try:
+            while cur()[0] == "NOT":
+                adv()
+                enter_depth()
+                negations += 1
+            p_primary()
+        finally:
+            depth -= negations
 
     def p_primary():
         if cur()[0] == "LPAREN":
@@ -584,6 +640,7 @@ def eval_filter_expression(
         return True
     tokens = _tokenize_filter_expr(expr)
     pos = 0
+    depth = 0
 
     def cur():
         return tokens[pos]
@@ -593,6 +650,12 @@ def eval_filter_expression(
         t = tokens[pos]
         pos += 1
         return t
+
+    def enter_depth() -> None:
+        nonlocal depth
+        depth += 1
+        if depth > MAX_RECURSION_DEPTH:
+            raise ValueError(f"过滤表达式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
 
     def _candidate_str_values(fld: str) -> list[str]:
         if fld == "character":
@@ -631,12 +694,17 @@ def eval_filter_expression(
         return [""]
 
     def p_or() -> bool:
-        left = p_and()
-        while cur()[0] == "OR":
-            adv()
-            right = p_and()
-            left = left or right
-        return left
+        nonlocal depth
+        enter_depth()
+        try:
+            left = p_and()
+            while cur()[0] == "OR":
+                adv()
+                right = p_and()
+                left = left or right
+            return left
+        finally:
+            depth -= 1
 
     def p_and() -> bool:
         left = p_not()
@@ -647,10 +715,17 @@ def eval_filter_expression(
         return left
 
     def p_not() -> bool:
-        if cur()[0] == "NOT":
-            adv()
-            return not p_not()
-        return p_primary()
+        nonlocal depth
+        negations = 0
+        try:
+            while cur()[0] == "NOT":
+                adv()
+                enter_depth()
+                negations += 1
+            val = p_primary()
+            return (not val) if (negations & 1) else val
+        finally:
+            depth -= negations
 
     def p_primary() -> bool:
         if cur()[0] == "LPAREN":

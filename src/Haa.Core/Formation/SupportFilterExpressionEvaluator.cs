@@ -20,6 +20,8 @@ public sealed record FilterExprEvalResult(
 /// </summary>
 public static class SupportFilterExpressionEvaluator
 {
+    public const int MaxExpressionLength = 4096;
+    public const int MaxRecursionDepth = 64;
     public const int MaxRegexPatternLength = 128;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
 
@@ -86,6 +88,8 @@ public static class SupportFilterExpressionEvaluator
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (string.IsNullOrEmpty(expr))
             return new FilterExprEvalResult(true, true, "", used);
+        if (expr.Length > MaxExpressionLength)
+            return new FilterExprEvalResult(false, false, $"过滤表达式长度超过上限（最多 {MaxExpressionLength} 个字符）", used);
 
         try
         {
@@ -226,9 +230,17 @@ public static class SupportFilterExpressionEvaluator
     private sealed class Parser(List<Tok> tokens, IReadOnlyDictionary<string, object> cand, HashSet<string> used)
     {
         private int _pos;
+        private int _depth;
 
         private Tok Current => tokens[_pos];
         private Tok Next() => tokens[_pos++];
+
+        private void EnterDepth()
+        {
+            _depth++;
+            if (_depth > MaxRecursionDepth)
+                throw new FormatException($"过滤表达式嵌套层级超过上限（最多 {MaxRecursionDepth} 层）");
+        }
 
         public void EnsureEnd()
         {
@@ -238,14 +250,22 @@ public static class SupportFilterExpressionEvaluator
 
         public bool ParseOr()
         {
-            var left = ParseAnd();
-            while (Current.Kind == TokKind.Or)
+            EnterDepth();
+            try
             {
-                Next();
-                var right = ParseAnd();
-                left = left || right;
+                var left = ParseAnd();
+                while (Current.Kind == TokKind.Or)
+                {
+                    Next();
+                    var right = ParseAnd();
+                    left = left || right;
+                }
+                return left;
             }
-            return left;
+            finally
+            {
+                _depth--;
+            }
         }
 
         private bool ParseAnd()
@@ -262,12 +282,22 @@ public static class SupportFilterExpressionEvaluator
 
         private bool ParseNot()
         {
-            if (Current.Kind == TokKind.Not)
+            int negations = 0;
+            try
             {
-                Next();
-                return !ParseNot();
+                while (Current.Kind == TokKind.Not)
+                {
+                    Next();
+                    EnterDepth();
+                    negations++;
+                }
+                var value = ParsePrimary();
+                return (negations & 1) == 1 ? !value : value;
             }
-            return ParsePrimary();
+            finally
+            {
+                _depth -= negations;
+            }
         }
 
         private bool ParsePrimary()

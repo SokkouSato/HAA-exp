@@ -55,10 +55,11 @@ public partial class MainWindow : HandyControl.Controls.Window
             onToggleRun: () => _ = _vm.TaskQueue.LinkStartOrStopAsync(),
             onExit: () => Application.Current?.Shutdown());
         _trayService.Attach();
-        UpdateTrayIconState();
 
         if (WindowState == WindowState.Minimized && _vm.MinimizeToTray)
             HideToTray();
+        else
+            UpdateTrayIconState();
     }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
@@ -68,20 +69,50 @@ public partial class MainWindow : HandyControl.Controls.Window
         {
             HideToTray();
         }
-        else if (WindowState != WindowState.Minimized && _hiddenToTray)
+        else if (WindowState != WindowState.Minimized)
         {
-            _hiddenToTray = false;
-            ShowInTaskbar = true;
+            if (_hiddenToTray)
+            {
+                _hiddenToTray = false;
+                ShowInTaskbar = true;
+            }
             UpdateTrayIconState();
         }
     }
 
     private void HideToTray()
     {
-        _hiddenToTray = true;
-        UpdateTrayIconState();
-        ShowInTaskbar = false;
-        Hide();
+        if (_vm is null || _trayService is null)
+        {
+            _hiddenToTray = false;
+            ShowInTaskbar = true;
+            return;
+        }
+
+        TryHideToTray(
+            ensureTrayVisible: () => _trayService.SetVisible(true, _vm.TitleText),
+            setShowInTaskbar: show => ShowInTaskbar = show,
+            hideWindow: Hide,
+            out _hiddenToTray);
+    }
+
+    internal static bool TryHideToTray(
+        Func<bool> ensureTrayVisible,
+        Action<bool> setShowInTaskbar,
+        Action hideWindow,
+        out bool hiddenToTray)
+    {
+        if (!ensureTrayVisible())
+        {
+            hiddenToTray = false;
+            setShowInTaskbar(true);
+            return false;
+        }
+
+        hiddenToTray = true;
+        setShowInTaskbar(false);
+        hideWindow();
+        return true;
     }
 
     public void UpdateTrayIconState()
@@ -92,7 +123,7 @@ public partial class MainWindow : HandyControl.Controls.Window
             Dispatcher.BeginInvoke(UpdateTrayIconState);
             return;
         }
-        var shouldShow = _vm.ShowTrayIcon || _hiddenToTray;
+        var shouldShow = _vm.ShowTrayIcon || _hiddenToTray || (WindowState == WindowState.Minimized && _vm.MinimizeToTray);
         _trayService.SetVisible(shouldShow, _vm.TitleText);
     }
 
