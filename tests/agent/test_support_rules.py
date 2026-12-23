@@ -579,6 +579,212 @@ class SupportRuleEngineTests(unittest.TestCase):
         })
         self.assertEqual(sr.extract_referenced_fields(r_frd_score), {"ATK", "is_friend"})
 
+    def test_filter_and_score_caching_hits_and_semantics(self):
+        sr._parse_score_ast.cache_clear()
+        sr._compile_filter_expr.cache_clear()
+
+        ar_data = {
+            "ar_coin": {"effect": {"coin": "self"}},
+            "ar_plain": {"effect": {}},
+        }
+        cands = [
+            {
+                "character_name": "masakado" if i % 3 == 0 else "horkeukamui",
+                "element": "god" if i % 2 == 0 else "water",
+                "ATK": 0 if i == 57 else 6000 + i * 50,
+                "SATK": 9999 if i == 57 else 0,
+                "HP": 7000 + i * 20,
+                "Level": 70 + (i % 15),
+                "AR_Lv": 10 + i,
+                "is_friend": (i % 2 == 0),
+                "ar_name": "ar_coin" if i % 3 == 0 else "ar_plain",
+            }
+            for i in range(60)
+        ]
+
+        filter_expr = (
+            '(CHAR ~= "masakado" && AREFF == "coin" && ELEM != "fire" && !frd && ATK >= 8000) '
+            '|| (CHAR == "masakado" && frd && ATK >= 8500)'
+        )
+        score_expr = "0.4 * HP + 0.6 * ATK + AR_Lv * 10"
+        rule = sr.normalize_support_rule({
+            "rule": {
+                "custom_filter": True,
+                "filter_expression": filter_expr,
+                "sort": {"mode": "expression", "expression": score_expr},
+                "fallback": "fail",
+            }
+        })
+
+        best, _ = sr.select_best_by_rule(cands, rule, ar_data)
+        self.assertIsNotNone(best)
+        # Candidate 57 has SATK=9999 fallback, is_friend=False, character_name="masakado", ar_coin
+        self.assertEqual(best["SATK"], 9999)
+
+        filter_info = sr._compile_filter_expr.cache_info()
+        score_info = sr._parse_score_ast.cache_info()
+        self.assertEqual(filter_info.misses, 1)
+        self.assertEqual(filter_info.hits, 59)
+        self.assertEqual(score_info.misses, 1)
+        self.assertEqual(score_info.hits, 59)
+
+        # Empty expressions keep exact semantics without polluting caches
+        self.assertTrue(sr.eval_filter_expression("   ", cands[0], ar_data))
+        self.assertEqual(sr._compile_filter_expr.cache_info().currsize, 1)
+        with self.assertRaises(ValueError):
+            sr.eval_score_expression("   ", cands[0])
+        self.assertEqual(sr._parse_score_ast.cache_info().currsize, 1)
+
+    def test_invalid_filter_and_score_raise_value_error_without_cache_pollution(self):
+        sr._parse_score_ast.cache_clear()
+        sr._compile_filter_expr.cache_clear()
+
+        cand = {"character_name": "masakado", "ATK": 8000, "HP": 8000, "ar_name": "ar_coin"}
+        invalid_filters = [
+            "(ATK >= 8000",
+            "ATK >=",
+            "ATK >= 8000 )",
+            "UNKNOWN >= 10",
+            'CHAR >= "masakado"',
+            'ATK ~= "8000"',
+            'CHAR ~= "[unclosed"',
+            'AREFF !~ "(bad"',
+            'ATK >= 0 || CHAR ~= "[unclosed"',
+        ]
+        for bad_expr in invalid_filters:
+            with self.assertRaises(ValueError, msg=f"Expected ValueError for {bad_expr!r}"):
+                sr.eval_filter_expression(bad_expr, cand)
+
+        self.assertEqual(sr._compile_filter_expr.cache_info().currsize, 0)
+
+        # select_best_by_rule catches ValueError and marks candidates unmatched
+        bad_rule = sr.normalize_support_rule({
+            "rule": {
+                "custom_filter": True,
+                "filter_expression": 'CHAR ~= "[unclosed"',
+                "fallback": "fail",
+            }
+        })
+        best, _ = sr.select_best_by_rule([cand], bad_rule)
+        self.assertIsNone(best)
+        self.assertEqual(sr._compile_filter_expr.cache_info().currsize, 0)
+
+        for bad_score in ("1e5 + ATK", "max(ATK, HP,)", "ATK + * 2"):
+            with self.assertRaises(ValueError, msg=f"Expected ValueError for {bad_score!r}"):
+                sr.eval_score_expression(bad_score, cand)
+        self.assertEqual(sr._parse_score_ast.cache_info().currsize, 0)
+
+    def test_select_best_by_rule_builds_filter_tree_once(self):
+        from unittest.mock import patch
+
+        cands = [
+            {
+                "character_name": "masakado" if i % 4 == 0 else "horkeukamui",
+                "ATK": 6000 + i * 60,
+                "HP": 6500 + i * 40,
+                "element": "world" if i % 2 == 0 else "water",
+            }
+            for i in range(60)
+        ]
+        rule = sr.normalize_support_rule({
+            "rule": {
+                "filters": [
+                    {"indent": 0, "or": False, "not": False, "field": "character", "op": "eq", "value": "masakado"},
+                    {"indent": 0, "or": True, "not": False, "field": "ATK", "op": "gte", "value": 8500},
+                    {"indent": 1, "or": False, "not": False, "field": "HP", "op": "gte", "value": 8000},
+                ],
+                "sort": {"mode": "atk"},
+                "fallback": "fail",
+            }
+        })
+
+        with patch.object(sr, "build_filter_tree", wraps=sr.build_filter_tree) as spy:
+            best, _ = sr.select_best_by_rule(cands, rule)
+            self.assertEqual(spy.call_count, 1)
+
+        # Result matches direct evaluate_filter_tree semantics
+        expected_matched = [c for c in cands if sr.evaluate_filter_tree(c, rule["filters"])[0]]
+        self.assertIsNotNone(best)
+        self.assertEqual(best, max(expected_matched, key=lambda c: c["ATK"]))
+
+        # Empty filters or custom_filter do not call build_filter_tree
+        empty_rule = sr.normalize_support_rule({"rule": {"filters": [], "sort": {"mode": "atk"}}})
+        custom_rule = sr.normalize_support_rule({
+            "rule": {
+                "custom_filter": True,
+                "filter_expression": "ATK >= 8000",
+                "sort": {"mode": "atk"},
+            }
+        })
+        with patch.object(sr, "build_filter_tree", wraps=sr.build_filter_tree) as spy:
+            sr.select_best_by_rule(cands, empty_rule)
+            sr.select_best_by_rule(cands, custom_rule)
+            self.assertEqual(spy.call_count, 0)
+
+    def test_select_best_by_rule_60_candidates_performance_budget(self):
+        import statistics
+        import time
+
+        ar_data = {
+            "ar_andvari_alberich": {"effect": {"coin": "self"}},
+            "ar_flower_boost": {"effect": {"flower": "self"}},
+            "ar_plain": {"effect": {}},
+        }
+        cands = [
+            {
+                "character_name": ["masakado", "horkeukamui", "kimunkamui", "kyouma"][i % 4],
+                "character_id": (i % 3) + 1,
+                "element": ["world", "water", "fire", "wood"][i % 4],
+                "ATK": 6000 + i * 50,
+                "HP": 6500 + i * 40,
+                "Level": 65 + (i % 20),
+                "Skill": 80 + (i % 21),
+                "S.A.Lv": 1 + (i % 25),
+                "AR_Lv": 10 + (i % 50),
+                "is_friend": (i % 2 == 0),
+                "ar_name": ["ar_andvari_alberich", "ar_flower_boost", "ar_plain"][i % 3],
+            }
+            for i in range(60)
+        ]
+
+        rule_custom = sr.normalize_support_rule({
+            "rule": {
+                "custom_filter": True,
+                "filter_expression": 'CHAR ~= "masakado|horkeukamui" && AREFF ~= "coin|flower" && ATK >= 7000',
+                "sort": {"mode": "expression", "expression": "0.4 * HP + 0.6 * ATK + AR_Lv * 25"},
+                "fallback": "best_score",
+            }
+        })
+        rule_tree = sr.normalize_support_rule({
+            "rule": {
+                "filters": [
+                    {"indent": 0, "or": False, "not": False, "field": "character", "op": "eq", "value": "masakado"},
+                    {"indent": 0, "or": True, "not": False, "field": "ATK", "op": "gte", "value": 7500},
+                    {"indent": 1, "or": False, "not": False, "field": "HP", "op": "gte", "value": 7000},
+                ],
+                "sort": {"mode": "expression", "expression": "0.4 * HP + 0.6 * ATK"},
+                "fallback": "best_score",
+            }
+        })
+
+        # Warm caches once before timing
+        sr.select_best_by_rule(cands, rule_custom, ar_data)
+        sr.select_best_by_rule(cands, rule_tree, ar_data)
+
+        for label, rule in (("custom_filter", rule_custom), ("tree_filter", rule_tree)):
+            samples_ms: list[float] = []
+            for _ in range(50):
+                t0 = time.perf_counter()
+                best, _ = sr.select_best_by_rule(cands, rule, ar_data)
+                samples_ms.append((time.perf_counter() - t0) * 1000.0)
+                self.assertIsNotNone(best)
+            median_ms = statistics.median(samples_ms)
+            self.assertLess(
+                median_ms,
+                2.454,
+                f"{label} median runtime {median_ms:.3f} ms did not improve over 2.454 ms baseline",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
