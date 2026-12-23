@@ -116,7 +116,7 @@ class QuestSelect(CustomAction):
 
     @staticmethod
     def _snapshot_texts(ocr_res) -> tuple:
-        results = getattr(ocr_res, "filtered_results", None) or getattr(ocr_res, "all_results", None) or []
+        results = getattr(ocr_res, "all_results", None) or getattr(ocr_res, "filtered_results", None) or []
         return tuple((getattr(r, "text", "") or "").strip() for r in results)
 
     def _scroll_to_top_smart(self, context: Context, folder_name, difficulty_candidates, tile_mode: bool):
@@ -136,8 +136,7 @@ class QuestSelect(CustomAction):
                     if self._matches_difficulty(res.text, difficulty_candidates):
                         return probe
 
-            all_probe = self._recognize_quests(context, [""])
-            snapshot = self._snapshot_texts(all_probe)
+            snapshot = self._snapshot_texts(probe)
             if idx > 0 and snapshot and snapshot == prev_snapshot:
                 logger.info(f"列表已到达顶部（连续两屏内容一致），停止上滑（共 {idx} 次）")
                 break
@@ -294,8 +293,7 @@ class QuestSelect(CustomAction):
                 logger.info("向下滑动继续查找...")
                 self._swipe_list(context, [839, 551, 37, 25], [816, 120, 37, 26], end_hold=None)
             else:
-                all_probe = self._recognize_quests(context, [""])
-                empty_snapshot = self._snapshot_texts(all_probe)
+                empty_snapshot = self._snapshot_texts(get_quest)
                 if empty_snapshot and empty_snapshot == prev_empty_snapshot:
                     empty_stall_count += 1
                     if empty_stall_count >= 2:

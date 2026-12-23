@@ -14,9 +14,9 @@ namespace Haa.Wpf.Infrastructure;
 /// </summary>
 public sealed class TrayIconService : IDisposable
 {
-    private const uint NIM_ADD = 0x00000000;
-    private const uint NIM_MODIFY = 0x00000001;
-    private const uint NIM_DELETE = 0x00000002;
+    internal const uint NIM_ADD = 0x00000000;
+    internal const uint NIM_MODIFY = 0x00000001;
+    internal const uint NIM_DELETE = 0x00000002;
 
     private const uint NIF_MESSAGE = 0x00000001;
     private const uint NIF_ICON = 0x00000002;
@@ -40,24 +40,33 @@ public sealed class TrayIconService : IDisposable
 
     private const uint PersistentIconId = 0x48414110;
 
-    private readonly Window _window;
+    internal delegate bool NotifyIconHandler(uint dwMessage, ref NOTIFYICONDATA lpData);
+
+    private readonly Window? _window;
     private readonly Action _onRestore;
     private readonly Func<bool> _isRunningProvider;
     private readonly Action _onToggleRun;
     private readonly Action _onExit;
+    private readonly NotifyIconHandler _notifyIcon;
+    private readonly Func<nint>? _iconHandleProvider;
 
     private HwndSource? _hwndSource;
     private nint _hwnd;
     private nint _ownedIconHandle;
+    private bool _ownsIconHandle;
     private uint _taskbarCreatedMsg;
-    private bool _visible;
+    private bool _desiredVisible;
+    private bool _nativeAdded;
+    private string _tooltip = "HAA";
     private bool _disposed;
     private ContextMenu? _contextMenu;
 
-    public bool IsVisible => _visible;
+    public bool IsVisible => _nativeAdded;
+    internal bool DesiredVisible => _desiredVisible;
+    internal string SavedTooltip => _tooltip;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct NOTIFYICONDATA
+    internal struct NOTIFYICONDATA
     {
         public uint cbSize;
         public nint hWnd;
@@ -119,64 +128,115 @@ public sealed class TrayIconService : IDisposable
         Func<bool> isRunningProvider,
         Action onToggleRun,
         Action onExit)
+        : this(
+            window,
+            onRestore,
+            isRunningProvider,
+            onToggleRun,
+            onExit,
+            notifyIconHandler: null,
+            taskbarCreatedMsg: null,
+            hwndOverride: null,
+            iconHandleProvider: null)
+    {
+    }
+
+    internal TrayIconService(
+        Window? window,
+        Action onRestore,
+        Func<bool> isRunningProvider,
+        Action onToggleRun,
+        Action onExit,
+        NotifyIconHandler? notifyIconHandler = null,
+        uint? taskbarCreatedMsg = null,
+        nint? hwndOverride = null,
+        Func<nint>? iconHandleProvider = null)
     {
         _window = window;
         _onRestore = onRestore;
         _isRunningProvider = isRunningProvider;
         _onToggleRun = onToggleRun;
         _onExit = onExit;
-        _taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
+        _notifyIcon = notifyIconHandler ?? Shell_NotifyIconW;
+        _iconHandleProvider = iconHandleProvider;
+        _taskbarCreatedMsg = taskbarCreatedMsg ?? RegisterWindowMessageW("TaskbarCreated");
+
+        if (hwndOverride is nint overrideHwnd && overrideHwnd != nint.Zero)
+        {
+            _hwnd = overrideHwnd;
+            if (_iconHandleProvider is not null)
+            {
+                _ownedIconHandle = _iconHandleProvider();
+                _ownsIconHandle = false;
+            }
+        }
     }
 
     public void Attach()
     {
-        if (_disposed || _hwnd != nint.Zero) return;
+        if (_disposed || _hwnd != nint.Zero || _window is null) return;
         _hwnd = new WindowInteropHelper(_window).Handle;
         if (_hwnd == nint.Zero) return;
 
         _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProc);
-        _ownedIconHandle = LoadTrayIconHandle();
+        if (_iconHandleProvider is not null)
+        {
+            _ownedIconHandle = _iconHandleProvider();
+            _ownsIconHandle = false;
+        }
+        else
+        {
+            _ownedIconHandle = LoadTrayIconHandle();
+            _ownsIconHandle = _ownedIconHandle != nint.Zero;
+        }
     }
 
-    public void SetVisible(bool visible, string? tooltip = null)
+    public bool SetVisible(bool visible, string? tooltip = null)
     {
-        if (_disposed) return;
-        if (_hwnd == nint.Zero) Attach();
-        if (_hwnd == nint.Zero) return;
+        if (_disposed) return false;
 
-        var tip = Truncate(string.IsNullOrWhiteSpace(tooltip) ? "HAA" : tooltip.Trim(), 120);
-        if (visible)
+        _desiredVisible = visible;
+        if (tooltip is not null)
+            _tooltip = NormalizeTooltip(tooltip);
+
+        if (!visible)
         {
-            var data = BuildBaseData(tip);
-            if (!_visible)
-            {
-                if (Shell_NotifyIconW(NIM_ADD, ref data))
-                    _visible = true;
-            }
-            else
-            {
-                Shell_NotifyIconW(NIM_MODIFY, ref data);
-            }
+            if (_nativeAdded)
+                RemoveNativeIcon();
+            return !_nativeAdded;
         }
-        else if (_visible)
+
+        if (_hwnd == nint.Zero) Attach();
+        if (_hwnd == nint.Zero) return false;
+
+        var data = BuildBaseData(_tooltip);
+        if (!_nativeAdded)
         {
-            RemoveNativeIcon();
+            var added = _notifyIcon(NIM_ADD, ref data);
+            if (added)
+                _nativeAdded = true;
+            return added;
         }
+
+        var modified = _notifyIcon(NIM_MODIFY, ref data);
+        if (!modified)
+            _nativeAdded = false;
+        return modified;
     }
 
     public bool TryShowBalloon(string title, string message, bool isError = false)
     {
-        if (_disposed || !_visible || _hwnd == nint.Zero)
+        if (_disposed || !_nativeAdded || _hwnd == nint.Zero)
             return false;
 
-        var data = BuildBaseData("HAA");
+        var data = BuildBaseData(_tooltip);
         data.uFlags |= NIF_INFO;
         data.szInfoTitle = Truncate(string.IsNullOrWhiteSpace(title) ? "HAA" : title.Trim(), 60);
         data.szInfo = Truncate((message ?? "").Trim(), 240);
         data.dwInfoFlags = isError ? NIIF_ERROR : NIIF_INFO;
         data.uTimeoutOrVersion = 6000;
-        return Shell_NotifyIconW(NIM_MODIFY, ref data);
+        return _notifyIcon(NIM_MODIFY, ref data);
     }
 
     private NOTIFYICONDATA BuildBaseData(string tooltip)
@@ -237,13 +297,16 @@ public sealed class TrayIconService : IDisposable
         return nint.Zero;
     }
 
+    internal nint ProcessWindowMessage(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+        => WndProc(hwnd, msg, wParam, lParam, ref handled);
+
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
-        if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg && _visible)
+        if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg && _desiredVisible)
         {
-            // Explorer restarted: re-add persistent tray icon automatically.
-            _visible = false;
-            SetVisible(true);
+            // Explorer restarted or finished logon initialization: re-add persistent tray icon with saved tooltip.
+            _nativeAdded = false;
+            SetVisible(true, _tooltip);
             return nint.Zero;
         }
 
@@ -252,12 +315,12 @@ public sealed class TrayIconService : IDisposable
             var eventCode = (int)(lParam.ToInt64() & 0xFFFF);
             if (eventCode == WM_LBUTTONUP || eventCode == WM_LBUTTONDBLCLK)
             {
-                _window.Dispatcher.BeginInvoke(_onRestore);
+                _window?.Dispatcher.BeginInvoke(_onRestore);
                 handled = true;
             }
             else if (eventCode == WM_RBUTTONUP || eventCode == WM_CONTEXTMENU)
             {
-                _window.Dispatcher.BeginInvoke(ShowContextMenu);
+                _window?.Dispatcher.BeginInvoke(ShowContextMenu);
                 handled = true;
             }
         }
@@ -289,7 +352,7 @@ public sealed class TrayIconService : IDisposable
         exitItem.Click += (_, _) => _onExit();
         menu.Items.Add(exitItem);
 
-        if (GetCursorPos(out var pt))
+        if (_window is not null && GetCursorPos(out var pt))
         {
             var dpi = VisualTreeHelper.GetDpi(_window);
             menu.HorizontalOffset = pt.X / dpi.DpiScaleX;
@@ -303,7 +366,7 @@ public sealed class TrayIconService : IDisposable
 
     private void RemoveNativeIcon()
     {
-        if (!_visible || _hwnd == nint.Zero) return;
+        if (!_nativeAdded || _hwnd == nint.Zero) return;
         try
         {
             var data = new NOTIFYICONDATA
@@ -312,14 +375,14 @@ public sealed class TrayIconService : IDisposable
                 hWnd = _hwnd,
                 uID = PersistentIconId,
             };
-            Shell_NotifyIconW(NIM_DELETE, ref data);
+            _notifyIcon(NIM_DELETE, ref data);
         }
         catch
         {
         }
         finally
         {
-            _visible = false;
+            _nativeAdded = false;
         }
     }
 
@@ -327,19 +390,24 @@ public sealed class TrayIconService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _desiredVisible = false;
         RemoveNativeIcon();
         if (_hwndSource is not null)
         {
             _hwndSource.RemoveHook(WndProc);
             _hwndSource = null;
         }
-        if (_ownedIconHandle != nint.Zero)
+        if (_ownsIconHandle && _ownedIconHandle != nint.Zero)
         {
             DestroyIcon(_ownedIconHandle);
-            _ownedIconHandle = nint.Zero;
         }
+        _ownedIconHandle = nint.Zero;
+        _ownsIconHandle = false;
         _contextMenu = null;
     }
+
+    private static string NormalizeTooltip(string? tooltip)
+        => Truncate(string.IsNullOrWhiteSpace(tooltip) ? "HAA" : tooltip.Trim(), 120);
 
     private static string Truncate(string text, int maxLen)
         => text.Length <= maxLen ? text : text[..(maxLen - 1)] + "…";

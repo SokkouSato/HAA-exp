@@ -2193,7 +2193,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
             }
         }
 
-        if (_previewCache.Count > maxThumbs)
+        if (_previewCache.Count > maxThumbs || (maxThumbs == 0 && _visibleLogByPreviewId.Count > 0))
             TrimPreviewCacheToCap(maxThumbs);
 
         var record = new StoredLogRecord(
@@ -2224,11 +2224,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         }
 
         if (!ShouldDisplayLog(record))
-        {
-            if (_isLogViewPinnedToBottom && cachedPreview is not null)
-                TrimOldThumbnails();
             return;
-        }
 
         var fmt = _configStore.Current.Ui.LogDateFormat;
         if (CanCompactWithLastVisible(record))
@@ -2244,8 +2240,6 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
             }
             if (isPendingPreview && previewId is long pendingCompactId)
                 _pendingVisibleLogByPreviewId[pendingCompactId] = last;
-            if (_isLogViewPinnedToBottom)
-                TrimOldThumbnails();
             return;
         }
 
@@ -2261,8 +2255,6 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         var activeCap = _isLogViewPinnedToBottom ? DefaultVisibleLogCap : UnpinnedVisibleLogCeiling;
         while (VisibleLogs.Count > activeCap)
             RemoveOldestVisibleLog();
-        if (_isLogViewPinnedToBottom)
-            TrimOldThumbnails();
     }
 
     private void RebuildVisibleLogs()
