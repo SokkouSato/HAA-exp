@@ -445,7 +445,9 @@ public static class HeartpickEngine
         }
 
         bool large = n > LargePoolThreshold;
-        double[][]? choleskyL = null;
+        double[][]? hessian = large ? null : AllocateMatrix(n);
+        double[][]? choleskyL = large ? null : AllocateMatrix(n);
+        double[]? step = large ? null : new double[n];
         var diagonal = new double[n];
         var g = new double[n];
         var probs = new double[maxIdsLen];
@@ -453,7 +455,8 @@ public static class HeartpickEngine
 
         for (int iter = 0; iter < maxIter; iter++)
         {
-            double[][]? hessian = large ? null : CreateIdentityMatrix(n);
+            if (hessian is not null)
+                ResetIdentityMatrix(hessian);
             Array.Copy(s, g, n);
             Array.Fill(diagonal, 1.0);
 
@@ -551,12 +554,12 @@ public static class HeartpickEngine
                 continue;
             }
 
-            choleskyL = Cholesky(hessian!);
-            var step = SolveCholesky(choleskyL, g);
+            CholeskyInPlace(hessian!, choleskyL!);
+            SolveCholeskyInPlace(choleskyL!, g, step!);
             double maxStep = 0.0;
             for (int i = 0; i < n; i++)
             {
-                double astep = Math.Abs(step[i]);
+                double astep = Math.Abs(step![i]);
                 if (astep > maxStep)
                     maxStep = astep;
             }
@@ -565,22 +568,24 @@ public static class HeartpickEngine
 
             double scale = Math.Min(1.0, 0.48 / maxStep);
             for (int i = 0; i < n; i++)
-                s[i] -= step[i] * scale;
+                s[i] -= step![i] * scale;
         }
 
         double[][]? covariance = null;
         double[][]? choleskyR = null;
         if (!large && n > 0 && choleskyL is not null)
         {
-            covariance = new double[n][];
-            var unit = new double[n];
+            // Reuse hessian workspace as covariance matrix and choleskyL workspace as choleskyR.
+            covariance = hessian!;
             for (int col = 0; col < n; col++)
             {
-                Array.Clear(unit, 0, n);
-                unit[col] = 1.0;
-                covariance[col] = SolveCholesky(choleskyL, unit);
+                var colVec = covariance[col];
+                Array.Clear(colVec, 0, n);
+                colVec[col] = 1.0;
+                SolveCholeskyInPlace(choleskyL, colVec, colVec);
             }
-            choleskyR = Cholesky(covariance);
+            CholeskyInPlace(covariance, choleskyL);
+            choleskyR = choleskyL;
         }
 
         int kSeats = Active(state) ? 5 : Math.Min(5, n >> 1);
@@ -720,19 +725,26 @@ public static class HeartpickEngine
         for (int i = 0; i < n; i++)
             ids[i] = i;
 
-        var counts = new int[n][];
-        for (int i = 0; i < n; i++)
-            counts[i] = new int[n];
+        var priorRank = new int[n];
+        var counts = new int[n * n];
+        double[] currentScores = [];
+        Comparison<int> comparison = (a, b) =>
+        {
+            int cmp = currentScores[b].CompareTo(currentScores[a]);
+            return cmp != 0 ? cmp : priorRank[a].CompareTo(priorRank[b]);
+        };
 
-        var work = new int[n];
         foreach (var z in samples)
         {
             // Stable descending sort matching JS Array.prototype.sort on persistent ids
-            Array.Copy(ids, work, n);
-            var ordered = work.OrderByDescending(i => z[i]).ToArray();
-            Array.Copy(ordered, ids, n);
+            for (int pos = 0; pos < n; pos++)
+                priorRank[ids[pos]] = pos;
+
+            currentScores = z;
+            Array.Sort(ids, comparison);
+
             for (int rankIdx = 0; rankIdx < n; rankIdx++)
-                counts[ids[rankIdx]][rankIdx]++;
+                counts[ids[rankIdx] * n + rankIdx]++;
         }
 
         var result = new HeartpickRankBand[n];
@@ -741,15 +753,15 @@ public static class HeartpickEngine
 
         for (int i = 0; i < n; i++)
         {
-            var row = counts[i];
+            int rowOffset = i * n;
             int j = 0;
-            int total = row[0];
+            int total = counts[rowOffset];
             while (total <= lowThreshold && j + 1 < n)
-                total += row[++j];
+                total += counts[rowOffset + (++j)];
             int low = j + 1;
 
             while (total <= highThreshold && j + 1 < n)
-                total += row[++j];
+                total += counts[rowOffset + (++j)];
             int high = j + 1;
 
             result[i] = new HeartpickRankBand(low, high);
@@ -1061,51 +1073,89 @@ public static class HeartpickEngine
                 weights[i] = 0.018 + Math.Pow(hits[i], 0.84) * (1.0 - hits[i]);
         }
 
+        var lastSet = last is not null ? new HashSet<string>(last, StringComparer.Ordinal) : null;
+        var penSet = pen is not null ? new HashSet<string>(pen, StringComparer.Ordinal) : null;
+        var penalty = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            double factor = 1.0;
+            string id = pool[i];
+            if (lastSet is not null && lastSet.Contains(id)) factor *= 0.19;
+            if (penSet is not null && penSet.Contains(id)) factor *= 0.77;
+            if (times[i] == 0) factor *= 1.6;
+            penalty[i] = factor;
+        }
+
         double sampleRate = Math.Min(1.0, 32.0 / Math.Max(1, n));
-        var options = new List<(int I, int J, double Value)>();
+        bool singlePair = width == 2;
+        var options = singlePair
+            ? null
+            : new List<(int I, int J, double Value)>(cov is not null ? n * (n - 1) / 2 : 64);
+        double bestSingle = -1.0;
+        int bestSingleX = -1;
+        int bestSingleY = -1;
         const double invScaleSq = 1.0 / (0.42 * 0.42);
 
         for (int i = 0; i < n; i++)
         {
+            double si = s[i];
+            double penI = penalty[i];
+            double[]? covI = cov is not null ? cov[i] : null;
+            double covII = covI is not null ? covI[i] : 0.0;
+            double invDiagI = covI is null ? 1.0 / diagonal[i] : 0.0;
+            double wInvDiagISq = covI is null ? weights[i] * invDiagI * invDiagI : 0.0;
+
             for (int j = 0; j < i; j++)
             {
-                if (cov is null && rng.NextDouble() > sampleRate)
+                if (covI is null && rng.NextDouble() > sampleRate)
                     continue;
 
-                double p = 1.0 / (1.0 + Math.Exp((s[i] - s[j]) / 0.42));
+                double p = 1.0 / (1.0 + Math.Exp((si - s[j]) / 0.42));
                 double f = p * (1.0 - p) * invScaleSq;
                 double value = 0.0;
 
-                if (cov is not null)
+                if (covI is not null)
                 {
+                    var covJ = cov![j];
                     for (int kk = 0; kk < n; kk++)
                     {
-                        double diff = cov[kk][i] - cov[kk][j];
+                        double diff = covI[kk] - covJ[kk];
                         value += weights[kk] * diff * diff;
                     }
-                    value *= f / (1.0 + f * (cov[i][i] + cov[j][j] - 2.0 * cov[i][j]));
+                    value *= f / (1.0 + f * (covII + covJ[j] - 2.0 * covI[j]));
                 }
                 else
                 {
-                    double a = 1.0 / diagonal[i];
                     double b = 1.0 / diagonal[j];
-                    value = f * (weights[i] * a * a + weights[j] * b * b) / (1.0 + f * (a + b));
+                    value = f * (wInvDiagISq + weights[j] * b * b) / (1.0 + f * (invDiagI + b));
                 }
 
                 value /= 1.0 + 0.40 * model.GetPairCount(i, j);
+                value *= penI;
+                value *= penalty[j];
 
-                string idI = pool[i];
-                if (last is not null && last.Contains(idI)) value *= 0.19;
-                if (pen is not null && pen.Contains(idI)) value *= 0.77;
-                if (times[i] == 0) value *= 1.6;
-
-                string idJ = pool[j];
-                if (last is not null && last.Contains(idJ)) value *= 0.19;
-                if (pen is not null && pen.Contains(idJ)) value *= 0.77;
-                if (times[j] == 0) value *= 1.6;
-
-                options.Add((i, j, value * (0.97 + 0.06 * rng.NextDouble())));
+                double noisyValue = value * (0.97 + 0.06 * rng.NextDouble());
+                if (singlePair)
+                {
+                    if (noisyValue > bestSingle)
+                    {
+                        bestSingle = noisyValue;
+                        bestSingleX = i;
+                        bestSingleY = j;
+                    }
+                }
+                else
+                {
+                    options!.Add((i, j, noisyValue));
+                }
             }
+        }
+
+        if (singlePair)
+        {
+            if (bestSingle < 0.0)
+                return [];
+            return Shuffle([pool[bestSingleX], pool[bestSingleY]], ref rng);
         }
 
         var picks = new List<int>(width);
@@ -1114,7 +1164,7 @@ public static class HeartpickEngine
             double best = -1.0;
             int bestX = -1;
             int bestY = -1;
-            foreach (var (i, j, v) in options)
+            foreach (var (i, j, v) in options!)
             {
                 if (v > best && !picks.Contains(i) && !picks.Contains(j))
                 {
@@ -1450,25 +1500,28 @@ public static class HeartpickEngine
 
     private readonly record struct FocusCandidate(int Index, int Rank, double Sd, double Cool, double BaseValue);
 
-    private static double[][] CreateIdentityMatrix(int n)
+    private static double[][] AllocateMatrix(int n)
     {
         var m = new double[n][];
         for (int i = 0; i < n; i++)
-        {
-            var row = new double[n];
-            row[i] = 1.0;
-            m[i] = row;
-        }
+            m[i] = new double[n];
         return m;
     }
 
-    private static double[][] Cholesky(double[][] a)
+    private static void ResetIdentityMatrix(double[][] m)
+    {
+        int n = m.Length;
+        for (int i = 0; i < n; i++)
+        {
+            var row = m[i];
+            Array.Clear(row, 0, n);
+            row[i] = 1.0;
+        }
+    }
+
+    internal static void CholeskyInPlace(double[][] a, double[][] l)
     {
         int n = a.Length;
-        var l = new double[n][];
-        for (int i = 0; i < n; i++)
-            l[i] = new double[n];
-
         for (int i = 0; i < n; i++)
         {
             var li = l[i];
@@ -1482,15 +1535,13 @@ public static class HeartpickEngine
                 li[j] = i == j ? Math.Sqrt(Math.Max(1e-10, v)) : v / lj[j];
             }
         }
-
-        return l;
     }
 
-    private static double[] SolveCholesky(double[][] l, double[] b)
+    internal static void SolveCholeskyInPlace(double[][] l, double[] b, double[] x)
     {
         int n = b.Length;
-        var x = new double[n];
-        Array.Copy(b, x, n);
+        if (!ReferenceEquals(b, x))
+            Array.Copy(b, x, n);
 
         for (int i = 0; i < n; i++)
         {
@@ -1508,8 +1559,6 @@ public static class HeartpickEngine
                 sum -= x[j] * l[j][i];
             x[i] = sum / l[i][i];
         }
-
-        return x;
     }
 
     private static string CanonicalGroupKey(IReadOnlyList<string> ids)
