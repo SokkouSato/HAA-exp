@@ -25,6 +25,7 @@ public static class ResourceEntryValidator
         }
         if (entries.Count == 0 || root.GetProperty("resource").GetArrayLength() == 0)
             throw new InvalidDataException("资源中没有可用任务或资源目录");
+        var pathList = paths as IReadOnlyCollection<string> ?? paths.ToArray();
         var cache = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
         foreach (var resource in root.GetProperty("resource").EnumerateArray())
@@ -37,7 +38,7 @@ public static class ResourceEntryValidator
                 if (!cache.TryGetValue(folder, out var nodes))
                 {
                     nodes = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (var path in paths.Where(p =>
+                    foreach (var path in pathList.Where(p =>
                         p.Equals(folder + "pipeline.json", StringComparison.OrdinalIgnoreCase) ||
                         (p.StartsWith(folder + "pipeline/", StringComparison.OrdinalIgnoreCase) &&
                          p.EndsWith(".json", StringComparison.OrdinalIgnoreCase))))
@@ -45,8 +46,7 @@ public static class ResourceEntryValidator
                         try
                         {
                             using var stream = open(path);
-                            using var reader = new StreamReader(stream);
-                            using var pipeline = JsonDocument.Parse(reader.ReadToEnd(), options);
+                            using var pipeline = JsonDocument.Parse(stream, options);
                             if (pipeline.RootElement.ValueKind != JsonValueKind.Object)
                                 throw new InvalidDataException($"无效管线文件 {path}");
                             foreach (var node in pipeline.RootElement.EnumerateObject())

@@ -58,6 +58,20 @@ public sealed class UpdateService
         _updaterCapabilityProbe = updaterCapabilityProbe;
     }
 
+    private readonly record struct UpdaterBinaryFingerprint(long Length, long LastWriteTimeUtcTicks);
+    private sealed record CachedUpdaterCapabilities(UpdaterBinaryFingerprint Fingerprint, UpdaterCapabilities Capabilities);
+
+    private static readonly ConcurrentDictionary<string, CachedUpdaterCapabilities> UpdaterCapabilityCache = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    internal static Func<string, int, CancellationToken, Task<(UpdaterCapabilities Capabilities, bool ShouldCache)>>? ProbeProcessRunnerAsyncForTests;
+    internal static Action? OnInterfaceJsonParsedForTests;
+    internal static Action<int>? OnSha256ComputationThreadForTests;
+    internal static Action<int>? OnValidatePackageThreadForTests;
+    internal static Action? OnPostDownloadDiskReReadForTests;
+
+    internal static void ClearUpdaterCapabilityCache() => UpdaterCapabilityCache.Clear();
+
     public UpdaterCapabilities GetUpdaterCapabilities()
     {
         var updaterExe = Path.Combine(_rootDirectory, "updater", "HAA.Updater.exe");
@@ -66,24 +80,76 @@ public sealed class UpdateService
         return ProbeUpdaterCapabilities(updaterExe);
     }
 
+    public Task<UpdaterCapabilities> GetUpdaterCapabilitiesAsync(CancellationToken ct = default, int timeoutMs = 3000)
+    {
+        var updaterExe = Path.Combine(_rootDirectory, "updater", "HAA.Updater.exe");
+        if (_updaterCapabilityProbe is not null)
+        {
+            var probe = _updaterCapabilityProbe;
+            return Task.Run(() => probe(updaterExe), ct);
+        }
+        return ProbeUpdaterCapabilitiesAsync(updaterExe, timeoutMs, ct);
+    }
+
     public bool SupportsTransactionalResourceUpdater() =>
         GetUpdaterCapabilities().SupportsTransactionalResource;
+
+    private static bool TryValidateAndLookupCapabilityCache(
+        string updaterExePath,
+        out string fullPath,
+        out UpdaterBinaryFingerprint fingerprint,
+        out UpdaterCapabilities? cachedCapabilities)
+    {
+        fullPath = "";
+        fingerprint = default;
+        cachedCapabilities = null;
+
+        if (string.IsNullOrWhiteSpace(updaterExePath))
+            return false;
+
+        fullPath = Path.GetFullPath(updaterExePath);
+        if (!File.Exists(fullPath))
+        {
+            UpdaterCapabilityCache.TryRemove(fullPath, out _);
+            return false;
+        }
+
+        EnsureNoReparsePoints(fullPath);
+        var updaterDir = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrWhiteSpace(updaterDir) && Directory.Exists(updaterDir))
+            EnsureNoReparsePoints(updaterDir);
+
+        var info = new FileInfo(fullPath);
+        fingerprint = new UpdaterBinaryFingerprint(info.Length, info.LastWriteTimeUtc.Ticks);
+        if (UpdaterCapabilityCache.TryGetValue(fullPath, out var cached) && cached.Fingerprint == fingerprint)
+            cachedCapabilities = cached.Capabilities;
+
+        return true;
+    }
 
     public static UpdaterCapabilities ProbeUpdaterCapabilities(string updaterExePath, int timeoutMs = 3000)
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(updaterExePath) || !File.Exists(updaterExePath))
+            if (!TryValidateAndLookupCapabilityCache(updaterExePath, out var fullPath, out var fingerprint, out var cached))
                 return UpdaterCapabilities.Unavailable;
 
-            EnsureNoReparsePoints(updaterExePath);
-            var updaterDir = Path.GetDirectoryName(updaterExePath);
-            if (!string.IsNullOrWhiteSpace(updaterDir) && Directory.Exists(updaterDir))
-                EnsureNoReparsePoints(updaterDir);
+            if (cached is not null)
+                return cached;
 
+            var runner = ProbeProcessRunnerAsyncForTests;
+            if (runner is not null)
+            {
+                var (caps, shouldCache) = runner(fullPath, Math.Max(50, timeoutMs), CancellationToken.None).GetAwaiter().GetResult();
+                if (shouldCache)
+                    UpdaterCapabilityCache[fullPath] = new CachedUpdaterCapabilities(fingerprint, caps);
+                return caps;
+            }
+
+            var updaterDir = Path.GetDirectoryName(fullPath);
             var psi = new ProcessStartInfo
             {
-                FileName = updaterExePath,
+                FileName = fullPath,
                 WorkingDirectory = updaterDir ?? Environment.CurrentDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -107,17 +173,113 @@ public sealed class UpdateService
                 return UpdaterCapabilities.Unavailable;
             }
 
+            UpdaterCapabilities result;
             if (proc.ExitCode != 0)
-                return UpdaterCapabilities.Unavailable;
+            {
+                result = UpdaterCapabilities.Unavailable;
+            }
+            else
+            {
+                var stdout = stdoutTask.GetAwaiter().GetResult().Trim();
+                _ = stderrTask.GetAwaiter().GetResult();
+                result = ParseUpdaterCapabilitiesJson(stdout);
+            }
 
-            var stdout = stdoutTask.GetAwaiter().GetResult().Trim();
-            _ = stderrTask.GetAwaiter().GetResult();
-            return ParseUpdaterCapabilitiesJson(stdout);
+            UpdaterCapabilityCache[fullPath] = new CachedUpdaterCapabilities(fingerprint, result);
+            return result;
         }
         catch
         {
             return UpdaterCapabilities.Unavailable;
         }
+    }
+
+    public static Task<UpdaterCapabilities> ProbeUpdaterCapabilitiesAsync(
+        string updaterExePath,
+        int timeoutMs = 3000,
+        CancellationToken ct = default)
+    {
+        return Task.Run(async () =>
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (!TryValidateAndLookupCapabilityCache(updaterExePath, out var fullPath, out var fingerprint, out var cached))
+                    return UpdaterCapabilities.Unavailable;
+
+                if (cached is not null)
+                    return cached;
+
+                var effectiveTimeoutMs = Math.Max(50, timeoutMs);
+                var runner = ProbeProcessRunnerAsyncForTests;
+                if (runner is not null)
+                {
+                    var (caps, shouldCache) = await runner(fullPath, effectiveTimeoutMs, ct).ConfigureAwait(false);
+                    if (shouldCache)
+                        UpdaterCapabilityCache[fullPath] = new CachedUpdaterCapabilities(fingerprint, caps);
+                    return caps;
+                }
+
+                var updaterDir = Path.GetDirectoryName(fullPath);
+                var psi = new ProcessStartInfo
+                {
+                    FileName = fullPath,
+                    WorkingDirectory = updaterDir ?? Environment.CurrentDirectory,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                    StandardErrorEncoding = System.Text.Encoding.UTF8,
+                };
+                psi.ArgumentList.Add("--capabilities");
+
+                using var proc = Process.Start(psi);
+                if (proc is null)
+                    return UpdaterCapabilities.Unavailable;
+
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(effectiveTimeoutMs);
+
+                var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+                var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+                try
+                {
+                    await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                    if (ct.IsCancellationRequested)
+                        throw;
+                    return UpdaterCapabilities.Unavailable;
+                }
+
+                UpdaterCapabilities result;
+                if (proc.ExitCode != 0)
+                {
+                    result = UpdaterCapabilities.Unavailable;
+                }
+                else
+                {
+                    var stdout = (await stdoutTask.ConfigureAwait(false)).Trim();
+                    _ = await stderrTask.ConfigureAwait(false);
+                    result = ParseUpdaterCapabilitiesJson(stdout);
+                }
+
+                UpdaterCapabilityCache[fullPath] = new CachedUpdaterCapabilities(fingerprint, result);
+                return result;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return UpdaterCapabilities.Unavailable;
+            }
+        }, ct);
     }
 
     public static UpdaterCapabilities ParseUpdaterCapabilitiesJson(string json)
@@ -336,7 +498,7 @@ public sealed class UpdateService
         var roundCache = new CheckRoundCache();
         var softTask = CheckForUpdateCoreAsync(effectiveSoftFeed, channel, roundCache, ct, httpProxy);
         var resTask = CheckForResourceUpdateCoreAsync(effectiveResFeed, currentResourceVersion, channel, roundCache, ct, httpProxy);
-        await Task.WhenAll(softTask, resTask);
+        await Task.WhenAll(softTask, resTask).ConfigureAwait(false);
 
         var soft = softTask.Result;
         var res = resTask.Result;
@@ -406,8 +568,8 @@ public sealed class UpdateService
     {
         var normalizedChannel = NormalizeChannel(channel);
         var allowLocalFile = ClassifyFeedOriginAllowLocalFile(effectiveFeed);
-        var rawJson = await FetchStringWithRoundCacheAsync(effectiveFeed, httpProxy, roundCache, ct, allowLocalFile);
-        var manifest = await ParseSoftwareManifestAsync(rawJson, normalizedChannel, httpProxy, roundCache, ct, allowLocalFile);
+        var rawJson = await FetchStringWithRoundCacheAsync(effectiveFeed, httpProxy, roundCache, ct, allowLocalFile).ConfigureAwait(false);
+        var manifest = await ParseSoftwareManifestAsync(rawJson, normalizedChannel, httpProxy, roundCache, ct, allowLocalFile).ConfigureAwait(false);
 
         if (manifest is null)
             return new UpdateCheckResult(false, _currentVersion, _currentVersion, normalizedChannel, null, "", "未找到匹配当前通道的软件发布版本。");
@@ -469,8 +631,8 @@ public sealed class UpdateService
     {
         var normalizedChannel = NormalizeChannel(channel);
         var allowLocalFile = ClassifyFeedOriginAllowLocalFile(effectiveFeed);
-        var rawJson = await FetchStringWithRoundCacheAsync(effectiveFeed, httpProxy, roundCache, ct, allowLocalFile);
-        var manifest = await ParseResourceManifestAsync(rawJson, normalizedChannel, httpProxy, roundCache, ct, allowLocalFile);
+        var rawJson = await FetchStringWithRoundCacheAsync(effectiveFeed, httpProxy, roundCache, ct, allowLocalFile).ConfigureAwait(false);
+        var manifest = await ParseResourceManifestAsync(rawJson, normalizedChannel, httpProxy, roundCache, ct, allowLocalFile).ConfigureAwait(false);
 
         if (manifest is null)
             return new UpdateCheckResult(false, currentResourceVersion, currentResourceVersion, normalizedChannel, null, "", "当前发布源暂无独立资源更新包。");
@@ -534,7 +696,7 @@ public sealed class UpdateService
                     ? ExtractResourceVersionFromAssetName(resItemInRelease.Name, rel.TagName)
                     : "";
 
-                var checksumResult = await FetchChecksumsAsync(rel.ChecksumUrl, httpProxy, roundCache, ct, allowLocalFile);
+                var checksumResult = await FetchChecksumsAsync(rel.ChecksumUrl, httpProxy, roundCache, ct, allowLocalFile).ConfigureAwait(false);
                 var assets = new List<UpdateAsset>(softItems.Count);
                 foreach (var a in softItems)
                 {
@@ -603,7 +765,7 @@ public sealed class UpdateService
                     .ToList();
                 if (resAssets.Count == 0) continue;
 
-                var checksumResult = await FetchChecksumsAsync(rel.ChecksumUrl, httpProxy, roundCache, ct, allowLocalFile);
+                var checksumResult = await FetchChecksumsAsync(rel.ChecksumUrl, httpProxy, roundCache, ct, allowLocalFile).ConfigureAwait(false);
                 var chosen = resAssets[0];
                 checksumResult.Checksums.TryGetValue(chosen.Name, out var sha);
                 var resVer = ExtractResourceVersionFromAssetName(chosen.Name, rel.TagName);
@@ -726,7 +888,7 @@ public sealed class UpdateService
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var text = await FetchStringAsync(url, httpProxy, ct, allowLocalFile);
+            var text = await FetchStringAsync(url, httpProxy, ct, allowLocalFile).ConfigureAwait(false);
             foreach (var rawLine in text.Split('\n'))
             {
                 var parts = rawLine.Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
@@ -841,7 +1003,7 @@ public sealed class UpdateService
         string? httpProxy = null)
     {
         var effectiveFeed = string.IsNullOrWhiteSpace(feedUrl) ? UpdatePreferences.DefaultGitHubFeedUrl : feedUrl.Trim();
-        var (finalPath, _) = await DownloadAndVerifyZipAsync(effectiveFeed, asset, targetVersion, progress, httpProxy, ct);
+        var (finalPath, _) = await DownloadAndVerifyZipAsync(effectiveFeed, asset, targetVersion, progress, httpProxy, ct).ConfigureAwait(false);
         return _pendingStore.Register(targetVersion, finalPath, asset.Type);
     }
 
@@ -860,7 +1022,7 @@ public sealed class UpdateService
         CancellationToken ct = default,
         string? httpProxy = null)
     {
-        var capabilities = GetUpdaterCapabilities();
+        var capabilities = await GetUpdaterCapabilitiesAsync(ct).ConfigureAwait(false);
         if (!capabilities.Available || !capabilities.SupportsTransactionalResource)
         {
             var detail = !capabilities.Available
@@ -887,7 +1049,7 @@ public sealed class UpdateService
                 SourceReleaseTag = asset.SourceReleaseTag,
             };
 
-        var (zipPath, _) = await DownloadAndVerifyZipAsync(effectiveFeed, resourceAsset, targetVersion, progress, httpProxy, ct);
+        var (zipPath, _) = await DownloadAndVerifyZipAsync(effectiveFeed, resourceAsset, targetVersion, progress, httpProxy, ct).ConfigureAwait(false);
         var registration = _pendingStore.TryRegister(targetVersion, zipPath, "resource");
         if (registration.Registered)
         {
@@ -905,7 +1067,7 @@ public sealed class UpdateService
             $"已存在待安装的 {registration.ActiveRecord.PackageType.ToUpperInvariant()} 更新（{registration.ActiveRecord.TargetVersion}），保留高优先级更新队列，重启生效。");
     }
 
-    private async Task<(string FinalPath, long Bytes)> DownloadAndVerifyZipAsync(
+    private Task<(string FinalPath, long Bytes)> DownloadAndVerifyZipAsync(
         string feedUrl,
         UpdateAsset asset,
         string targetVersion,
@@ -923,6 +1085,29 @@ public sealed class UpdateService
         var resolvedUri = ResolveAssetUri(feedUrl, asset.Url, allowLocalFile);
         ValidateResolvedAssetUri(resolvedUri, allowLocalFile);
 
+        return Task.Run(
+            () => DownloadAndVerifyZipCoreAsync(
+                asset,
+                targetVersion,
+                expectedSha256,
+                expectedResourceVersion,
+                resolvedUri,
+                progress,
+                httpProxy,
+                ct),
+            ct);
+    }
+
+    private async Task<(string FinalPath, long Bytes)> DownloadAndVerifyZipCoreAsync(
+        UpdateAsset asset,
+        string targetVersion,
+        string expectedSha256,
+        string? expectedResourceVersion,
+        Uri resolvedUri,
+        IProgress<double>? progress,
+        string? httpProxy,
+        CancellationToken ct)
+    {
         var packagesDir = Path.Combine(_rootDirectory, "update", "packages");
         Directory.CreateDirectory(packagesDir);
 
@@ -936,41 +1121,64 @@ public sealed class UpdateService
         // 本地缓存：同名更新包存在且 SHA-256 一致时直接复用，不再重复下载
         if (File.Exists(finalPath))
         {
-            try
+            var cachedLength = await Task.Run<long?>(() =>
             {
-                if (string.Equals(ComputeSha256Hex(finalPath), expectedSha256, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    ValidatePackage(finalPath, asset.Type, expectedResourceVersion);
-                    progress?.Report(1.0);
-                    return (finalPath, new FileInfo(finalPath).Length);
+                    OnSha256ComputationThreadForTests?.Invoke(Environment.CurrentManagedThreadId);
+                    if (string.Equals(ComputeSha256Hex(finalPath), expectedSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ValidatePackage(finalPath, asset.Type, expectedResourceVersion);
+                        return new FileInfo(finalPath).Length;
+                    }
                 }
+                catch { /* 缓存无效则重新下载 */ }
+                return null;
+            }, ct).ConfigureAwait(false);
+
+            if (cachedLength.HasValue)
+            {
+                progress?.Report(1.0);
+                return (finalPath, cachedLength.Value);
             }
-            catch { /* 缓存无效则重新下载 */ }
         }
 
+        long downloadedBytes;
+        string actualHash;
         if (resolvedUri.IsFile)
         {
-            await CopyFileWithProgressAsync(resolvedUri.LocalPath, downloadPath, progress, ct);
+            (downloadedBytes, actualHash) = await CopyFileWithProgressAsync(resolvedUri.LocalPath, downloadPath, progress, ct).ConfigureAwait(false);
         }
         else
         {
             var http = CreateHttpClient(httpProxy, out var disposeClient);
             try
             {
-                using var resp = await SendGetWithHttpsRedirectsAsync(http, resolvedUri, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var resp = await SendGetWithHttpsRedirectsAsync(http, resolvedUri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 resp.EnsureSuccessStatusCode();
                 var total = resp.Content.Headers.ContentLength ?? asset.Size;
-                await using var src = await resp.Content.ReadAsStreamAsync(ct);
-                await using var dst = File.Create(downloadPath);
-                var buffer = new byte[81920];
-                long copied = 0;
-                int read;
-                while ((read = await src.ReadAsync(buffer, ct)) > 0)
+                var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                await using (src.ConfigureAwait(false))
                 {
-                    await dst.WriteAsync(buffer.AsMemory(0, read), ct);
-                    copied += read;
-                    if (total > 0)
-                        progress?.Report(Math.Clamp((double)copied / total, 0, 1));
+                    var dst = File.Create(downloadPath);
+                    await using (dst.ConfigureAwait(false))
+                    {
+                        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                        var buffer = new byte[81920];
+                        long copied = 0;
+                        int read;
+                        while ((read = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                        {
+                            OnSha256ComputationThreadForTests?.Invoke(Environment.CurrentManagedThreadId);
+                            hasher.AppendData(buffer, 0, read);
+                            await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                            copied += read;
+                            if (total > 0)
+                                progress?.Report(Math.Clamp((double)copied / total, 0, 1));
+                        }
+                        downloadedBytes = copied;
+                        actualHash = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+                    }
                 }
             }
             finally
@@ -980,17 +1188,15 @@ public sealed class UpdateService
         }
 
         // Verify size & SHA-256 unconditionally (NEVER silently skip)
-        var fileInfo = new FileInfo(downloadPath);
-        if (asset.Size > 0 && fileInfo.Length != asset.Size)
+        if (asset.Size > 0 && downloadedBytes != asset.Size)
         {
             File.Delete(downloadPath);
             throw new UpdateVerificationException(
                 UpdateVerificationErrorCode.SizeMismatch,
                 safeFileName,
-                $"更新包大小校验失败：期望 {asset.Size} 字节，实际 {fileInfo.Length} 字节。");
+                $"更新包大小校验失败：期望 {asset.Size} 字节，实际 {downloadedBytes} 字节。");
         }
 
-        var actualHash = ComputeSha256Hex(downloadPath);
         if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
         {
             File.Delete(downloadPath);
@@ -1004,7 +1210,7 @@ public sealed class UpdateService
 
         try
         {
-            ValidatePackage(downloadPath, asset.Type, expectedResourceVersion);
+            await Task.Run(() => ValidatePackage(downloadPath, asset.Type, expectedResourceVersion), ct).ConfigureAwait(false);
         }
         catch
         {
@@ -1014,11 +1220,12 @@ public sealed class UpdateService
 
         File.Move(downloadPath, finalPath, overwrite: true);
         progress?.Report(1.0);
-        return (finalPath, fileInfo.Length);
+        return (finalPath, downloadedBytes);
     }
 
     public static void ValidatePackage(string zipPath, string packageType, string? expectedVersion = null)
     {
+        OnValidatePackageThreadForTests?.Invoke(Environment.CurrentManagedThreadId);
         var type = string.IsNullOrWhiteSpace(packageType) ? "full" : packageType.Trim().ToLowerInvariant();
         using var zip = ZipFile.OpenRead(zipPath);
 
@@ -1109,6 +1316,7 @@ public sealed class UpdateService
         JsonDocument doc;
         try
         {
+            OnInterfaceJsonParsedForTests?.Invoke();
             doc = JsonDocument.Parse(interfaceJsonText, StrictJsonDocumentOptions);
         }
         catch (Exception ex)
@@ -1205,12 +1413,13 @@ public sealed class UpdateService
                     }
                 }
             }
-        }
 
-        using (var pipelineDoc = JsonDocument.Parse(interfaceJsonText, StrictJsonDocumentOptions))
-            ResourceEntryValidator.Validate(pipelineDoc.RootElement,
+            ResourceEntryValidator.Validate(
+                root,
                 entriesByPath.Keys.Where(p => p.StartsWith("assets/", StringComparison.OrdinalIgnoreCase))
-                    .Select(p => p["assets/".Length..]), p => entriesByPath["assets/" + p].Open());
+                    .Select(p => p["assets/".Length..]),
+                p => entriesByPath["assets/" + p].Open());
+        }
 
         if (entriesByPath.TryGetValue("assets/data/task_capabilities.json", out var capEntry))
         {
@@ -1435,7 +1644,7 @@ public sealed class UpdateService
 
         for (int redirectCount = 0; ; redirectCount++)
         {
-            var response = await http.GetAsync(currentUri, completionOption, ct);
+            var response = await http.GetAsync(currentUri, completionOption, ct).ConfigureAwait(false);
             if (!IsRedirectStatusCode(response.StatusCode))
                 return response;
 
@@ -1497,7 +1706,7 @@ public sealed class UpdateService
                 if (!allowLocalFile)
                     throw new InvalidOperationException($"HTTPS 更新源不允许读取本地文件：{trimmed}");
 
-                return await File.ReadAllTextAsync(uri.LocalPath, ct);
+                return await File.ReadAllTextAsync(uri.LocalPath, ct).ConfigureAwait(false);
             }
 
             if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
@@ -1506,9 +1715,9 @@ public sealed class UpdateService
             var http = CreateHttpClient(httpProxy, out var disposeClient);
             try
             {
-                using var resp = await SendGetWithHttpsRedirectsAsync(http, uri, HttpCompletionOption.ResponseContentRead, ct);
+                using var resp = await SendGetWithHttpsRedirectsAsync(http, uri, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
                 resp.EnsureSuccessStatusCode();
-                return await resp.Content.ReadAsStringAsync(ct);
+                return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             }
             finally
             {
@@ -1520,7 +1729,7 @@ public sealed class UpdateService
             throw new InvalidOperationException($"HTTPS 更新源仅允许 https 绝对地址：{trimmed}");
 
         if (File.Exists(trimmed))
-            return await File.ReadAllTextAsync(trimmed, ct);
+            return await File.ReadAllTextAsync(trimmed, ct).ConfigureAwait(false);
 
         throw new InvalidOperationException($"无效的更新源地址或本地文件不存在：{trimmed}");
     }
@@ -1587,25 +1796,36 @@ public sealed class UpdateService
         return localResolved;
     }
 
-    private static async Task CopyFileWithProgressAsync(string srcPath, string dstPath, IProgress<double>? progress, CancellationToken ct)
+    private static async Task<(long BytesCopied, string Sha256Hex)> CopyFileWithProgressAsync(string srcPath, string dstPath, IProgress<double>? progress, CancellationToken ct)
     {
         var total = new FileInfo(srcPath).Length;
-        await using var src = File.OpenRead(srcPath);
-        await using var dst = File.Create(dstPath);
-        var buf = new byte[81920];
-        long copied = 0;
-        int read;
-        while ((read = await src.ReadAsync(buf, ct)) > 0)
+        var src = File.OpenRead(srcPath);
+        await using (src.ConfigureAwait(false))
         {
-            await dst.WriteAsync(buf.AsMemory(0, read), ct);
-            copied += read;
-            if (total > 0)
-                progress?.Report(Math.Clamp((double)copied / total, 0, 1));
+            var dst = File.Create(dstPath);
+            await using (dst.ConfigureAwait(false))
+            {
+                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buf = new byte[81920];
+                long copied = 0;
+                int read;
+                while ((read = await src.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+                {
+                    OnSha256ComputationThreadForTests?.Invoke(Environment.CurrentManagedThreadId);
+                    hasher.AppendData(buf, 0, read);
+                    await dst.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
+                    copied += read;
+                    if (total > 0)
+                        progress?.Report(Math.Clamp((double)copied / total, 0, 1));
+                }
+                return (copied, Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant());
+            }
         }
     }
 
     public static string ComputeSha256Hex(string filePath)
     {
+        OnPostDownloadDiskReReadForTests?.Invoke();
         using var sha = SHA256.Create();
         using var stream = File.OpenRead(filePath);
         return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();

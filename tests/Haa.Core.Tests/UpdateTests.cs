@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
@@ -1462,6 +1463,521 @@ public static class UpdateTests
                 try { Directory.Delete(root, true); } catch { }
             }
         });
+
+        runner.AddAsync("Perf.SingleThreadSyncContext_NeverRunsProbeHashOrValidateOnUiThread", async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-perf-ui-{Guid.NewGuid():N}");
+            var feedDir = Path.Combine(root, "feed");
+            var appDir = Path.Combine(root, "app");
+            Directory.CreateDirectory(feedDir);
+            Directory.CreateDirectory(appDir);
+            try
+            {
+                var resZip = Path.Combine(feedDir, "HAA-resource-v2.0.1.zip");
+                CreateValidResourceZip(resZip, "v2.0.1", extraEntries:
+                [
+                    ("assets/resource/base/pipeline/combat.json", """{"Combat.Node":{"next":[]}}"""),
+                    ("assets/blob.bin", new string('X', 256 * 1024)),
+                ]);
+                var resBytes = File.ReadAllBytes(resZip);
+                var resSha = UpdateService.ComputeSha256Hex(resZip);
+
+                var softZip = Path.Combine(feedDir, "HAA-2.2.0-full.zip");
+                using (var z = ZipFile.Open(softZip, ZipArchiveMode.Create))
+                {
+                    using (var sw = new StreamWriter(z.CreateEntry("HAA.exe").Open())) sw.Write("exe");
+                    using (var sw = new StreamWriter(z.CreateEntry("filelist.txt").Open())) sw.Write("HAA.exe\n");
+                    using (var sw = new StreamWriter(z.CreateEntry("payload.bin").Open())) sw.Write(new string('Y', 128 * 1024));
+                }
+                var softBytes = File.ReadAllBytes(softZip);
+                var softSha = UpdateService.ComputeSha256Hex(softZip);
+
+                const string httpsFeed = "https://mock-feed.example.invalid/releases";
+                const string resUrl = "https://mock-feed.example.invalid/HAA-resource-v2.0.1.zip";
+                const string softUrl = "https://mock-feed.example.invalid/HAA-2.2.0-full.zip";
+
+                var handler = new MockCountingHttpHandler(new Dictionary<string, (HttpStatusCode, byte[], string)>
+                {
+                    [resUrl] = (HttpStatusCode.OK, resBytes, "application/zip"),
+                    [softUrl] = (HttpStatusCode.OK, softBytes, "application/zip"),
+                });
+                using var http = new HttpClient(handler);
+
+                var probeThreads = new ConcurrentBag<int>();
+                var hashThreads = new ConcurrentBag<int>();
+                var validateThreads = new ConcurrentBag<int>();
+
+                UpdateService.OnSha256ComputationThreadForTests = tid => hashThreads.Add(tid);
+                UpdateService.OnValidatePackageThreadForTests = tid => validateThreads.Add(tid);
+
+                try
+                {
+                    using var uiContext = new SingleThreadSynchronizationContext();
+                    await uiContext.RunAsync(async () =>
+                    {
+                        var uiThreadId = Environment.CurrentManagedThreadId;
+                        Assert.Equal(uiContext.ThreadId, uiThreadId);
+
+                        var svc = new UpdateService(
+                            appDir,
+                            "2.1.0",
+                            http,
+                            updaterCapabilityProbe: _ =>
+                            {
+                                probeThreads.Add(Environment.CurrentManagedThreadId);
+                                return new UpdaterCapabilities(true, "0.3.0", ["full", "ota", "resource"], true);
+                            });
+
+                        var resAsset = new UpdateAsset
+                        {
+                            Name = "HAA-resource-v2.0.1.zip",
+                            Url = resUrl,
+                            Sha256 = resSha,
+                            Size = resBytes.Length,
+                            Type = "resource",
+                        };
+
+                        // 1. Fresh HTTPS resource update download + probe + incremental hash + validate
+                        var res1 = await svc.DownloadAndPrepareResourceUpdateAsync(httpsFeed, resAsset, "v2.0.1");
+                        Assert.Equal(ResourceUpdateApplyMode.StagedForRestart, res1.Mode);
+                        Assert.Equal(uiThreadId, Environment.CurrentManagedThreadId);
+
+                        // 2. Local-cache hit resource update (ComputeSha256Hex + ValidatePackage off UI thread)
+                        var res2 = await svc.DownloadAndPrepareResourceUpdateAsync(httpsFeed, resAsset, "v2.0.1");
+                        Assert.Equal(ResourceUpdateApplyMode.StagedForRestart, res2.Mode);
+                        Assert.Equal(uiThreadId, Environment.CurrentManagedThreadId);
+
+                        // 3. Fresh HTTPS software update download
+                        var softHttpsAsset = new UpdateAsset
+                        {
+                            Name = "HAA-2.2.0-full.zip",
+                            Url = softUrl,
+                            Sha256 = softSha,
+                            Size = softBytes.Length,
+                            Type = "full",
+                        };
+                        var stagedHttps = await svc.DownloadAndStageAsync(httpsFeed, softHttpsAsset, "2.2.0");
+                        Assert.Equal("2.2.0", stagedHttps.TargetVersion);
+                        Assert.Equal(uiThreadId, Environment.CurrentManagedThreadId);
+
+                        // 4. Fresh local-file software update copy + incremental hash + validate
+                        var softLocalAsset = new UpdateAsset
+                        {
+                            Name = "HAA-2.2.0-local-full.zip",
+                            Url = new Uri(softZip).AbsoluteUri,
+                            Sha256 = softSha,
+                            Size = softBytes.Length,
+                            Type = "full",
+                        };
+                        var stagedLocal = await svc.DownloadAndStageAsync(feedDir, softLocalAsset, "2.2.0");
+                        Assert.Equal("2.2.0", stagedLocal.TargetVersion);
+                        Assert.Equal(uiThreadId, Environment.CurrentManagedThreadId);
+
+                        // 5. Local-cache hit software update
+                        var stagedCached = await svc.DownloadAndStageAsync(feedDir, softLocalAsset, "2.2.0");
+                        Assert.Equal("2.2.0", stagedCached.TargetVersion);
+                        Assert.Equal(uiThreadId, Environment.CurrentManagedThreadId);
+
+                        Assert.True(!probeThreads.IsEmpty, "Expected capability probe to execute");
+                        Assert.True(!hashThreads.IsEmpty, "Expected SHA-256 hashing to execute");
+                        Assert.True(!validateThreads.IsEmpty, "Expected ValidatePackage to execute");
+
+                        Assert.False(probeThreads.Contains(uiThreadId), "Capability probing must NOT run on UI SynchronizationContext thread");
+                        Assert.False(hashThreads.Contains(uiThreadId), "SHA-256 hashing must NOT run on UI SynchronizationContext thread");
+                        Assert.False(validateThreads.Contains(uiThreadId), "ValidatePackage must NOT run on UI SynchronizationContext thread");
+                    });
+                }
+                finally
+                {
+                    UpdateService.OnSha256ComputationThreadForTests = null;
+                    UpdateService.OnValidatePackageThreadForTests = null;
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        runner.AddAsync("Perf.UpdaterCapabilities_CachesByFingerprint_InvalidatesOnChange_AndBypassesForInjectedProbe", async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-perf-capcache-{Guid.NewGuid():N}");
+            var updaterDir = Path.Combine(root, "updater");
+            Directory.CreateDirectory(updaterDir);
+            var updaterExe = Path.Combine(updaterDir, "HAA.Updater.exe");
+            File.WriteAllText(updaterExe, "fake-updater-v1");
+            var t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(updaterExe, t0);
+
+            try
+            {
+                UpdateService.ClearUpdaterCapabilityCache();
+                var processProbeCount = 0;
+                UpdateService.ProbeProcessRunnerAsyncForTests = (_, _, _) =>
+                {
+                    var call = Interlocked.Increment(ref processProbeCount);
+                    var caps = new UpdaterCapabilities(true, $"0.3.{call}", ["full", "ota", "resource"], true);
+                    return Task.FromResult((caps, true));
+                };
+
+                try
+                {
+                    var svc = new UpdateService(root, "2.1.0");
+
+                    // 1. First async probe populates cache
+                    var c1 = await svc.GetUpdaterCapabilitiesAsync();
+                    Assert.True(c1.Available && c1.SupportsTransactionalResource);
+                    Assert.Equal("0.3.1", c1.Version);
+                    Assert.Equal(1, processProbeCount);
+
+                    // 2. Repeated async and sync probes (including LaunchPendingUpdate's SupportsTransactionalResourceUpdater) hit cache
+                    var c2 = await svc.GetUpdaterCapabilitiesAsync();
+                    var c3 = svc.GetUpdaterCapabilities();
+                    Assert.True(svc.SupportsTransactionalResourceUpdater());
+                    Assert.Equal("0.3.1", c2.Version);
+                    Assert.Equal("0.3.1", c3.Version);
+                    Assert.Equal(1, processProbeCount);
+
+                    // 3. Updating LastWriteTimeUtc invalidates cache
+                    File.SetLastWriteTimeUtc(updaterExe, t0.AddSeconds(10));
+                    var c4 = await svc.GetUpdaterCapabilitiesAsync();
+                    Assert.Equal("0.3.2", c4.Version);
+                    Assert.Equal(2, processProbeCount);
+
+                    // 4. Updating file size invalidates cache
+                    File.WriteAllText(updaterExe, "fake-updater-v2-longer-payload");
+                    File.SetLastWriteTimeUtc(updaterExe, t0.AddSeconds(10));
+                    var c5 = await svc.GetUpdaterCapabilitiesAsync();
+                    Assert.Equal("0.3.3", c5.Version);
+                    Assert.Equal(3, processProbeCount);
+
+                    // 5. Injected _updaterCapabilityProbe bypasses cache on both sync and async paths
+                    var injectedCalls = 0;
+                    var injectedSvc = new UpdateService(
+                        root,
+                        "2.1.0",
+                        updaterCapabilityProbe: _ =>
+                        {
+                            var n = Interlocked.Increment(ref injectedCalls);
+                            return new UpdaterCapabilities(true, $"injected-{n}", ["full", "resource"], true);
+                        });
+                    var i1 = await injectedSvc.GetUpdaterCapabilitiesAsync();
+                    var i2 = await injectedSvc.GetUpdaterCapabilitiesAsync();
+                    var i3 = injectedSvc.GetUpdaterCapabilities();
+                    Assert.Equal("injected-1", i1.Version);
+                    Assert.Equal("injected-2", i2.Version);
+                    Assert.Equal("injected-3", i3.Version);
+                    Assert.Equal(3, injectedCalls);
+                    Assert.Equal(3, processProbeCount);
+                }
+                finally
+                {
+                    UpdateService.ProbeProcessRunnerAsyncForTests = null;
+                    UpdateService.ClearUpdaterCapabilityCache();
+                }
+
+                // 6. Real async process probe + timeout verification on POSIX environments
+                if (!OperatingSystem.IsWindows())
+                {
+                    var probeLog = Path.Combine(root, "probe-invocations.log");
+                    var fastScript = Path.Combine(root, "fast-updater.sh");
+                    File.WriteAllText(
+                        fastScript,
+                        "#!/bin/sh\n" +
+                        $"echo hit >> \"{probeLog}\"\n" +
+                        "echo '{\"schema\":1,\"version\":\"0.4.0\",\"packageTypes\":[\"full\",\"ota\",\"resource\"],\"transactionalResource\":true,\"managedAssetSnapshot\":true,\"firstBootRollback\":true}'\n");
+                    File.SetUnixFileMode(
+                        fastScript,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+                    var real1 = await UpdateService.ProbeUpdaterCapabilitiesAsync(fastScript, timeoutMs: 3000);
+                    var real2 = UpdateService.ProbeUpdaterCapabilities(fastScript, timeoutMs: 3000);
+                    Assert.True(real1.Available && real1.SupportsTransactionalResource);
+                    Assert.Equal("0.4.0", real1.Version);
+                    Assert.Equal("0.4.0", real2.Version);
+                    Assert.Equal(1, File.ReadAllLines(probeLog).Length);
+
+                    var slowScript = Path.Combine(root, "slow-updater.sh");
+                    File.WriteAllText(slowScript, "#!/bin/sh\nsleep 5\n");
+                    File.SetUnixFileMode(
+                        slowScript,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+                    var swTimeout = Stopwatch.StartNew();
+                    var timedOut = await UpdateService.ProbeUpdaterCapabilitiesAsync(slowScript, timeoutMs: 120);
+                    swTimeout.Stop();
+                    Assert.False(timedOut.Available);
+                    Assert.True(swTimeout.ElapsedMilliseconds < 2500, $"Expected prompt timeout kill, got {swTimeout.ElapsedMilliseconds} ms");
+                }
+            }
+            finally
+            {
+                UpdateService.ClearUpdaterCapabilityCache();
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        runner.AddAsync("Perf.IncrementalHash_RejectsDigestMismatchAndAvoidsPostDownloadDiskReRead", async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-perf-inchash-{Guid.NewGuid():N}");
+            var feedDir = Path.Combine(root, "feed");
+            var appDir = Path.Combine(root, "app");
+            Directory.CreateDirectory(feedDir);
+            Directory.CreateDirectory(appDir);
+
+            try
+            {
+                var resZip = Path.Combine(feedDir, "HAA-resource-v1.9.0.zip");
+                CreateValidResourceZip(resZip, "v1.9.0", extraEntries: [("assets/data.bin", new string('A', 200_000))]);
+                var resBytes = File.ReadAllBytes(resZip);
+                var validSha = UpdateService.ComputeSha256Hex(resZip);
+                var wrongSha = new string('0', 64);
+
+                const string httpsFeed = "https://mock-feed.example.invalid/releases";
+                const string resUrl = "https://mock-feed.example.invalid/HAA-resource-v1.9.0.zip";
+                var handler = new MockCountingHttpHandler(new Dictionary<string, (HttpStatusCode, byte[], string)>
+                {
+                    [resUrl] = (HttpStatusCode.OK, resBytes, "application/zip"),
+                });
+                using var http = new HttpClient(handler);
+                var svc = new UpdateService(
+                    appDir,
+                    "2.1.0",
+                    http,
+                    updaterCapabilityProbe: _ => new UpdaterCapabilities(true, "0.3.0", ["full", "ota", "resource"], true));
+
+                var postDownloadReReads = 0;
+                UpdateService.OnPostDownloadDiskReReadForTests = () => Interlocked.Increment(ref postDownloadReReads);
+                try
+                {
+                    // 1. HTTPS digest mismatch rejected via IncrementalHash with zero post-download ComputeSha256Hex disk re-reads
+                    var badHttpsAsset = new UpdateAsset
+                    {
+                        Name = "HAA-resource-bad-https.zip",
+                        Url = resUrl,
+                        Sha256 = wrongSha,
+                        Size = resBytes.Length,
+                        Type = "resource",
+                    };
+                    UpdateVerificationException? httpsEx = null;
+                    try { await svc.DownloadAndPrepareResourceUpdateAsync(httpsFeed, badHttpsAsset, "v1.9.0"); }
+                    catch (UpdateVerificationException ex) { httpsEx = ex; }
+                    Assert.NotNull(httpsEx);
+                    Assert.Equal(UpdateVerificationErrorCode.DigestMismatch, httpsEx!.ErrorCode);
+                    Assert.Equal(wrongSha, httpsEx.ExpectedSha256);
+                    Assert.Equal(validSha, httpsEx.ActualSha256);
+                    Assert.Equal(0, postDownloadReReads);
+                    Assert.False(File.Exists(Path.Combine(appDir, "update", "packages", "HAA-resource-bad-https.zip.download")));
+                    Assert.Null(svc.Pending);
+
+                    // 2. Local file copy digest mismatch rejected via IncrementalHash with zero post-download ComputeSha256Hex disk re-reads
+                    var badLocalAsset = new UpdateAsset
+                    {
+                        Name = "HAA-resource-bad-local.zip",
+                        Url = new Uri(resZip).AbsoluteUri,
+                        Sha256 = wrongSha,
+                        Size = resBytes.Length,
+                        Type = "resource",
+                    };
+                    UpdateVerificationException? localEx = null;
+                    try { await svc.DownloadAndPrepareResourceUpdateAsync(feedDir, badLocalAsset, "v1.9.0"); }
+                    catch (UpdateVerificationException ex) { localEx = ex; }
+                    Assert.NotNull(localEx);
+                    Assert.Equal(UpdateVerificationErrorCode.DigestMismatch, localEx!.ErrorCode);
+                    Assert.Equal(validSha, localEx.ActualSha256);
+                    Assert.Equal(0, postDownloadReReads);
+                    Assert.Null(svc.Pending);
+
+                    // 3. Valid HTTPS download succeeds with zero post-download ComputeSha256Hex disk re-reads
+                    var goodAsset = new UpdateAsset
+                    {
+                        Name = "HAA-resource-v1.9.0.zip",
+                        Url = resUrl,
+                        Sha256 = validSha,
+                        Size = resBytes.Length,
+                        Type = "resource",
+                    };
+                    var ok = await svc.DownloadAndPrepareResourceUpdateAsync(httpsFeed, goodAsset, "v1.9.0");
+                    Assert.Equal(ResourceUpdateApplyMode.StagedForRestart, ok.Mode);
+                    Assert.Equal(0, postDownloadReReads);
+                }
+                finally
+                {
+                    UpdateService.OnPostDownloadDiskReReadForTests = null;
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        runner.Add("Perf.ValidatePackage_ResourceArchive_ParsesInterfaceJsonExactlyOnce", () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-perf-singleparse-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(root);
+            try
+            {
+                var resZip = Path.Combine(root, "HAA-resource-v1.8.0.zip");
+                CreateValidResourceZip(resZip, "v1.8.0", extraEntries:
+                [
+                    ("assets/resource/base/pipeline/extra.json", """{"Extra.Node":{"next":[]}}""")
+                ]);
+
+                var parseCount = 0;
+                UpdateService.OnInterfaceJsonParsedForTests = () => Interlocked.Increment(ref parseCount);
+                try
+                {
+                    UpdateService.ValidatePackage(resZip, "resource", "v1.8.0");
+                }
+                finally
+                {
+                    UpdateService.OnInterfaceJsonParsedForTests = null;
+                }
+
+                Assert.Equal(1, parseCount, "assets/interface.json must be parsed exactly once during ValidatePackage");
+
+                // Verify ResourceEntryValidator.Validate uses the pre-parsed JsonElement and never re-opens interface.json
+                var openedPaths = new List<string>();
+                using (var doc = JsonDocument.Parse(CreateValidResourceInterfaceJson("v1.8.0")))
+                {
+                    ResourceEntryValidator.Validate(
+                        doc.RootElement,
+                        ["interface.json", "resource/base/pipeline.json"],
+                        p =>
+                        {
+                            openedPaths.Add(p);
+                            return new MemoryStream(Encoding.UTF8.GetBytes("""{"Startup.Entry":{"next":[]}}"""));
+                        });
+                }
+                Assert.False(openedPaths.Any(p => p.EndsWith("interface.json", StringComparison.OrdinalIgnoreCase)));
+                Assert.Equal(1, openedPaths.Count);
+
+                // Verify ResourceEntryValidator.ValidateDirectory behavior remains unchanged
+                var extractedAssets = Path.Combine(root, "extracted-assets");
+                Directory.CreateDirectory(Path.Combine(extractedAssets, "resource", "base"));
+                File.WriteAllText(Path.Combine(extractedAssets, "interface.json"), CreateValidResourceInterfaceJson("v1.8.0"));
+                File.WriteAllText(Path.Combine(extractedAssets, "resource", "base", "pipeline.json"), """{"Startup.Entry":{"next":[]}}""");
+                ResourceEntryValidator.ValidateDirectory(extractedAssets);
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        runner.AddAsync("Perf.Benchmark_ResourceDownloadAndVerify_EliminatesUiBlockingAndDuplicateDiskReads", async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-perf-bench-{Guid.NewGuid():N}");
+            var appDir = Path.Combine(root, "app");
+            Directory.CreateDirectory(appDir);
+
+            try
+            {
+                // Build a representative ~3 MB resource ZIP with multiple pipeline files
+                var zipPath = Path.Combine(root, "HAA-resource-v2.5.0.zip");
+                var extra = new List<(string Path, string Content)>();
+                var pipelineNodes = new StringBuilder("{");
+                for (int i = 0; i < 40; i++)
+                {
+                    if (i > 0) pipelineNodes.Append(',');
+                    pipelineNodes.Append($"\"Node_{i}\":{{\"recognition\":\"DirectHit\",\"next\":[\"Node_{i + 1}\"]}}");
+                }
+                pipelineNodes.Append('}');
+                var pipelineJson = pipelineNodes.ToString();
+                for (int i = 0; i < 16; i++)
+                    extra.Add(($"assets/resource/base/pipeline/module_{i:D2}.json", pipelineJson));
+                CreateValidResourceZip(zipPath, "v2.5.0", extraEntries: extra.ToArray());
+                // Add deterministic incompressible image-like blobs so the archive is ~3 MB on disk
+                using (var z = ZipFile.Open(zipPath, ZipArchiveMode.Update))
+                {
+                    var rng = new Random(42);
+                    var blob = new byte[256 * 1024];
+                    for (int i = 0; i < 12; i++)
+                    {
+                        rng.NextBytes(blob);
+                        using var s = z.CreateEntry($"assets/resource/base/image/sheet_{i:D2}.bin", CompressionLevel.NoCompression).Open();
+                        s.Write(blob, 0, blob.Length);
+                    }
+                }
+                var zipBytes = File.ReadAllBytes(zipPath);
+                var expectedSha = UpdateService.ComputeSha256Hex(zipPath);
+
+                const string httpsFeed = "https://mock-feed.example.invalid/releases";
+                const string resUrl = "https://mock-feed.example.invalid/HAA-resource-v2.5.0.zip";
+                var handler = new MockCountingHttpHandler(new Dictionary<string, (HttpStatusCode, byte[], string)>
+                {
+                    [resUrl] = (HttpStatusCode.OK, zipBytes, "application/zip"),
+                });
+                using var http = new HttpClient(handler);
+
+                // Baseline (before): simulate synchronous probe + post-download disk re-read + ValidatePackage on the UI thread
+                double beforeUiBlockMs = 0;
+                double beforeTotalMs = 0;
+                using (var baselineUi = new SingleThreadSynchronizationContext())
+                {
+                    await baselineUi.RunAsync(() =>
+                    {
+                        var sw = Stopwatch.StartNew();
+                        _ = UpdateService.ComputeSha256Hex(zipPath);
+                        UpdateService.ValidatePackage(zipPath, "resource", "v2.5.0");
+                        sw.Stop();
+                        beforeUiBlockMs = sw.Elapsed.TotalMilliseconds;
+                        beforeTotalMs = sw.Elapsed.TotalMilliseconds;
+                        return Task.CompletedTask;
+                    });
+                }
+
+                // After: async DownloadAndPrepareResourceUpdateAsync under SingleThreadSynchronizationContext
+                var postDownloadReReads = 0;
+                UpdateService.OnPostDownloadDiskReReadForTests = () => Interlocked.Increment(ref postDownloadReReads);
+                double afterUiBlockMs;
+                double afterTotalMs;
+                try
+                {
+                    using var afterUi = new SingleThreadSynchronizationContext();
+                    var svc = new UpdateService(
+                        appDir,
+                        "2.1.0",
+                        http,
+                        updaterCapabilityProbe: _ => new UpdaterCapabilities(true, "0.3.0", ["full", "ota", "resource"], true));
+                    var asset = new UpdateAsset
+                    {
+                        Name = "HAA-resource-v2.5.0.zip",
+                        Url = resUrl,
+                        Sha256 = expectedSha,
+                        Size = zipBytes.Length,
+                        Type = "resource",
+                    };
+
+                    var swTotal = Stopwatch.StartNew();
+                    await afterUi.RunAsync(async () =>
+                    {
+                        var res = await svc.DownloadAndPrepareResourceUpdateAsync(httpsFeed, asset, "v2.5.0");
+                        Assert.Equal(ResourceUpdateApplyMode.StagedForRestart, res.Mode);
+                    });
+                    swTotal.Stop();
+                    afterTotalMs = swTotal.Elapsed.TotalMilliseconds;
+                    afterUiBlockMs = afterUi.TotalCallbackExecutionMs;
+                }
+                finally
+                {
+                    UpdateService.OnPostDownloadDiskReReadForTests = null;
+                }
+
+                Console.WriteLine(
+                    $"    [Metric Perf/UpdateAsync] zipBytes={zipBytes.Length} beforeUiBlockMs={beforeUiBlockMs:F2} afterUiBlockMs={afterUiBlockMs:F2} beforeTotalMs={beforeTotalMs:F2} afterTotalMs={afterTotalMs:F2} postDownloadDiskReReads={postDownloadReReads}");
+
+                Assert.Equal(0, postDownloadReReads, "Freshly downloaded package must perform zero post-download disk re-reads for SHA-256");
+                Assert.True(
+                    afterUiBlockMs < Math.Max(20.0, beforeUiBlockMs),
+                    $"Expected UI-thread blocking ({afterUiBlockMs:F2} ms) to be near zero and below baseline ({beforeUiBlockMs:F2} ms)");
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
     }
 
     private static string CreateValidResourceInterfaceJson(string version, string resourcePath = "resource/base") =>
@@ -1545,5 +2061,85 @@ public static class UpdateTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(responder(request));
+    }
+
+    private sealed class SingleThreadSynchronizationContext : SynchronizationContext, IDisposable
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
+        private readonly Thread _thread;
+        private long _callbackTicks;
+
+        public int ThreadId => _thread.ManagedThreadId;
+        public double TotalCallbackExecutionMs => _callbackTicks * 1000.0 / Stopwatch.Frequency;
+
+        public SingleThreadSynchronizationContext()
+        {
+            _thread = new Thread(Pump)
+            {
+                IsBackground = true,
+                Name = "HaaTestUiContext"
+            };
+            _thread.Start();
+        }
+
+        private void Pump()
+        {
+            SetSynchronizationContext(this);
+            foreach (var (callback, state) in _queue.GetConsumingEnumerable())
+            {
+                var start = Stopwatch.GetTimestamp();
+                callback(state);
+                Interlocked.Add(ref _callbackTicks, Stopwatch.GetTimestamp() - start);
+            }
+        }
+
+        public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
+
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            if (Environment.CurrentManagedThreadId == _thread.ManagedThreadId)
+            {
+                d(state);
+                return;
+            }
+
+            using var done = new ManualResetEventSlim(false);
+            Exception? error = null;
+            Post(_ =>
+            {
+                try { d(state); }
+                catch (Exception ex) { error = ex; }
+                finally { done.Set(); }
+            }, null);
+            done.Wait();
+            if (error is not null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        }
+
+        public Task RunAsync(Func<Task> action)
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Post(async _ =>
+            {
+                try
+                {
+                    await action();
+                    tcs.TrySetResult();
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            }, null);
+            return tcs.Task;
+        }
+
+        public void Dispose()
+        {
+            _queue.CompleteAdding();
+            if (Environment.CurrentManagedThreadId != _thread.ManagedThreadId)
+                _thread.Join(TimeSpan.FromSeconds(5));
+            _queue.Dispose();
+        }
     }
 }
