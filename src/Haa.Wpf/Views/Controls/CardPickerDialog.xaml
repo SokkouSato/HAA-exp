@@ -56,6 +56,8 @@
             <ListBox x:Name="CardRowListBox"
                      Background="Transparent"
                      BorderThickness="0"
+                     Focusable="False"
+                     KeyboardNavigation.TabNavigation="Once"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      ScrollViewer.CanContentScroll="True"
@@ -98,17 +100,26 @@
                                     <Border x:Name="TileBorder"
                                             Height="132"
                                             Margin="3,0"
-                                            BorderThickness="0"
+                                            BorderThickness="2"
                                             CornerRadius="6"
-                                            Padding="6"
+                                            Padding="4"
                                             Cursor="Hand"
-                                            MouseLeftButtonDown="OnTileMouseLeftButtonDown">
+                                            Focusable="True"
+                                            FocusVisualStyle="{x:Null}"
+                                            AutomationProperties.Name="{Binding AutomationName}"
+                                            AutomationProperties.HelpText="{Binding FullTooltip}"
+                                            MouseLeftButtonDown="OnTileMouseLeftButtonDown"
+                                            PreviewKeyDown="OnTilePreviewKeyDown">
                                         <Border.Style>
                                             <Style TargetType="Border">
                                                 <Setter Property="Background" Value="Transparent" />
+                                                <Setter Property="BorderBrush" Value="Transparent" />
                                                 <Style.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
                                                         <Setter Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
                                                     </Trigger>
                                                     <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                         <Setter Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />

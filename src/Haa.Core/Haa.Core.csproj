@@ -9,6 +9,9 @@
     <Version>2.2.0-canary.1</Version>
     <Description>HAA pure C# core library (zero WPF dependency)</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Haa.Core.Tests" />
+  </ItemGroup>
   <Target Name="EmbedGitShortCommit" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo" Condition="'$(SourceRevisionId)' == ''">
     <Exec Command="git rev-parse --short=7 HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardErrorImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="SourceRevisionId" />

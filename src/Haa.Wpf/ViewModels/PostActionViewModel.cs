@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Haa.Core.Config;
 using Haa.Core.Runner;
 using Haa.Wpf.Infrastructure;
@@ -18,15 +19,33 @@ public sealed class PostActionViewModel : ObservableObject
 
         SetDoNothingCommand = new RelayCommand(SetDoNothing);
         BrowseProgramCommand = new RelayCommand(BrowseProgram);
+        RefreshProfiles();
     }
 
     public RelayCommand SetDoNothingCommand { get; }
     public RelayCommand BrowseProgramCommand { get; }
+    public ObservableCollection<HaaProfile> AvailableOtherProfiles { get; } = [];
+    public bool HasOtherProfiles => AvailableOtherProfiles.Count > 0;
+    public bool IsRunOtherSelected => ExitMode == PostActionExitMode.RunOther;
 
     public void BindProfile(HaaProfile profile)
     {
         _profile = profile;
+        RefreshProfiles();
         RaiseAll();
+    }
+
+    public void RefreshProfiles()
+    {
+        AvailableOtherProfiles.Clear();
+        foreach (var p in _configStore.Current.Profiles)
+        {
+            if (!string.Equals(p.Id, _profile.Id, StringComparison.OrdinalIgnoreCase))
+                AvailableOtherProfiles.Add(p);
+        }
+        OnPropertyChanged(nameof(HasOtherProfiles));
+        OnPropertyChanged(nameof(OtherProfileId));
+        OnPropertyChanged(nameof(SummaryText));
     }
 
     public bool IsDoNothing
@@ -36,6 +55,8 @@ public sealed class PostActionViewModel : ObservableObject
         {
             if (value)
                 SetDoNothing();
+            else
+                OnPropertyChanged(nameof(IsDoNothing));
         }
     }
 
@@ -107,6 +128,7 @@ public sealed class PostActionViewModel : ObservableObject
             if (_profile.PostAction.OtherProfileId == v) return;
             _profile.PostAction.OtherProfileId = v;
             OnPropertyChanged(nameof(OtherProfileId));
+            OnPropertyChanged(nameof(SummaryText));
             _configStore.ScheduleSave();
         }
     }
@@ -133,12 +155,28 @@ public sealed class PostActionViewModel : ObservableObject
             if (RunProgram) parts.Add("运行程序");
             switch (ExitMode)
             {
-                case PostActionExitMode.RunOther: parts.Add("切换配置"); break;
+                case PostActionExitMode.RunOther:
+                    var target = ResolveOtherProfile();
+                    parts.Add(target is not null
+                        ? $"切换配置（{target.Name}）"
+                        : "切换配置（未选择目标）");
+                    break;
                 case PostActionExitMode.CloseSoftware: parts.Add("关闭软件"); break;
                 case PostActionExitMode.Shutdown: parts.Add("关机"); break;
             }
             return string.Join(" + ", parts);
         }
+    }
+
+    private HaaProfile? ResolveOtherProfile()
+    {
+        var id = _profile.PostAction.OtherProfileId?.Trim();
+        if (string.IsNullOrWhiteSpace(id) ||
+            string.Equals(id, _profile.Id, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        return _configStore.Current.Profiles.FirstOrDefault(p =>
+            string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
     private void SetDoNothing()
@@ -171,6 +209,8 @@ public sealed class PostActionViewModel : ObservableObject
         OnPropertyChanged(nameof(ProgramPath));
         OnPropertyChanged(nameof(ProgramArgs));
         OnPropertyChanged(nameof(ExitMode));
+        OnPropertyChanged(nameof(IsRunOtherSelected));
+        OnPropertyChanged(nameof(HasOtherProfiles));
         OnPropertyChanged(nameof(OtherProfileId));
         OnPropertyChanged(nameof(SkipOnError));
         OnPropertyChanged(nameof(SummaryText));

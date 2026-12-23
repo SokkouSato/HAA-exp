@@ -25,6 +25,7 @@ public partial class CardPickerDialog : Window
 
         public string Title { get; init; } = "";
         public string Subtitle { get; init; } = "";
+        public string AutomationName => string.IsNullOrWhiteSpace(Subtitle) ? Title : $"{Title}, {Subtitle}";
         public string FullTooltip { get; init; } = "";
         public string SearchBlob { get; init; } = "";
         public string IconPath { get; init; } = "";
@@ -91,12 +92,14 @@ public partial class CardPickerDialog : Window
     private readonly CancellationTokenSource _closeCts = new();
     private string _selectedCategory = "all_items";
     private PickerTileItem? _selectedTile;
+    private List<PickerTileRow> _currentRows = [];
+    private int _filteredItemCount;
 
     public bool WasCleared { get; private set; }
     public CharacterCardEntry? SelectedCharacter { get; private set; }
     public ArCardEntry? SelectedAr { get; private set; }
 
-    private CardPickerDialog(bool isCharacterMode, string title, bool allowClear, List<PickerTileItem> items, List<(string Key, string Label)> chips)
+    internal CardPickerDialog(bool isCharacterMode, string title, bool allowClear, List<PickerTileItem> items, List<(string Key, string Label)> chips)
     {
         InitializeComponent();
         _isCharacterMode = isCharacterMode;
@@ -314,6 +317,11 @@ public partial class CardPickerDialog : Window
 
         var rows = FilterAndChunk(_allItems, _isCharacterMode, _selectedCategory, filterLowStar, targetRarity, tokens, out var matchCount);
 
+        var focusWasInGrid = CardRowListBox.IsKeyboardFocusWithin;
+        var previouslyFocusedTile = focusWasInGrid && Keyboard.FocusedElement is FrameworkElement focusedEl
+            ? focusedEl.DataContext as PickerTileItem
+            : null;
+
         // Preserve selection only if still visible
         if (_selectedTile is not null && !rows.Any(r => r.Items.Contains(_selectedTile)))
         {
@@ -322,8 +330,30 @@ public partial class CardPickerDialog : Window
             ConfirmButton.IsEnabled = false;
         }
 
+        _currentRows = rows;
+        _filteredItemCount = matchCount;
         CardRowListBox.ItemsSource = rows;
         CountLabel.Text = $"{matchCount} 项";
+
+        if (focusWasInGrid)
+        {
+            if (matchCount == 0)
+            {
+                SearchBox.Focus();
+            }
+            else
+            {
+                var targetIndex = previouslyFocusedTile is not null
+                    ? FindTileFlatIndex(previouslyFocusedTile)
+                    : -1;
+                if (targetIndex < 0)
+                    targetIndex = 0;
+
+                var targetRow = targetIndex / ColumnsPerRow;
+                var targetCol = targetIndex % ColumnsPerRow;
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => TryFocusTileAt(targetRow, targetCol));
+            }
+        }
     }
 
     internal static List<PickerTileRow> FilterAndChunk(
@@ -403,9 +433,9 @@ public partial class CardPickerDialog : Window
         return rows;
     }
 
-    private void OnTileMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    internal void SelectTile(PickerTileItem? tile)
     {
-        if (sender is not FrameworkElement fe || fe.DataContext is not PickerTileItem tile)
+        if (tile is null)
             return;
 
         if (!ReferenceEquals(_selectedTile, tile))
@@ -416,9 +446,156 @@ public partial class CardPickerDialog : Window
             _selectedTile.IsSelected = true;
             ConfirmButton.IsEnabled = true;
         }
+    }
+
+    internal static int ComputeGridNavigationIndex(int currentIndex, int totalCount, int columnsPerRow, Key key)
+    {
+        if (totalCount <= 0 || currentIndex < 0 || currentIndex >= totalCount || columnsPerRow <= 0)
+            return -1;
+
+        return key switch
+        {
+            Key.Left => currentIndex > 0 ? currentIndex - 1 : currentIndex,
+            Key.Right => currentIndex + 1 < totalCount ? currentIndex + 1 : currentIndex,
+            Key.Up => currentIndex - columnsPerRow >= 0 ? currentIndex - columnsPerRow : currentIndex,
+            Key.Down => currentIndex + columnsPerRow < totalCount
+                ? currentIndex + columnsPerRow
+                : (currentIndex / columnsPerRow < (totalCount - 1) / columnsPerRow ? totalCount - 1 : currentIndex),
+            _ => -1,
+        };
+    }
+
+    internal bool HandleTileKeyDown(PickerTileItem tile, Key key)
+    {
+        switch (key)
+        {
+            case Key.Space:
+                SelectTile(tile);
+                return true;
+
+            case Key.Enter:
+                SelectTile(tile);
+                CommitSelection();
+                return true;
+
+            case Key.Left:
+            case Key.Right:
+            case Key.Up:
+            case Key.Down:
+            {
+                var currentIndex = FindTileFlatIndex(tile);
+                var targetIndex = ComputeGridNavigationIndex(currentIndex, _filteredItemCount, ColumnsPerRow, key);
+                if (targetIndex >= 0 && targetIndex != currentIndex)
+                    FocusTileByFlatIndex(targetIndex);
+                return true;
+            }
+
+            default:
+                return false;
+        }
+    }
+
+    private int FindTileFlatIndex(PickerTileItem tile)
+    {
+        for (int r = 0; r < _currentRows.Count; r++)
+        {
+            var items = _currentRows[r].Items;
+            for (int c = 0; c < items.Count; c++)
+            {
+                if (ReferenceEquals(items[c], tile))
+                    return r * ColumnsPerRow + c;
+            }
+        }
+        return -1;
+    }
+
+    private void FocusTileByFlatIndex(int flatIndex)
+    {
+        if (flatIndex < 0 || flatIndex >= _filteredItemCount)
+            return;
+
+        var rowIdx = flatIndex / ColumnsPerRow;
+        var colIdx = flatIndex % ColumnsPerRow;
+        if (rowIdx >= _currentRows.Count)
+            return;
+
+        CardRowListBox.ScrollIntoView(_currentRows[rowIdx]);
+        if (!TryFocusTileAt(rowIdx, colIdx))
+        {
+            CardRowListBox.UpdateLayout();
+            if (!TryFocusTileAt(rowIdx, colIdx))
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => TryFocusTileAt(rowIdx, colIdx));
+            }
+        }
+    }
+
+    private bool TryFocusTileAt(int rowIdx, int colIdx)
+    {
+        if (!IsLoaded || rowIdx < 0 || rowIdx >= _currentRows.Count)
+            return false;
+        if (colIdx < 0 || colIdx >= _currentRows[rowIdx].Items.Count)
+            return false;
+
+        if (CardRowListBox.ItemContainerGenerator.ContainerFromIndex(rowIdx) is not ListBoxItem rowContainer)
+            return false;
+
+        var itemsControl = FindVisualChild<ItemsControl>(rowContainer);
+        if (itemsControl is null)
+            return false;
+
+        if (itemsControl.ItemContainerGenerator.ContainerFromIndex(colIdx) is not FrameworkElement itemContainer)
+        {
+            itemsControl.ApplyTemplate();
+            itemsControl.UpdateLayout();
+            itemContainer = itemsControl.ItemContainerGenerator.ContainerFromIndex(colIdx) as FrameworkElement ?? null!;
+            if (itemContainer is null)
+                return false;
+        }
+
+        var tileBorder = FindVisualChild<Border>(itemContainer, b => b.Name == "TileBorder");
+        if (tileBorder is null || !tileBorder.Focusable)
+            return false;
+
+        tileBorder.Focus();
+        Keyboard.Focus(tileBorder);
+        return true;
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent, Func<T, bool>? predicate = null) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(parent);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match && (predicate is null || predicate(match)))
+                return match;
+            var nested = FindVisualChild(child, predicate);
+            if (nested is not null)
+                return nested;
+        }
+        return null;
+    }
+
+    private void OnTileMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.DataContext is not PickerTileItem tile)
+            return;
+
+        fe.Focus();
+        SelectTile(tile);
 
         if (e.ClickCount >= 2)
             CommitSelection();
+    }
+
+    private void OnTilePreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.DataContext is not PickerTileItem tile)
+            return;
+
+        if (HandleTileKeyDown(tile, e.Key))
+            e.Handled = true;
     }
 
     private void OnConfirmClick(object sender, RoutedEventArgs e) => CommitSelection();
@@ -428,7 +605,7 @@ public partial class CardPickerDialog : Window
         WasCleared = true;
         SelectedCharacter = null;
         SelectedAr = null;
-        DialogResult = true;
+        try { DialogResult = true; } catch (InvalidOperationException) { Close(); }
     }
 
     private void CommitSelection()
@@ -438,6 +615,6 @@ public partial class CardPickerDialog : Window
             SelectedCharacter = _selectedTile.Payload as CharacterCardEntry;
         else
             SelectedAr = _selectedTile.Payload as ArCardEntry;
-        DialogResult = true;
+        try { DialogResult = true; } catch (InvalidOperationException) { Close(); }
     }
 }

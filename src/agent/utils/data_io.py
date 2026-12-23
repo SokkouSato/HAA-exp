@@ -1,5 +1,5 @@
 from glob import escape
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import json
 import tempfile
 import time
@@ -214,6 +214,27 @@ class IOUtils:
             return None
 
         target_clean = str(target_file).strip().replace("\\", "/")
+        target_path = Path(target_clean)
+        win_target_path = PureWindowsPath(target_clean)
+        if (
+            not target_clean
+            or target_path.is_absolute()
+            or win_target_path.is_absolute()
+            or target_clean.startswith("/")
+            or bool(win_target_path.drive)
+            or ".." in target_path.parts
+            or ".." in win_target_path.parts
+            or not target_path.name
+        ):
+            logger.info(f"拒绝不安全的目标配置文件路径: {target_clean}")
+            return None
+
+        def _is_contained_file(candidate: Path, resolved_root: Path) -> bool:
+            try:
+                return candidate.is_file() and candidate.resolve().is_relative_to(resolved_root)
+            except (OSError, ValueError):
+                return False
+
         roots: list[Path] = []
         if root_path is not None:
             roots.append(Path(root_path))
@@ -230,13 +251,22 @@ class IOUtils:
 
         matched_file: Path | None = None
         for r in roots:
-            if not r.exists():
+            try:
+                if not r.exists():
+                    continue
+                resolved_root = r.resolve()
+            except OSError:
                 continue
+
             direct = r / target_clean
-            if direct.is_file():
+            if _is_contained_file(direct, resolved_root):
                 matched_file = direct
                 break
-            files = [p for p in r.rglob(escape(Path(target_clean).name)) if p.is_file()]
+            files = [
+                p
+                for p in r.rglob(escape(target_path.name))
+                if _is_contained_file(p, resolved_root)
+            ]
             if len(files) == 1:
                 matched_file = files[0]
                 break

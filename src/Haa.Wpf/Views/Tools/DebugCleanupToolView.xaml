@@ -1,6 +1,7 @@
 <UserControl x:Class="Haa.Wpf.Views.Tools.DebugCleanupToolView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="clr-namespace:Haa.Wpf.Infrastructure"
              Background="Transparent">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <Grid Margin="20,16,24,18">
@@ -128,6 +129,7 @@
                 </Border>
 
                 <TextBlock Text="{Binding CleanupStatus}"
+                           infra:LiveRegionBehavior.Setting="Polite"
                            Visibility="{Binding CleanupStatus, Converter={StaticResource NonEmptyToVis}}"
                            FontSize="{StaticResource HaaFontBody}"
                            Foreground="{DynamicResource HaaLogSuccessBrush}"
