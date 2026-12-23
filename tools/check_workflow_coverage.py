@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +71,18 @@ EXP_REQUIRED_CHECKS = (
         target="exp-release.yml",
         tokens=("perf_diagnose.py", "HAA_PERF_TRACE"),
     ),
+    CheckItem(
+        id="tag_trigger_and_concurrency",
+        description="exp-release.yml handles v* tag pushes with unified haa-release concurrency",
+        target="exp-release.yml",
+        tokens=("tags:", "v*", "haa-release-"),
+    ),
+    CheckItem(
+        id="build_provenance_attestation",
+        description="exp-release.yml attests release ZIP provenance with actions/attest-build-provenance",
+        target="exp-release.yml",
+        tokens=("actions/attest-build-provenance",),
+    ),
 )
 
 CI_REQUIRED_CHECKS = (
@@ -79,7 +92,53 @@ CI_REQUIRED_CHECKS = (
         target="ci.yml",
         tokens=("check_fr_dp_matrix.py", "check_workflow_coverage.py"),
     ),
+    CheckItem(
+        id="native_tiny_ocr_build",
+        description="ci.yml compiles rec_tiny.cpp to haa_ocr_tiny.dll",
+        target="ci.yml",
+        tokens=("rec_tiny.cpp", "haa_ocr_tiny.dll"),
+    ),
+    CheckItem(
+        id="v6_models_and_pack",
+        description="ci.yml runs fetch_v6_ocr_models.py and pack_v6_tiny.py producing rec_v6_tiny.f16.bin",
+        target="ci.yml",
+        tokens=("fetch_v6_ocr_models.py", "pack_v6_tiny.py", "rec_v6_tiny.f16.bin"),
+    ),
 )
+
+
+def _has_v_tag_push_trigger(workflow_text: str) -> bool:
+    try:
+        import yaml
+    except ImportError:
+        yaml = None
+
+    if yaml is not None:
+        try:
+            data = yaml.safe_load(workflow_text)
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            on_cfg = data.get("on") if "on" in data else data.get(True)
+            if isinstance(on_cfg, dict):
+                push_cfg = on_cfg.get("push")
+                if isinstance(push_cfg, dict):
+                    tags = push_cfg.get("tags")
+                    if isinstance(tags, str):
+                        return "v*" in tags
+                    if isinstance(tags, list):
+                        return any(isinstance(t, str) and "v*" in t for t in tags)
+            return False
+
+    has_push = bool(re.search(r"^\s*push\s*:", workflow_text, flags=re.MULTILINE))
+    has_v_tag = bool(
+        re.search(
+            r"tags\s*:[^\n]*v\*|^\s*-\s*['\"]?v\*['\"]?",
+            workflow_text,
+            flags=re.MULTILINE,
+        )
+    )
+    return has_push and has_v_tag
 
 
 def check_coverage(
@@ -87,6 +146,7 @@ def check_coverage(
     exp_workflow: Path = DEFAULT_EXP_WORKFLOW,
     ci_workflow: Path = DEFAULT_CI_WORKFLOW,
     avatar_v2: Path = DEFAULT_AVATAR_V2,
+    workflows_dir: Path | None = None,
 ) -> list[str]:
     errors: list[str] = []
 
@@ -121,11 +181,28 @@ def check_coverage(
                     f"[MISSING_TOKEN] {item.target} ({item.id}): {item.description} - missing: {', '.join(missing)}"
                 )
 
+    scan_dir = workflows_dir if workflows_dir is not None else exp_workflow.parent
+    if scan_dir.is_dir():
+        exp_resolved = exp_workflow.resolve()
+        for wf_path in sorted(scan_dir.iterdir()):
+            if not wf_path.is_file() or wf_path.suffix.lower() not in {".yml", ".yaml"}:
+                continue
+            if wf_path.resolve() == exp_resolved:
+                continue
+            wf_text = wf_path.read_text(encoding="utf-8")
+            if _has_v_tag_push_trigger(wf_text):
+                errors.append(
+                    f"[DUPLICATE_TAG_TRIGGER] {wf_path.name} defines a v* tag push trigger; "
+                    f"only {exp_workflow.name} may publish v* tags"
+                )
+
     return errors
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify workflow coverage for major repository updates.")
+    parser = argparse.ArgumentParser(
+        description="Verify workflow coverage for major repository updates."
+    )
     parser.add_argument("--exp-workflow", type=Path, default=DEFAULT_EXP_WORKFLOW)
     parser.add_argument("--ci-workflow", type=Path, default=DEFAULT_CI_WORKFLOW)
     parser.add_argument("--avatar-v2", type=Path, default=DEFAULT_AVATAR_V2)

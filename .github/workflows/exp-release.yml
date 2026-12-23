@@ -1,5 +1,5 @@
 name: Exp Cloud Release
-run-name: HAA-exp ${{ inputs.version }} / ${{ inputs.ocr_profile }} / ${{ inputs.verify_only && 'verify' || 'publish' }}
+run-name: HAA-exp ${{ inputs.version || github.ref_name }} / ${{ inputs.ocr_profile || 'v6-small' }} / ${{ inputs.verify_only && 'verify' || 'publish' }}
 
 on:
   workflow_dispatch:
@@ -39,12 +39,14 @@ on:
         description: Record the verified release baseline on main
         type: boolean
         default: true
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
 
 concurrency:
-  group: haa-exp-release-${{ inputs.verify_only && github.run_id || 'publish' }}
+  group: haa-release-${{ inputs.verify_only && github.run_id || 'publish' }}
   cancel-in-progress: false
 
 env:
@@ -56,6 +58,7 @@ env:
 jobs:
   build:
     name: Build, test, package and verify exp (Windows x64)
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -68,26 +71,18 @@ jobs:
       baseline: ${{ steps.meta.outputs.baseline }}
       resource: ${{ steps.assets.outputs.resource }}
     steps:
-      - name: Configure release checkout
-        run: |
-          $attrs = Join-Path $env:RUNNER_TEMP 'release.gitattributes'
-          Set-Content -LiteralPath $attrs -Encoding ascii -Value 'assets/data/tools/heartpick_catalog.json text eol=lf'
-          "GIT_CONFIG_COUNT=2" >> $env:GITHUB_ENV
-          "GIT_CONFIG_KEY_0=core.attributesFile" >> $env:GITHUB_ENV
-          "GIT_CONFIG_VALUE_0=$attrs" >> $env:GITHUB_ENV
-          "GIT_CONFIG_KEY_1=core.autocrlf" >> $env:GITHUB_ENV
-          "GIT_CONFIG_VALUE_1=true" >> $env:GITHUB_ENV
-
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: src/agent/requirements.txt
+          cache-dependency-path: |
+            src/agent/requirements.txt
+            requirements-ci.txt
 
       - name: Validate version, channel and source commit
         id: meta
@@ -109,12 +104,13 @@ jobs:
           if 'w/lf' not in eol or git('status', '--porcelain'):
               raise SystemExit('Expected a clean checkout with an LF catalog')
 
-          version = os.environ['INPUT_VERSION'].strip()
+          tag_trigger = os.environ['GITHUB_EVENT_NAME'] == 'push'
+          version = os.environ['GITHUB_REF_NAME'][1:] if tag_trigger else os.environ['INPUT_VERSION'].strip()
           match = re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-(canary|beta)\.[0-9]+)?', version)
           if not match:
               raise SystemExit('Expected X.Y.Z, X.Y.Z-canary.N or X.Y.Z-beta.N')
           channel = match[1] or 'stable'
-          if os.environ['INPUT_CHANNEL'] != channel:
+          if not tag_trigger and os.environ['INPUT_CHANNEL'] != channel:
               raise SystemExit('Version and release channel disagree')
           base = haa.load_release_baseline(haa.DEFAULT_BASELINE_MANIFEST)
           if haa.compare_versions(version, base.software_version) <= 0:
@@ -128,11 +124,11 @@ jobs:
               print(f'version={version}\nchannel={channel}\ncommit={commit}\nbaseline={baseline}', file=out)
           print(f'Building {tag} ({channel}) at {commit}')
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: '10.0.x'
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .tools/nuget
           key: nuget-exp-release-${{ runner.os }}-${{ hashFiles('global.json', 'src/**/*.csproj', 'tests/**/*.csproj') }}
@@ -165,7 +161,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           python -m venv .venv
-          & .venv\Scripts\python.exe -m pip install -r src/agent/requirements.txt MaaFw pytest PyYAML Pillow
+          & .venv\Scripts\python.exe -m pip install -r src/agent/requirements.txt -r requirements-ci.txt
           if (!(Test-Path .venv\Lib\site-packages\maa\bin\MaaFramework.dll)) { throw 'MaaFramework missing' }
 
       - name: Compile native haa_ocr_tiny.dll
@@ -333,9 +329,9 @@ jobs:
       - name: Build experimental release from clean checkout
         env:
           VERSION: ${{ steps.meta.outputs.version }}
-          OCR_PROFILE: ${{ inputs.ocr_profile }}
-          INCLUDE_TINY_OCR: ${{ inputs.include_tiny_ocr }}
-          LEAN_JPG_AVATARS: ${{ inputs.lean_jpg_avatars }}
+          OCR_PROFILE: ${{ github.event_name == 'push' && 'v6-small' || inputs.ocr_profile }}
+          INCLUDE_TINY_OCR: ${{ github.event_name == 'push' && 'true' || inputs.include_tiny_ocr }}
+          LEAN_JPG_AVATARS: ${{ github.event_name == 'push' && 'true' || inputs.lean_jpg_avatars }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -359,9 +355,9 @@ jobs:
         id: assets
         env:
           VERSION: ${{ steps.meta.outputs.version }}
-          OCR_PROFILE: ${{ inputs.ocr_profile }}
-          INCLUDE_TINY_OCR: ${{ inputs.include_tiny_ocr }}
-          LEAN_JPG_AVATARS: ${{ inputs.lean_jpg_avatars }}
+          OCR_PROFILE: ${{ github.event_name == 'push' && 'v6-small' || inputs.ocr_profile }}
+          INCLUDE_TINY_OCR: ${{ github.event_name == 'push' && 'true' || inputs.include_tiny_ocr }}
+          LEAN_JPG_AVATARS: ${{ github.event_name == 'push' && 'true' || inputs.lean_jpg_avatars }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -445,8 +441,8 @@ jobs:
                   print(f'- {path.name} ({path.stat().st_size} bytes) SHA256 {digest}', file=out)
 
       - name: Transfer verified packages to the publishing job
-        if: '!inputs.verify_only'
-        uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' || !inputs.verify_only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-assets
           compression-level: 0
@@ -458,8 +454,8 @@ jobs:
             dist/SHA256SUMS.txt
 
       - name: Preserve baseline for recovery
-        if: '!inputs.verify_only'
-        uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' || !inputs.verify_only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-baseline-${{ steps.meta.outputs.version }}
           path: dist/release_baseline.json
@@ -469,11 +465,13 @@ jobs:
   publish:
     name: Publish three verified assets
     needs: build
-    if: '!inputs.verify_only'
+    if: github.event_name == 'push' || !inputs.verify_only
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.build.outputs.version }}
@@ -482,11 +480,11 @@ jobs:
       COMMIT: ${{ needs.build.outputs.commit }}
       BASELINE: ${{ needs.build.outputs.baseline }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-assets
           path: assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-baseline-${{ needs.build.outputs.version }}
           path: baseline
@@ -518,6 +516,8 @@ jobs:
           tagged = any(r['ref'] == 'refs/tags/' + tag for r in refs)
           if tagged and api('/commits/' + tag)['sha'] != env['COMMIT']:
               raise SystemExit('Tag points to a different commit')
+          if not tagged and env['GITHUB_EVENT_NAME'] == 'push':
+              raise SystemExit('Pushed tag was removed')
           if subprocess.run(['gh', 'release', 'view', tag], stdout=subprocess.DEVNULL).returncode == 0:
               raise SystemExit('Release already exists')
 
@@ -545,8 +545,15 @@ jobs:
                                                  make_latest='false' if prerelease else 'true'))
           print(release['html_url'])
 
+      - name: Attest build provenance for release ZIPs
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            assets/HAA-${{ needs.build.outputs.version }}-win-x64.zip
+            assets/HAA-resource-${{ needs.build.outputs.resource }}.zip
+
       - name: Record baseline on main without moving the release tag
-        if: inputs.auto_commit_baseline
+        if: github.event_name == 'push' || inputs.auto_commit_baseline
         shell: python
         env:
           GH_TOKEN: ${{ github.token }}

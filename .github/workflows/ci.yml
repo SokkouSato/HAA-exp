@@ -2,6 +2,8 @@ name: Windows CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
 
@@ -9,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
@@ -29,15 +31,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: '10.0.x'
 
       - name: Cache NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('src/**/*.csproj', 'tests/**/*.csproj') }}
@@ -73,24 +75,30 @@ jobs:
           }
 
       - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: src/agent/requirements.txt
+          cache-dependency-path: |
+            src/agent/requirements.txt
+            requirements-ci.txt
 
       - name: Create .venv and install runtime & test dependencies
         run: |
           $ErrorActionPreference = 'Stop'
           python -m venv .venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .venv\Scripts\python.exe -m pip install --upgrade pip
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .venv\Scripts\python.exe -m pip install -r src/agent/requirements.txt MaaFw pytest
+          & .venv\Scripts\python.exe -m pip install -r src/agent/requirements.txt -r requirements-ci.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path .venv\Lib\site-packages\maa\bin\MaaFramework.dll)) {
             throw "MaaFramework native binaries missing under .venv\Lib\site-packages\maa\bin"
           }
+
+      - name: Verify C# whitespace formatting
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet format whitespace HAA.sln --verify-no-changes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Haa.Core.Tests
         run: dotnet build tests/Haa.Core.Tests/Haa.Core.Tests.csproj -c Release
@@ -120,24 +128,83 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: src/agent/requirements.txt
+          cache-dependency-path: |
+            src/agent/requirements.txt
+            requirements-ci.txt
 
       - name: Create .venv and install Python test dependencies
         run: |
           $ErrorActionPreference = 'Stop'
           python -m venv .venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .venv\Scripts\python.exe -m pip install --upgrade pip
+          & .venv\Scripts\python.exe -m pip install -r src/agent/requirements.txt -r requirements-ci.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .venv\Scripts\python.exe -m pip install -r src/agent/requirements.txt MaaFw pytest PyYAML Pillow
+
+      - name: Lint and format check Python with Ruff
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .venv\Scripts\python.exe -m ruff check src/agent tools tests src/native
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .venv\Scripts\python.exe -m ruff format --check src/agent tools tests src/native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile native haa_ocr_tiny.dll
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $gppCmd = Get-Command g++ -ErrorAction SilentlyContinue
+          if (-not $gppCmd) {
+            foreach ($cand in 'C:\msys64\mingw64\bin', 'C:\Strawberry\c\bin') {
+              if (Test-Path (Join-Path $cand 'g++.exe')) {
+                $env:PATH = "$cand;$env:PATH"
+                $gppCmd = Get-Command g++ -ErrorAction Stop
+                break
+              }
+            }
+          }
+          if (-not $gppCmd) { throw 'g++ compiler not found on runner' }
+          Write-Host "Using g++: $($gppCmd.Source)"
+          & g++ --version | Select-Object -First 2
+          New-Item -ItemType Directory -Path src/native/ocr_tiny/build -Force | Out-Null
+          & g++ -O3 -std=c++17 -mavx2 -mfma -mf16c -Wall -Wextra -shared -static-libgcc -static-libstdc++ -s `
+            -o src/native/ocr_tiny/build/haa_ocr_tiny.dll src/native/ocr_tiny/rec_tiny.cpp
+          $dll = Get-Item -LiteralPath src/native/ocr_tiny/build/haa_ocr_tiny.dll
+          $maxBytes = 80 * 1024
+          Write-Host ("Built haa_ocr_tiny.dll: {0} bytes ({1:N2} KiB)" -f $dll.Length, ($dll.Length / 1024))
+          if ($dll.Length -gt $maxBytes) {
+            throw "haa_ocr_tiny.dll exceeds 80 KiB limit: $($dll.Length) bytes"
+          }
+
+      - name: Cache PP-OCRv6 models
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .tools/v6_ocr
+          key: v6-ocr-${{ runner.os }}-${{ hashFiles('tools/fetch_v6_ocr_models.py') }}
+
+      - name: Fetch pinned PP-OCRv6 models and pack Tiny weights
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path .tools/v6_ocr/small -Force | Out-Null
+          & .venv\Scripts\python.exe tools/fetch_v6_ocr_models.py `
+            --small-dir .tools/v6_ocr/small `
+            --tiny-onnx .tools/v6_ocr/tiny_rec.onnx
+          & .venv\Scripts\python.exe src/native/ocr_tiny/pack_v6_tiny.py `
+            --onnx .tools/v6_ocr/tiny_rec.onnx `
+            --out-dir src/native/ocr_tiny/build
+          if (!(Test-Path -LiteralPath src/native/ocr_tiny/build/rec_v6_tiny.f16.bin)) {
+            throw 'Missing packed rec_v6_tiny.f16.bin'
+          }
+          $smallFull = (Resolve-Path -LiteralPath .tools/v6_ocr/small).Path
+          "HAA_V6_OCR_DIR=$smallFull" >> $env:GITHUB_ENV
+          Write-Host "Exported HAA_V6_OCR_DIR=$smallFull"
 
       - name: Check FR-DP architecture matrix
         run: '& .venv\Scripts\python.exe -X utf8 tools/check_fr_dp_matrix.py docs/architecture/fr_dp_matrix.json --base docs/architecture/fr_dp_baseline.json --baseline-lock docs/architecture/fr_dp_baseline.sha256'
