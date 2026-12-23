@@ -27,31 +27,10 @@ public static class SupportFilterExpressionEvaluator
 
     public const string HelpLegend =
         "支持括号与逻辑 &&(且) / ||(或) / !(非)、数值比较 >= > <= < == !=、正则匹配 ~= / !~。"
-        + "字段缩写：CHAR(角色英文名) / AR(AR卡ID) / AREFF(AR效果) / ELEM(属性) / HP / ATK / LV / SKL / SA / ARLV / SHP / SATK / SLV / SSKL / FRD(战友1或0)。"
+        + "字段缩写：CHAR(角色英文名) / AR(AR卡ID) / AREFF(AR效果) / ELEM(属性) / HP / ATK / LV / SKL / SA / ARLV / SHP / SATK / SLV / SSKL / FRD(战友1或0；兼容 AR_Lv / SA_Lv / S_A_Lv / is_friend)。"
         + "示例：(ATK >= 8000 && !(HP < 7000)) || LV >= 60，或 CHAR ~= \"masakado|horkeukamui\" && ATK >= 8000。";
 
-    private static readonly Dictionary<string, string> NumericVars = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["hp"] = "HP",
-        ["atk"] = "ATK",
-        ["lv"] = "Level",
-        ["level"] = "Level",
-        ["skl"] = "Skill",
-        ["skill"] = "Skill",
-        ["sa"] = "S.A.Lv",
-        ["sal"] = "S.A.Lv",
-        ["salv"] = "S.A.Lv",
-        ["arlv"] = "AR_Lv",
-        ["slv"] = "SLevel",
-        ["slevel"] = "SLevel",
-        ["sskl"] = "SSkill",
-        ["sskill"] = "SSkill",
-        ["shp"] = "SHP",
-        ["satk"] = "SATK",
-        ["frd"] = "is_friend",
-        ["friend"] = "is_friend",
-        ["isfriend"] = "is_friend",
-    };
+    public static IReadOnlyDictionary<string, string> NumericAliases => SupportFormulaEvaluator.Aliases;
 
     private static readonly Dictionary<string, string> StringVars = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -62,6 +41,8 @@ public static class SupportFilterExpressionEvaluator
         ["elem"] = "element",
         ["element"] = "element",
     };
+
+    public static IReadOnlyDictionary<string, string> StringAliases => StringVars;
 
     public static readonly IReadOnlyDictionary<string, object> SampleCandidate = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
     {
@@ -206,12 +187,12 @@ public static class SupportFilterExpressionEvaluator
                 list.Add(new Tok(TokKind.Number, s[start..i]));
                 continue;
             }
-            if (char.IsLetter(ch))
+            if (char.IsLetter(ch) || ch == '_')
             {
                 int start = i;
-                while (i < s.Length && char.IsLetterOrDigit(s[i])) i++;
-                if (i < s.Length && s[i] is '.' or '_')
-                    throw new FormatException($"变量名禁止包含特殊符号 '{s[i]}'，请使用英文缩写（CHAR / AR / AREFF / ELEM / HP / ATK / LV / SKL / SA / ARLV / FRD）");
+                while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '_')) i++;
+                if (i < s.Length && s[i] == '.')
+                    throw new FormatException("变量名禁止包含 '.'，请使用标准别名（如 SA / SA_Lv / S_A_Lv / AR_Lv / ARLV）");
                 var word = s[start..i];
                 var low = word.ToLowerInvariant();
                 if (low == "and") list.Add(new Tok(TokKind.And, word));
@@ -344,7 +325,7 @@ public static class SupportFilterExpressionEvaluator
                 return op == "==" ? eq : !eq;
             }
 
-            if (NumericVars.TryGetValue(ident, out var numField))
+            if (SupportFormulaEvaluator.Aliases.TryGetValue(ident, out var numField))
             {
                 used.Add(numField);
                 var actual = ReadNum(cand, numField);
@@ -377,7 +358,7 @@ public static class SupportFilterExpressionEvaluator
                 };
             }
 
-            throw new FormatException($"未知字段: {ident}（可用: CHAR, AR, AREFF, ELEM, HP, ATK, LV, SKL, SA, ARLV, SHP, SATK, SLV, SSKL, FRD）");
+            throw new FormatException($"未知字段: {ident}（可用: CHAR, AR, AREFF, ELEM, HP, ATK, LV, SKL, SA, ARLV, SHP, SATK, SLV, SSKL, FRD；兼容 AR_Lv / SA_Lv / S_A_Lv / is_friend）");
         }
 
         private static double ReadNum(IReadOnlyDictionary<string, object> map, string key)

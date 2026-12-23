@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -59,20 +60,78 @@ public sealed class SupportFilterBlock
 
 public sealed class SupportRuleConfig
 {
-    /// <summary>1..12 numeric search level (1 = FREE only, N = first N attribute tabs, 12 = all 12 tabs).</summary>
-    public int SearchLevelCount { get; set; } = 3;
+    public static readonly IReadOnlySet<string> NamedSearchLevels =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "free",
+            "preferred",
+            "major",
+            "all",
+            "custom",
+        };
 
-    /// <summary>Legacy string representation kept for backward compatibility (free | preferred | major | all | custom | "1".."12").</summary>
+    private string _searchLevel = "preferred";
+    private int? _searchLevelNumeric;
+
+    /// <summary>True when search_level is an explicit numeric tab count (1..12) rather than a named mode.</summary>
+    public bool IsNumericSearchLevel => _searchLevelNumeric.HasValue;
+
+    /// <summary>
+    /// Numeric 1..12 view of search_level (1 = FREE only, N = first N attribute tabs, 12 = all 12 tabs).
+    /// Setting this switches search_level to an explicit numeric count (1..12).
+    /// </summary>
+    public int SearchLevelCount
+    {
+        get => _searchLevelNumeric ?? ParseSearchLevel(_searchLevel);
+        set
+        {
+            var clamped = Math.Clamp(value, 1, 12);
+            _searchLevelNumeric = clamped;
+            _searchLevel = clamped.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>
+    /// Lossless search_level representation: named mode (free | preferred | major | all | custom)
+    /// or numeric string ("1".."12"). Defaults to "preferred".
+    /// </summary>
     public string SearchLevel
     {
-        get => SearchLevelCount.ToString();
-        set => SearchLevelCount = ParseSearchLevel(value);
+        get => _searchLevelNumeric.HasValue
+            ? _searchLevelNumeric.Value.ToString(CultureInfo.InvariantCulture)
+            : _searchLevel;
+        set
+        {
+            var normalized = NormalizeSearchLevel(value, out var numeric);
+            _searchLevel = normalized;
+            _searchLevelNumeric = numeric;
+        }
+    }
+
+    public static string NormalizeSearchLevel(string? raw, out int? numeric)
+    {
+        var s = (raw ?? "").Trim().ToLowerInvariant();
+        if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n))
+        {
+            var clamped = Math.Clamp(n, 1, 12);
+            numeric = clamped;
+            return clamped.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (NamedSearchLevels.Contains(s))
+        {
+            numeric = null;
+            return s;
+        }
+
+        numeric = null;
+        return "preferred";
     }
 
     public static int ParseSearchLevel(string? raw)
     {
         var s = (raw ?? "").Trim().ToLowerInvariant();
-        if (int.TryParse(s, out var n))
+        if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n))
             return Math.Clamp(n, 1, 12);
         return s switch
         {
@@ -83,6 +142,28 @@ public sealed class SupportRuleConfig
             _ => 1,
         };
     }
+
+    public static string NormalizeFieldName(string? rawField)
+    {
+        var text = (rawField ?? "").Trim();
+        if (string.IsNullOrEmpty(text))
+            return "";
+        var low = text.ToLowerInvariant().Replace('.', '_');
+        if (low is "character" or "char" or "name") return "character";
+        if (low is "ar" or "ar_card" or "ar_name") return "ar";
+        if (low is "ar_effect" or "ar_tag") return "ar_effect";
+        if (low is "element" or "attr" or "attribute") return "element";
+        if (low is "is_friend" or "isfriend" or "friend") return "is_friend";
+        return SupportFormulaEvaluator.Aliases.TryGetValue(low, out var canonical) ? canonical : text;
+    }
+
+    private static bool IsInfo2Field(string field) =>
+        string.Equals(field, "HP", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(field, "ATK", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(field, "SHP", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(field, "SATK", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(field, "SLevel", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(field, "SSkill", StringComparison.OrdinalIgnoreCase);
 
     public List<string> SearchElements { get; set; } = [];
     public int MaxPagesPerTab { get; set; } = 5;
@@ -96,9 +177,10 @@ public sealed class SupportRuleConfig
     public string FilterExpression { get; set; } = "";
     public List<SupportFilterBlock> Filters { get; set; } = [];
 
-    /// <summary>atk | hp | level | skill | sa_lv | ar_lv | hp_plus_atk | composite | expression</summary>
+    /// <summary>atk | hp | level | skill | sa_lv | ar_lv | hp_plus_atk | weighted | composite | expression</summary>
     public string SortMode { get; set; } = "atk";
     public string SortExpression { get; set; } = "0.4 * HP + 0.6 * ATK";
+    public Dictionary<string, double> SortWeights { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool SortDescending { get; set; } = true;
 
     /// <summary>best_score | highest_atk | best_partial | first | fail</summary>
@@ -189,34 +271,57 @@ public sealed class SupportRuleConfig
             var exprRes = SupportFilterExpressionEvaluator.Evaluate(FilterExpression);
             if (exprRes.UsedVariables.Contains("AR_Lv"))
                 needsInfo1 = true;
-            if (exprRes.UsedVariables.Any(v => v is "HP" or "ATK" or "SHP" or "SATK" or "SLevel" or "SSkill"))
+            if (exprRes.UsedVariables.Any(IsInfo2Field))
                 needsInfo2 = true;
         }
         else
         {
             foreach (var f in Filters)
             {
-                if (string.Equals(f.Field, "AR_Lv", StringComparison.OrdinalIgnoreCase))
+                var nf = NormalizeFieldName(f.Field);
+                if (string.Equals(nf, "AR_Lv", StringComparison.OrdinalIgnoreCase))
                     needsInfo1 = true;
-                else if (f.Field is "HP" or "ATK" or "SHP" or "SATK" or "SLevel" or "SSkill")
+                else if (IsInfo2Field(nf))
                     needsInfo2 = true;
             }
         }
 
         switch (SortMode.ToLowerInvariant())
         {
-            case "ar_lv":
+            case "ar_lv" or "arlv":
                 needsInfo1 = true;
                 break;
             case "atk" or "hp" or "hp_plus_atk" or "composite":
                 needsInfo2 = true;
                 break;
+            case "weighted":
+                foreach (var (rawKey, weight) in SortWeights)
+                {
+                    if (weight == 0.0 || !double.IsFinite(weight))
+                        continue;
+                    var nf = NormalizeFieldName(rawKey);
+                    if (string.Equals(nf, "AR_Lv", StringComparison.OrdinalIgnoreCase))
+                        needsInfo1 = true;
+                    else if (IsInfo2Field(nf))
+                        needsInfo2 = true;
+                }
+                break;
             case "expression":
-                var eval = SupportFormulaEvaluator.Evaluate(SortExpression);
-                if (eval.UsedVariables.Contains("AR_Lv"))
-                    needsInfo1 = true;
-                if (eval.UsedVariables.Any(v => v is "HP" or "ATK" or "SHP" or "SATK" or "SLevel" or "SSkill"))
-                    needsInfo2 = true;
+                if (!string.IsNullOrWhiteSpace(SortExpression))
+                {
+                    var eval = SupportFormulaEvaluator.Evaluate(SortExpression);
+                    if (!eval.IsValid)
+                    {
+                        needsInfo2 = true;
+                    }
+                    else
+                    {
+                        if (eval.UsedVariables.Contains("AR_Lv"))
+                            needsInfo1 = true;
+                        if (eval.UsedVariables.Any(IsInfo2Field))
+                            needsInfo2 = true;
+                    }
+                }
                 break;
         }
 
@@ -231,7 +336,7 @@ public sealed class SupportRuleConfig
 
     public SupportRuleConfig Clone() => new()
     {
-        SearchLevelCount = SearchLevelCount,
+        SearchLevel = SearchLevel,
         SearchElements = [.. SearchElements],
         MaxPagesPerTab = MaxPagesPerTab,
         FriendMode = FriendMode,
@@ -251,6 +356,7 @@ public sealed class SupportRuleConfig
         }).ToList(),
         SortMode = SortMode,
         SortExpression = SortExpression,
+        SortWeights = new Dictionary<string, double>(SortWeights, StringComparer.OrdinalIgnoreCase),
         SortDescending = SortDescending,
         FallbackMode = FallbackMode,
     };
@@ -284,7 +390,7 @@ public sealed class TeamPresetDocument
         Slots = CreateDefaultSlots(4),
         SupportRule = new SupportRuleConfig
         {
-            SearchLevelCount = 3,
+            SearchLevel = "preferred",
             MaxPagesPerTab = 5,
             FriendMode = "prefer_friend",
             MatchLogic = "AND",
@@ -536,9 +642,32 @@ public sealed class TeamPresetDocument
         foreach (var e in rule.SearchElements.Distinct(StringComparer.OrdinalIgnoreCase))
             elemsArr.Add(e);
 
+        var sortObj = new JsonObject
+        {
+            ["mode"] = rule.SortMode,
+            ["expression"] = rule.SortExpression,
+            ["descending"] = rule.SortDescending,
+        };
+        if (rule.SortWeights.Count > 0)
+        {
+            var weightsObj = new JsonObject();
+            foreach (var kv in rule.SortWeights)
+            {
+                var key = SupportRuleConfig.NormalizeFieldName(kv.Key);
+                if (!string.IsNullOrEmpty(key) && double.IsFinite(kv.Value))
+                    weightsObj[key] = kv.Value;
+            }
+            if (weightsObj.Count > 0)
+                sortObj["weights"] = weightsObj;
+        }
+
+        JsonNode searchLevelNode = rule.IsNumericSearchLevel
+            ? JsonValue.Create(Math.Clamp(rule.SearchLevelCount, 1, 12))!
+            : JsonValue.Create(rule.SearchLevel)!;
+
         obj["rule"] = new JsonObject
         {
-            ["search_level"] = Math.Clamp(rule.SearchLevelCount, 1, 12),
+            ["search_level"] = searchLevelNode,
             ["search_elements"] = elemsArr,
             ["max_pages_per_tab"] = Math.Clamp(rule.MaxPagesPerTab, 1, 11),
             ["friend_mode"] = rule.FriendMode,
@@ -546,12 +675,7 @@ public sealed class TeamPresetDocument
             ["custom_filter"] = rule.UseCustomFilterExpression,
             ["filter_expression"] = rule.FilterExpression ?? "",
             ["filters"] = filtersArr,
-            ["sort"] = new JsonObject
-            {
-                ["mode"] = rule.SortMode,
-                ["expression"] = rule.SortExpression,
-                ["descending"] = rule.SortDescending,
-            },
+            ["sort"] = sortObj,
             ["fallback"] = NormalizeFallbackMode(rule.FallbackMode),
         };
 
@@ -562,17 +686,8 @@ public sealed class TeamPresetDocument
     {
         if (supportObj["rule"] is JsonObject r)
         {
-            var parsedLevel = 2;
-            if (r["search_level"] is JsonValue slVal)
-            {
-                if (slVal.TryGetValue<int>(out var slInt))
-                    parsedLevel = Math.Clamp(slInt, 1, 12);
-                else
-                    parsedLevel = SupportRuleConfig.ParseSearchLevel(slVal.ToString());
-            }
             var cfg = new SupportRuleConfig
             {
-                SearchLevelCount = parsedLevel,
                 MaxPagesPerTab = r["max_pages_per_tab"] is JsonValue mp && mp.TryGetValue<int>(out var mpv) ? Math.Clamp(mpv, 1, 11) : 4,
                 FriendMode = r["friend_mode"]?.GetValue<string>() ?? "prefer_friend",
                 MatchLogic = r["match_logic"]?.GetValue<string>() ?? "AND",
@@ -580,6 +695,18 @@ public sealed class TeamPresetDocument
                 FilterExpression = r["filter_expression"]?.GetValue<string>() ?? "",
                 FallbackMode = NormalizeFallbackMode(r["fallback"]?.GetValue<string>()),
             };
+
+            if (r["search_level"] is JsonValue slVal)
+            {
+                if (slVal.TryGetValue<bool>(out _))
+                    cfg.SearchLevelCount = 1;
+                else if (slVal.TryGetValue<int>(out var slInt))
+                    cfg.SearchLevelCount = Math.Clamp(slInt, 1, 12);
+                else if (slVal.TryGetValue<string>(out var slStr))
+                    cfg.SearchLevel = slStr;
+                else
+                    cfg.SearchLevel = slVal.ToString();
+            }
 
             if (r["search_elements"] is JsonArray seArr)
             {
@@ -650,6 +777,23 @@ public sealed class TeamPresetDocument
                 cfg.SortMode = sObj["mode"]?.GetValue<string>() ?? "atk";
                 cfg.SortExpression = sObj["expression"]?.GetValue<string>() ?? "0.4 * HP + 0.6 * ATK";
                 cfg.SortDescending = sObj["descending"] is not JsonValue dv || !dv.TryGetValue<bool>(out var db) || db;
+                if (sObj["weights"] is JsonObject wObj)
+                {
+                    foreach (var kv in wObj)
+                    {
+                        var key = SupportRuleConfig.NormalizeFieldName(kv.Key);
+                        if (string.IsNullOrEmpty(key)) continue;
+                        if (kv.Value is JsonValue jv)
+                        {
+                            if (jv.TryGetValue<bool>(out var bVal))
+                                cfg.SortWeights[key] = bVal ? 1.0 : 0.0;
+                            else if (jv.TryGetValue<double>(out var dVal) && double.IsFinite(dVal))
+                                cfg.SortWeights[key] = dVal;
+                            else if (double.TryParse(jv.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed))
+                                cfg.SortWeights[key] = parsed;
+                        }
+                    }
+                }
             }
 
             return cfg;
