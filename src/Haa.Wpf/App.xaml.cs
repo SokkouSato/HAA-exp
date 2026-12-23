@@ -104,7 +104,18 @@ public partial class App : Application
             appRoot,
             AppContext.BaseDirectory,
             Path.Combine(appRoot, ".venv", "Lib", "site-packages", "maa", "bin"));
-        var taskRunner = new TaskRunner(appRoot, runtimeFactory, discovery);
+        var postActionSystem = new DefaultPostActionSystem
+        {
+            OnCloseSoftware = _smokeUiMode
+                ? null
+                : () => dispatcher.BeginInvoke(() => Shutdown()),
+            OnSwitchProfileWithResult = _smokeUiMode
+                ? null
+                : targetProfileId => _mainViewModel is not null
+                    ? _mainViewModel.SwitchAndRunProfileAsync(targetProfileId)
+                    : Task.FromResult(false)
+        };
+        var taskRunner = new TaskRunner(appRoot, runtimeFactory, discovery, postActionSystem: postActionSystem);
         var toolStateStore = new JsonToolStateStore(Path.Combine(appRoot, "config", "tools"));
         var retentionPolicy = DebugRetentionPolicyService.FromAppRoot(configStore, appRoot);
         var characterCatalog = new CharacterCatalogService(appRoot);

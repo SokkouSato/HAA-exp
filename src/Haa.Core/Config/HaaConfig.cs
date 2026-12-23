@@ -61,6 +61,8 @@ public sealed class UiPreferences
     public bool ShowTitleAddress { get; set; } = true;
     public bool ShowTitleConnectionPreset { get; set; } = true;
     public bool PreventSleepWhileRunning { get; set; } = false;
+    public bool DisableToastAutoDismiss { get; set; } = false;
+    public double InfoToastDurationSeconds { get; set; } = 3.0;
     public bool ShowAdvancedSettings { get; set; } = false;
     public List<string> CollapsedSettingSections { get; set; } = [];
 }
