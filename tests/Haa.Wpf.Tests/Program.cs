@@ -3732,6 +3732,316 @@ testRunner.AddAsync("PostAction.DesktopChaining_SwitchesProfileAndPreventsCycleA
     finally { Cleanup(dir); }
 });
 
+// ---- Modal Keyboard Accessibility Regression Tests ----
+var modalStaRunner = new SharedStaRunner();
+
+static void EnsureModalWpfResources()
+{
+    if (System.Windows.Application.Current is null)
+        _ = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+
+    var appRes = System.Windows.Application.Current!.Resources;
+    if (!appRes.Contains("HaaPrimaryButtonStyle"))
+    {
+        appRes.MergedDictionaries.Add(new HandyControl.Themes.ThemeResources());
+        appRes.MergedDictionaries.Add(new HandyControl.Themes.Theme());
+        appRes.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+        {
+            Source = new Uri("pack://application:,,,/HAA;component/Themes/HaaStyles.xaml", UriKind.Absolute)
+        });
+    }
+}
+
+static void PumpModalDispatcher(System.Windows.Threading.DispatcherPriority priority = System.Windows.Threading.DispatcherPriority.Background)
+{
+    var frame = new System.Windows.Threading.DispatcherFrame();
+    System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+        priority,
+        new Action(() => frame.Continue = false));
+    System.Windows.Threading.Dispatcher.PushFrame(frame);
+}
+
+testRunner.Add("ModalAccessibility.CardPickerDialog_KeyboardNavigationSelectionAndFilterStability", () =>
+{
+    // 1. Verify 6-column grid navigation math including row boundaries and partial last row
+    Assert.Equal(1, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(0, 14, 6, System.Windows.Input.Key.Right));
+    Assert.Equal(6, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(5, 14, 6, System.Windows.Input.Key.Right));
+    Assert.Equal(13, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(13, 14, 6, System.Windows.Input.Key.Right));
+    Assert.Equal(0, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(0, 14, 6, System.Windows.Input.Key.Left));
+    Assert.Equal(5, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(6, 14, 6, System.Windows.Input.Key.Left));
+    Assert.Equal(7, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(1, 14, 6, System.Windows.Input.Key.Down));
+    Assert.Equal(13, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(10, 14, 6, System.Windows.Input.Key.Down));
+    Assert.Equal(12, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(12, 14, 6, System.Windows.Input.Key.Down));
+    Assert.Equal(1, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(7, 14, 6, System.Windows.Input.Key.Up));
+    Assert.Equal(2, Haa.Wpf.Views.Controls.CardPickerDialog.ComputeGridNavigationIndex(2, 14, 6, System.Windows.Input.Key.Up));
+
+    // 2. Verify AutomationName exposes Title + Subtitle for screen readers
+    var namedTile = new Haa.Wpf.Views.Controls.CardPickerDialog.PickerTileItem(_ => { })
+    {
+        Title = "测试角色 #01",
+        Subtitle = "5★ / 火 / 斩击",
+    };
+    Assert.Equal("测试角色 #01, 5★ / 火 / 斩击", namedTile.AutomationName);
+
+    // 3. Verify live WPF dialog keyboard selection (Space/Enter), virtualized navigation, and filter stability
+    modalStaRunner.Run(() =>
+    {
+        EnsureModalWpfResources();
+
+        var items = new List<Haa.Wpf.Views.Controls.CardPickerDialog.PickerTileItem>();
+        for (int i = 0; i < 14; i++)
+        {
+            var entry = new Haa.Core.Formation.CharacterCardEntry(
+                Key: $"char_{i:D2}",
+                VariantId: i + 1,
+                LowStarElement: "",
+                IsLowStar: false,
+                Rarity: 5,
+                Element: "fire",
+                Weapon: "slash",
+                DisplayNameZh: $"角色{i:D2}",
+                DisplayNameJp: $"キャラ{i:D2}",
+                DisplayNameEn: $"Char{i:D2}",
+                Aliases: [],
+                IconPath: "");
+            items.Add(new Haa.Wpf.Views.Controls.CardPickerDialog.PickerTileItem(_ => { })
+            {
+                Title = entry.DisplayTitle,
+                Subtitle = entry.Subtitle,
+                SearchBlob = entry.SearchBlob,
+                Rarity = entry.Rarity,
+                CategoryKey = entry.Element,
+                Payload = entry,
+            });
+        }
+
+        var dlg = new Haa.Wpf.Views.Controls.CardPickerDialog(
+            isCharacterMode: true,
+            title: "选择测试卡片",
+            allowClear: true,
+            items: items,
+            chips: [("all_items", "全部"), ("fire", "火")])
+        {
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false,
+        };
+
+        try
+        {
+            dlg.Show();
+            PumpModalDispatcher();
+
+            var confirmBtn = (System.Windows.Controls.Button)dlg.FindName("ConfirmButton")!;
+            var searchBox = (System.Windows.Controls.TextBox)dlg.FindName("SearchBox")!;
+            Assert.False(confirmBtn.IsEnabled);
+
+            // Space selects tile and enables ConfirmButton
+            Assert.True(dlg.HandleTileKeyDown(items[0], System.Windows.Input.Key.Space));
+            Assert.True(items[0].IsSelected);
+            Assert.True(confirmBtn.IsEnabled);
+
+            // Arrow navigation across virtualized rows does not throw
+            Assert.True(dlg.HandleTileKeyDown(items[0], System.Windows.Input.Key.Right));
+            Assert.True(dlg.HandleTileKeyDown(items[1], System.Windows.Input.Key.Down));
+            PumpModalDispatcher();
+
+            // Filtering out the selected tile clears selection cleanly without crashing on recycled containers
+            searchBox.Text = "no_such_card_zzz";
+            var applyFilter = typeof(Haa.Wpf.Views.Controls.CardPickerDialog)
+                .GetMethod("ApplyFilter", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            applyFilter.Invoke(dlg, null);
+            PumpModalDispatcher();
+            Assert.False(items[0].IsSelected);
+            Assert.False(confirmBtn.IsEnabled);
+
+            // Restoring filter and pressing Enter on tile selects and commits
+            searchBox.Text = "";
+            applyFilter.Invoke(dlg, null);
+            PumpModalDispatcher();
+            Assert.True(dlg.HandleTileKeyDown(items[1], System.Windows.Input.Key.Enter));
+            Assert.NotNull(dlg.SelectedCharacter);
+            Assert.Equal("char_01", dlg.SelectedCharacter!.Key);
+            Assert.False(dlg.IsVisible);
+        }
+        finally
+        {
+            if (dlg.IsVisible)
+                dlg.Close();
+        }
+    });
+});
+
+testRunner.Add("ModalAccessibility.AnnouncementWindow_KeyboardScrollUnlockAndEscapeDismissal", () =>
+{
+    modalStaRunner.Run(() =>
+    {
+        EnsureModalWpfResources();
+
+        var longMarkdown = string.Join("\n\n", Enumerable.Range(1, 35).Select(i => $"### 公告段落 {i}\n- 这是用于测试键盘滚动与底部解锁的第 {i} 段公告内容。"));
+        var longDoc = new AnnouncementDocument(
+            AnnouncementKey: "test-long-announcement",
+            RawMarkdown: longMarkdown,
+            Sections:
+            [
+                new AnnouncementSection("全部公告", true, longMarkdown),
+                new AnnouncementSection("次要分区", true, "### 次要分区\n- 简短内容"),
+            ]);
+
+        var win = new Haa.Wpf.Views.AnnouncementWindow(longDoc, requireScrollToBottom: true, initialChecked: false)
+        {
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false,
+        };
+
+        try
+        {
+            var scrollViewer = (System.Windows.Controls.ScrollViewer)win.FindName("ContentScrollViewer")!;
+            var sectionList = (System.Windows.Controls.ListBox)win.FindName("SectionListBox")!;
+            var confirmBtn = (System.Windows.Controls.Button)win.FindName("ConfirmButton")!;
+            var doNotShowBox = (System.Windows.Controls.CheckBox)win.FindName("DoNotShowCheckBox")!;
+
+            Assert.True(scrollViewer.Focusable);
+            Assert.True(scrollViewer.IsTabStop);
+            Assert.True(confirmBtn.IsDefault);
+            Assert.False(confirmBtn.IsEnabled);
+            Assert.False(doNotShowBox.IsEnabled);
+
+            win.Show();
+            PumpModalDispatcher();
+            PumpModalDispatcher(System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+            // Initial focus lands on ContentScrollViewer
+            Assert.True(ReferenceEquals(System.Windows.Input.FocusManager.GetFocusedElement(win), scrollViewer));
+
+            // Down / PageDown scroll ContentScrollViewer, Home returns to top, End reaches bottom and unlocks confirm
+            Assert.True(win.HandlePreviewKey(System.Windows.Input.Key.PageDown));
+            PumpModalDispatcher();
+            Assert.True(scrollViewer.VerticalOffset > 0, $"Expected VerticalOffset > 0 after PageDown, got {scrollViewer.VerticalOffset}");
+
+            Assert.True(win.HandlePreviewKey(System.Windows.Input.Key.Home));
+            PumpModalDispatcher();
+            Assert.Equal(0.0, scrollViewer.VerticalOffset);
+
+            Assert.True(win.HandlePreviewKey(System.Windows.Input.Key.End));
+            PumpModalDispatcher();
+            Assert.True(win.HasScrolledToBottom);
+            Assert.True(confirmBtn.IsEnabled);
+            Assert.True(doNotShowBox.IsEnabled);
+
+            // Arrow keys remain available to SectionListBox when SectionListBox has focus
+            sectionList.Focus();
+            Assert.False(win.HandlePreviewKey(System.Windows.Input.Key.Down));
+        }
+        finally
+        {
+            if (win.IsVisible)
+                win.Close();
+        }
+
+        // Escape dismisses early without enabling DoNotShowAgain
+        var escapeWin = new Haa.Wpf.Views.AnnouncementWindow(longDoc, requireScrollToBottom: true, initialChecked: false)
+        {
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false,
+        };
+        try
+        {
+            escapeWin.Show();
+            PumpModalDispatcher();
+            var escapeConfirm = (System.Windows.Controls.Button)escapeWin.FindName("ConfirmButton")!;
+            Assert.False(escapeConfirm.IsEnabled);
+
+            Assert.True(escapeWin.HandlePreviewKey(System.Windows.Input.Key.Escape));
+            Assert.False(escapeWin.DoNotShowAgain);
+            Assert.False(escapeWin.IsVisible);
+        }
+        finally
+        {
+            if (escapeWin.IsVisible)
+                escapeWin.Close();
+        }
+
+        // Short announcement still unlocks automatically via CheckInitialFitIfNoScroll
+        var shortDoc = new AnnouncementDocument(
+            AnnouncementKey: "test-short-announcement",
+            RawMarkdown: "### 短公告\n- 一行内容",
+            Sections: [new AnnouncementSection("全部公告", true, "### 短公告\n- 一行内容")]);
+        var shortWin = new Haa.Wpf.Views.AnnouncementWindow(shortDoc, requireScrollToBottom: true, initialChecked: false)
+        {
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false,
+        };
+        try
+        {
+            shortWin.Show();
+            PumpModalDispatcher();
+            PumpModalDispatcher(System.Windows.Threading.DispatcherPriority.ContextIdle);
+            var shortConfirm = (System.Windows.Controls.Button)shortWin.FindName("ConfirmButton")!;
+            Assert.True(shortConfirm.IsEnabled);
+        }
+        finally
+        {
+            if (shortWin.IsVisible)
+                shortWin.Close();
+        }
+    });
+});
+
+testRunner.Add("ModalAccessibility.ImagePreviewDialog_CloseButtonFocusAndEscapeExit", () =>
+{
+    modalStaRunner.Run(() =>
+    {
+        EnsureModalWpfResources();
+
+        var pixels = new byte[4 * 4 * 4];
+        var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
+            4, 4, 96, 96,
+            System.Windows.Media.PixelFormats.Bgra32,
+            null,
+            pixels,
+            4 * 4);
+        bmp.Freeze();
+
+        var dlg = new Haa.Wpf.Views.Controls.ImagePreviewDialog(bmp, "键盘可访问性测试")
+        {
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false,
+        };
+
+        try
+        {
+            var previewContainer = (System.Windows.Controls.Border)dlg.FindName("PreviewContainer")!;
+            var closeButton = (System.Windows.Controls.Button)dlg.FindName("CloseButton")!;
+
+            Assert.True(previewContainer.Focusable);
+            Assert.Equal(System.Windows.Visibility.Visible, closeButton.Visibility);
+            Assert.True(closeButton.IsCancel);
+
+            dlg.Show();
+            PumpModalDispatcher();
+
+            Assert.True(ReferenceEquals(System.Windows.Input.FocusManager.GetFocusedElement(dlg), closeButton));
+            Assert.True(dlg.HandlePreviewKey(System.Windows.Input.Key.Escape));
+            Assert.False(dlg.IsVisible);
+        }
+        finally
+        {
+            if (dlg.IsVisible)
+                dlg.Close();
+        }
+    });
+});
+
 return await testRunner.RunAsync();
 
 sealed class InlineScheduledTaskRunner(Func<string, IReadOnlyList<string>, ScheduledTaskCommandResult> handler)
@@ -3793,5 +4103,49 @@ sealed class ManualQueueDispatcher : IUiDispatcher
             executed++;
         }
         return executed;
+    }
+}
+
+sealed class SharedStaRunner
+{
+    private readonly BlockingCollection<(Action Work, ManualResetEventSlim Done, Action<Exception> OnError)> _work = new();
+    private readonly Thread _thread;
+
+    public SharedStaRunner()
+    {
+        _thread = new Thread(() =>
+        {
+            foreach (var item in _work.GetConsumingEnumerable())
+            {
+                try
+                {
+                    item.Work();
+                }
+                catch (Exception ex)
+                {
+                    item.OnError(ex);
+                }
+                finally
+                {
+                    item.Done.Set();
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "ModalAccessibilityStaTestThread",
+        };
+        _thread.SetApartmentState(ApartmentState.STA);
+        _thread.Start();
+    }
+
+    public void Run(Action action)
+    {
+        Exception? captured = null;
+        using var done = new ManualResetEventSlim(false);
+        _work.Add((action, done, ex => captured = ex));
+        done.Wait();
+        if (captured is not null)
+            throw new Exception("STA modal accessibility test failed", captured);
     }
 }
