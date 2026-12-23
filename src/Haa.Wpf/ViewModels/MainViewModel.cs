@@ -728,6 +728,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _scheduler.LoopError -= OnSchedulerLoopError;
         _scheduler.Dispose();
         _runner.PhaseChanged -= OnRunnerPhaseChanged;
+        TaskQueue.Dispose();
         Toolbox.Dispose();
         Settings.Dispose();
         _connectionReadModel.Dispose();

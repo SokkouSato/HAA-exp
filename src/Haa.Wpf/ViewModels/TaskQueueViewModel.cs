@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Text;
+using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -262,6 +263,12 @@ public sealed class LogItemViewModel : ObservableObject
         OnPropertyChanged(nameof(FormattedLine));
     }
 
+    internal void AttachPreview(long previewId, BitmapSource thumbnail)
+    {
+        PreviewId = previewId;
+        Thumbnail = thumbnail;
+    }
+
     internal void IncrementRepeat(long? newerPreviewId = null, BitmapSource? newerThumbnail = null, bool hadNewerThumbnail = false)
     {
         RepeatCount++;
@@ -351,7 +358,7 @@ public sealed class LogRunCard : ObservableObject
 /// Strictly enforces UI-thread mutations, in-place option diffing (never clearing ComboBox parent during callback),
 /// O(1) incremental virtualized log updates, and guaranteed running-state reset in try/finally.
 /// </summary>
-public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
+public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposable
 {
     private readonly string _appRoot;
     private readonly ConfigStore _configStore;
@@ -396,6 +403,13 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         string? DurationText,
         long? PreviewId);
 
+    private sealed record PreviewEncodeWorkItem(
+        long PreviewId,
+        long ClearGeneration,
+        MaaImageFrame Frame);
+
+    internal const int PreviewEncodeChannelCapacity = MaxPendingImageFrames * 2;
+
     private HaaProfile _profile;
     private TaskItemViewModel? _selectedTask;
     private MiddlePanelMode _middleMode = MiddlePanelMode.Startup;
@@ -409,10 +423,29 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
     private readonly Dictionary<long, (CachedLogPreview Preview, LinkedListNode<long> OrderNode)> _previewCache = [];
     private readonly LinkedList<long> _previewOrder = new();
     private readonly Dictionary<long, LogItemViewModel> _visibleLogByPreviewId = [];
+    private readonly HashSet<long> _pendingPreviewIds = [];
+    private readonly Dictionary<long, LogItemViewModel> _pendingVisibleLogByPreviewId = [];
     private long _nextPreviewId;
+    private long _logClearGeneration;
 
+    private readonly Channel<PreviewEncodeWorkItem> _previewEncodeChannel;
+    private readonly CancellationTokenSource _previewEncodeCts = new();
+    private readonly Task _previewEncodeWorker;
+    private readonly object _previewEncodeSync = new();
+    private int _inFlightPreviewEncodes;
+    private TaskCompletionSource<bool> _previewEncodeIdleTcs = CreateCompletedPreviewIdleTcs();
+    private bool _disposed;
+
+    internal Action<int>? PreviewEncodeThreadObserver { get; set; }
     internal int PreviewCacheCount => _previewCache.Count;
     internal int IndexedVisiblePreviewCount => _visibleLogByPreviewId.Count;
+
+    private static TaskCompletionSource<bool> CreateCompletedPreviewIdleTcs()
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        tcs.TrySetResult(true);
+        return tcs;
+    }
 
     public ConnectionViewModel Connection { get; }
     public PostActionViewModel PostAction { get; }
@@ -468,12 +501,45 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         PreviewLogScreenshotCommand = new RelayCommand<LogItemViewModel>(PreviewLogScreenshot);
         DismissBannerCommand = new RelayCommand(() => BannerMessage = "");
 
+        _previewEncodeChannel = Channel.CreateBounded<PreviewEncodeWorkItem>(
+            new BoundedChannelOptions(PreviewEncodeChannelCapacity)
+            {
+                FullMode = BoundedChannelFullMode.DropOldest,
+                SingleReader = true,
+                SingleWriter = false
+            },
+            itemDropped: OnPreviewEncodeItemDropped);
+        var encodeToken = _previewEncodeCts.Token;
+        _previewEncodeWorker = Task.Run(() => RunPreviewEncodeLoopAsync(encodeToken));
+
         _runner.PhaseChanged += OnRunnerPhaseChanged;
         _runner.LogEmitted += OnRunnerLogEmitted;
         _runner.TaskStateChanged += OnRunnerTaskStateChanged;
 
         RefreshCombatPresetChoices();
         LoadProfile(_profile);
+    }
+
+    public void Dispose()
+    {
+        TaskCompletionSource<bool>? toComplete = null;
+        lock (_previewEncodeSync)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _inFlightPreviewEncodes = 0;
+            toComplete = _previewEncodeIdleTcs;
+        }
+
+        _runner.PhaseChanged -= OnRunnerPhaseChanged;
+        _runner.LogEmitted -= OnRunnerLogEmitted;
+        _runner.TaskStateChanged -= OnRunnerTaskStateChanged;
+
+        _previewEncodeChannel.Writer.TryComplete();
+        try { _previewEncodeCts.Cancel(); } catch { }
+        try { _previewEncodeCts.Dispose(); } catch { }
+        toComplete?.TrySetResult(true);
     }
 
     public RelayCommand<TaskItemViewModel> SelectTaskCommand { get; }
@@ -1497,7 +1563,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         }
 
         foreach (var entry in batch)
-            AppendLogOnUiThread(entry);
+            AppendLogOnUiThreadCore(entry, encodePreviewAsync: true);
     }
 
     private const int DefaultVisibleLogCap = 2000;
@@ -1571,6 +1637,22 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
     private byte[]? ResolveCachedPreviewJpeg(long previewId)
         => TryGetCachedPreview(previewId, out var cached, touchLru: true) ? cached!.CompressedPreviewJpeg : null;
 
+    private CachedLogPreview? EncodePreview(long previewId, MaaImageFrame frame)
+    {
+        PreviewEncodeThreadObserver?.Invoke(Environment.CurrentManagedThreadId);
+
+        var thumbnail = BitmapHelper.ToFrozenBitmapSource(frame.Downscale(ThumbnailMaxWidth));
+        if (thumbnail is null)
+            return null;
+
+        var previewFrame = CapPreviewFrame(frame);
+        var jpegBytes = BitmapHelper.EncodeHighResJpeg(previewFrame);
+        if (jpegBytes is null || jpegBytes.Length == 0)
+            return null;
+
+        return new CachedLogPreview(previewId, thumbnail, jpegBytes, previewFrame.Width, previewFrame.Height);
+    }
+
     private CachedLogPreview? StorePreviewInCache(MaaImageFrame? frame)
     {
         if (frame is null || frame.Width <= 0 || frame.Height <= 0 || frame.RawBgrData.Length == 0)
@@ -1583,22 +1665,165 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             return null;
         }
 
-        var thumbnail = BitmapHelper.ToFrozenBitmapSource(frame.Downscale(ThumbnailMaxWidth));
-        if (thumbnail is null)
-            return null;
-
-        var previewFrame = CapPreviewFrame(frame);
-        var jpegBytes = BitmapHelper.EncodeHighResJpeg(previewFrame);
-        if (jpegBytes is null || jpegBytes.Length == 0)
-            return null;
-
         var previewId = ++_nextPreviewId;
-        var cached = new CachedLogPreview(previewId, thumbnail, jpegBytes, previewFrame.Width, previewFrame.Height);
+        var cached = EncodePreview(previewId, frame);
+        if (cached is null)
+            return null;
+
         var node = _previewOrder.AddLast(previewId);
         _previewCache[previewId] = (cached, node);
 
         TrimPreviewCacheToCap(maxThumbs);
         return cached;
+    }
+
+    private bool TryEnqueuePreviewEncode(long previewId, long clearGeneration, MaaImageFrame frame)
+    {
+        lock (_previewEncodeSync)
+        {
+            if (_disposed)
+                return false;
+            if (_inFlightPreviewEncodes == 0)
+                _previewEncodeIdleTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _inFlightPreviewEncodes++;
+        }
+
+        if (!_previewEncodeChannel.Writer.TryWrite(new PreviewEncodeWorkItem(previewId, clearGeneration, frame)))
+        {
+            DecrementInFlightPreviewEncode();
+            return false;
+        }
+
+        return true;
+    }
+
+    private void OnPreviewEncodeItemDropped(PreviewEncodeWorkItem dropped)
+    {
+        DecrementInFlightPreviewEncode();
+        if (_dispatcher.CheckAccess())
+            CleanupDroppedPendingPreviewOnUiThread(dropped.PreviewId);
+        else
+            _dispatcher.BeginInvoke(() => CleanupDroppedPendingPreviewOnUiThread(dropped.PreviewId), DispatcherPriority.Background);
+    }
+
+    private void CleanupDroppedPendingPreviewOnUiThread(long previewId)
+    {
+        _pendingPreviewIds.Remove(previewId);
+        _pendingVisibleLogByPreviewId.Remove(previewId);
+    }
+
+    private void DecrementInFlightPreviewEncode()
+    {
+        TaskCompletionSource<bool>? toComplete = null;
+        lock (_previewEncodeSync)
+        {
+            if (_inFlightPreviewEncodes > 0)
+                _inFlightPreviewEncodes--;
+            if (_inFlightPreviewEncodes == 0)
+                toComplete = _previewEncodeIdleTcs;
+        }
+        toComplete?.TrySetResult(true);
+    }
+
+    internal Task WaitForPendingPreviewEncodesAsync(CancellationToken ct = default)
+    {
+        Task waitTask;
+        lock (_previewEncodeSync)
+        {
+            waitTask = _previewEncodeIdleTcs.Task;
+        }
+        return ct.CanBeCanceled ? waitTask.WaitAsync(ct) : waitTask;
+    }
+
+    private async Task RunPreviewEncodeLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (await _previewEncodeChannel.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
+            {
+                while (_previewEncodeChannel.Reader.TryRead(out var workItem))
+                {
+                    try
+                    {
+                        if (ct.IsCancellationRequested ||
+                            workItem.ClearGeneration != Volatile.Read(ref _logClearGeneration))
+                        {
+                            continue;
+                        }
+
+                        var cached = EncodePreview(workItem.PreviewId, workItem.Frame);
+                        if (cached is null ||
+                            ct.IsCancellationRequested ||
+                            workItem.ClearGeneration != Volatile.Read(ref _logClearGeneration))
+                        {
+                            continue;
+                        }
+
+                        var clearGen = workItem.ClearGeneration;
+                        _dispatcher.BeginInvoke(
+                            () => ApplyEncodedPreviewOnUiThread(cached, clearGen),
+                            DispatcherPriority.Background);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch
+                    {
+                        // Ignore corrupted or unencodable frames so the background worker remains alive.
+                    }
+                    finally
+                    {
+                        DecrementInFlightPreviewEncode();
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            TaskCompletionSource<bool>? toComplete = null;
+            lock (_previewEncodeSync)
+            {
+                _inFlightPreviewEncodes = 0;
+                toComplete = _previewEncodeIdleTcs;
+            }
+            toComplete?.TrySetResult(true);
+        }
+    }
+
+    private void ApplyEncodedPreviewOnUiThread(CachedLogPreview cached, long clearGeneration)
+    {
+        var wasPending = _pendingPreviewIds.Remove(cached.PreviewId);
+        _pendingVisibleLogByPreviewId.Remove(cached.PreviewId, out var targetItem);
+
+        if (_disposed || clearGeneration != Volatile.Read(ref _logClearGeneration) || !wasPending)
+            return;
+
+        var maxThumbs = GetMaxPreviewCacheCount();
+        if (maxThumbs <= 0)
+        {
+            TrimPreviewCacheToCap(0);
+            return;
+        }
+
+        var node = _previewOrder.AddLast(cached.PreviewId);
+        _previewCache[cached.PreviewId] = (cached, node);
+
+        if (targetItem is not null && (targetItem.PreviewId is null || cached.PreviewId > targetItem.PreviewId))
+        {
+            var prevPreviewId = targetItem.PreviewId;
+            targetItem.AttachPreview(cached.PreviewId, cached.Thumbnail);
+            if (prevPreviewId != cached.PreviewId)
+                UnregisterVisiblePreview(prevPreviewId, targetItem);
+            RegisterVisiblePreview(targetItem);
+        }
+
+        TrimPreviewCacheToCap(maxThumbs);
+        if (_isLogViewPinnedToBottom)
+            TrimOldThumbnails();
     }
 
     private void RegisterVisiblePreview(LogItemViewModel item)
@@ -1629,6 +1854,23 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             return;
         var removed = VisibleLogs[0];
         UnregisterVisiblePreview(removed.PreviewId, removed);
+        if (_pendingVisibleLogByPreviewId.Count > 0)
+        {
+            List<long>? stalePendingKeys = null;
+            foreach (var kv in _pendingVisibleLogByPreviewId)
+            {
+                if (ReferenceEquals(kv.Value, removed))
+                {
+                    stalePendingKeys ??= [];
+                    stalePendingKeys.Add(kv.Key);
+                }
+            }
+            if (stalePendingKeys is not null)
+            {
+                foreach (var key in stalePendingKeys)
+                    _pendingVisibleLogByPreviewId.Remove(key);
+            }
+        }
         VisibleLogs.RemoveAt(0);
         RemoveItemFromOldestCard(removed);
         if (VisibleLogs.Count == 0)
@@ -1903,15 +2145,51 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             cachedPreview?.Thumbnail,
             ResolveCachedPreviewJpeg,
             dateFormat,
-            hadThumbnail: cachedPreview is not null || record.PreviewId.HasValue);
+            hadThumbnail: cachedPreview is not null || (record.PreviewId is long pid && !_pendingPreviewIds.Contains(pid)));
 
     public void AppendLogOnUiThread(HaaLogEntry entry)
+        => AppendLogOnUiThreadCore(entry, encodePreviewAsync: false);
+
+    private void AppendLogOnUiThreadCore(HaaLogEntry entry, bool encodePreviewAsync)
     {
         if (entry.Level == LogLevel.Debug && !entry.IsSectionDivider)
             return;
 
-        var cachedPreview = StorePreviewInCache(entry.Thumbnail);
+        CachedLogPreview? cachedPreview = null;
+        long? previewId = null;
+
+        var frame = entry.Thumbnail;
+        var hasValidFrame = frame is not null && frame.Width > 0 && frame.Height > 0 && frame.RawBgrData.Length > 0;
         var maxThumbs = GetMaxPreviewCacheCount();
+        if (maxThumbs <= 0)
+        {
+            TrimPreviewCacheToCap(0);
+            hasValidFrame = false;
+        }
+
+        if (hasValidFrame)
+        {
+            if (encodePreviewAsync)
+            {
+                var nextPreviewId = ++_nextPreviewId;
+                var clearGeneration = Volatile.Read(ref _logClearGeneration);
+                _pendingPreviewIds.Add(nextPreviewId);
+                if (TryEnqueuePreviewEncode(nextPreviewId, clearGeneration, frame!))
+                {
+                    previewId = nextPreviewId;
+                }
+                else
+                {
+                    _pendingPreviewIds.Remove(nextPreviewId);
+                }
+            }
+            else
+            {
+                cachedPreview = StorePreviewInCache(frame);
+                previewId = cachedPreview?.PreviewId;
+            }
+        }
+
         if (_previewCache.Count > maxThumbs || (maxThumbs == 0 && _visibleLogByPreviewId.Count > 0))
             TrimPreviewCacheToCap(maxThumbs);
 
@@ -1923,7 +2201,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             RepeatCount: entry.RepeatCount,
             IsSectionDivider: entry.IsSectionDivider,
             DurationText: entry.DurationText,
-            PreviewId: cachedPreview?.PreviewId);
+            PreviewId: previewId);
 
         _rawLogs.Add(record);
         const int maxRawLogs = 4000;
@@ -1933,7 +2211,11 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             for (int i = 0; i < removeCount; i++)
             {
                 if (_rawLogs[i].PreviewId is long expiredPreviewId)
+                {
+                    _pendingPreviewIds.Remove(expiredPreviewId);
+                    _pendingVisibleLogByPreviewId.Remove(expiredPreviewId);
                     RemoveCachedPreview(expiredPreviewId);
+                }
             }
             _rawLogs.RemoveRange(0, removeCount);
         }
@@ -1946,12 +2228,15 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         {
             var last = VisibleLogs[^1];
             var prevPreviewId = last.PreviewId;
-            last.IncrementRepeat(cachedPreview?.PreviewId, cachedPreview?.Thumbnail, hadNewerThumbnail: record.PreviewId.HasValue);
+            var isPendingPreview = encodePreviewAsync && previewId.HasValue;
+            last.IncrementRepeat(cachedPreview?.PreviewId, cachedPreview?.Thumbnail, hadNewerThumbnail: !isPendingPreview && record.PreviewId.HasValue);
             if (last.PreviewId != prevPreviewId)
             {
                 UnregisterVisiblePreview(prevPreviewId, last);
                 RegisterVisiblePreview(last);
             }
+            if (isPendingPreview && previewId is long pendingCompactId)
+                _pendingVisibleLogByPreviewId[pendingCompactId] = last;
             return;
         }
 
@@ -1960,6 +2245,8 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         VisibleLogs.Add(item);
         AppendItemToLogCards(record, item);
         RegisterVisiblePreview(item);
+        if (encodePreviewAsync && previewId is long pendingId)
+            _pendingVisibleLogByPreviewId[pendingId] = item;
         if (wasEmpty)
             OnPropertyChanged(nameof(HasLogs));
         var activeCap = _isLogViewPinnedToBottom ? DefaultVisibleLogCap : UnpinnedVisibleLogCeiling;
@@ -1973,6 +2260,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         TrimPreviewCacheToCap(maxThumbs);
 
         _visibleLogByPreviewId.Clear();
+        _pendingVisibleLogByPreviewId.Clear();
         VisibleLogs.Clear();
         LogCards.Clear();
         var fmt = _configStore.Current.Ui.LogDateFormat;
@@ -1982,25 +2270,33 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
                 continue;
 
             CachedLogPreview? cachedPreview = null;
+            var isPendingPreview = false;
             if (record.PreviewId is long pid)
-                TryGetCachedPreview(pid, out cachedPreview, touchLru: false);
+            {
+                if (!TryGetCachedPreview(pid, out cachedPreview, touchLru: false))
+                    isPendingPreview = _pendingPreviewIds.Contains(pid);
+            }
 
             if (CanCompactWithLastVisible(record))
             {
                 var last = VisibleLogs[^1];
                 var prevPreviewId = last.PreviewId;
-                last.IncrementRepeat(cachedPreview?.PreviewId, cachedPreview?.Thumbnail, hadNewerThumbnail: record.PreviewId.HasValue);
+                last.IncrementRepeat(cachedPreview?.PreviewId, cachedPreview?.Thumbnail, hadNewerThumbnail: !isPendingPreview && record.PreviewId.HasValue);
                 if (last.PreviewId != prevPreviewId)
                 {
                     UnregisterVisiblePreview(prevPreviewId, last);
                     RegisterVisiblePreview(last);
                 }
+                if (isPendingPreview && record.PreviewId is long pendingCompactPid)
+                    _pendingVisibleLogByPreviewId[pendingCompactPid] = last;
                 continue;
             }
             var item = CreateLogItemViewModel(record, cachedPreview, fmt);
             VisibleLogs.Add(item);
             AppendItemToLogCards(record, item);
             RegisterVisiblePreview(item);
+            if (isPendingPreview && record.PreviewId is long pendingPid)
+                _pendingVisibleLogByPreviewId[pendingPid] = item;
         }
         OnPropertyChanged(nameof(HasLogs));
         TrimOldThumbnails();
@@ -2069,6 +2365,9 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             _pendingLogs.Clear();
             _pendingImageIndices.Clear();
         }
+        Interlocked.Increment(ref _logClearGeneration);
+        _pendingPreviewIds.Clear();
+        _pendingVisibleLogByPreviewId.Clear();
         _rawLogs.Clear();
         TrimPreviewCacheToCap(0);
         VisibleLogs.Clear();
