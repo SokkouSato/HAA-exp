@@ -3805,6 +3805,7 @@ ToolboxBugRegressionTests.Register(testRunner, interfaceDoc);
 HeartpickViewModelTests.Register(testRunner, repoRoot, interfaceDoc);
 UiPreferenceRoutingTests.Register(testRunner, interfaceDoc);
 StartupAndTrayFallbackTests.Register(testRunner, repoRoot, interfaceDoc);
+ConnectionOptionsUnificationTests.Register(testRunner, repoRoot, interfaceDoc);
 RunLogVirtualizationTests.Register(testRunner, repoRoot, interfaceDoc);
 AccessibilityBehaviorTests.Register(testRunner, interfaceDoc);
 

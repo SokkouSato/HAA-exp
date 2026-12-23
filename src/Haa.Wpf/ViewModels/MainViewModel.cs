@@ -129,7 +129,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _scheduler.SlotTriggered += OnScheduledSlotTriggered;
         _scheduler.LoopError += OnSchedulerLoopError;
 
-        Connection = new ConnectionViewModel(configStore, interfaceDoc, discovery, runtimeFactory, dispatcher, dialogs);
+        Connection = new ConnectionViewModel(
+            configStore,
+            interfaceDoc,
+            discovery,
+            runtimeFactory,
+            dispatcher,
+            dialogs,
+            _connectOptionsBuilder);
         Connection.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(ConnectionViewModel.DisplayAddress) or nameof(ConnectionViewModel.Address) or nameof(ConnectionViewModel.PresetName) or nameof(ConnectionViewModel.ResourceName))

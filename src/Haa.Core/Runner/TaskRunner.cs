@@ -169,6 +169,7 @@ public sealed class TaskRunner : IDisposable
     private readonly IAgentProcessLauncher _agentLauncher;
     private readonly IPostActionSystem _postActionSystem;
     private readonly Func<string, string, bool> _launchEmulatorFunc;
+    private readonly IMaaConnectOptionsBuilder _connectOptionsBuilder;
     private readonly LogCompactor _logCompactor = new();
 
     private readonly object _stateLock = new();
@@ -203,7 +204,8 @@ public sealed class TaskRunner : IDisposable
         EmulatorDiscovery? discovery = null,
         IAgentProcessLauncher? agentLauncher = null,
         IPostActionSystem? postActionSystem = null,
-        Func<string, string, bool>? launchEmulatorFunc = null)
+        Func<string, string, bool>? launchEmulatorFunc = null,
+        IMaaConnectOptionsBuilder? connectOptionsBuilder = null)
     {
         _appRoot = Path.GetFullPath(appRoot);
         _runtimeFactory = runtimeFactory;
@@ -211,6 +213,7 @@ public sealed class TaskRunner : IDisposable
         _agentLauncher = agentLauncher ?? new DefaultAgentProcessLauncher();
         _postActionSystem = postActionSystem ?? new DefaultPostActionSystem();
         _launchEmulatorFunc = launchEmulatorFunc ?? DefaultLaunchEmulator;
+        _connectOptionsBuilder = connectOptionsBuilder ?? new MaaConnectOptionsBuilder(_discovery);
     }
 
     public async Task<TaskRunOutcome> RunAsync(
@@ -661,79 +664,28 @@ public sealed class TaskRunner : IDisposable
                     if (startupCt.IsCancellationRequested)
                         return StartupStageResult.Canceled();
 
-                    if (EmulatorDiscovery.IsTcpAddress(address))
-                    {
-                        Emit(LogLevel.Info, $"连接 ADB：{address}");
-                        await _discovery.EnsureTcpConnectedAsync(adbPath, address, startupCt).ConfigureAwait(false);
-                    }
-
+                    // ---- Connect ADB Controller (explicit timeout, zero lock) ----
                     var conn = profile.Connection;
-                    var input = NativeMaaSession.ResolveInputMethodMask(conn);
-
-                    string? ldDir = null;
-                    int? ldPid = null;
-                    if (conn.LdExtrasEnabled)
-                    {
-                        var ldHint = !string.IsNullOrWhiteSpace(conn.LdInstallDir) ? conn.LdInstallDir : emuPath;
-                        (ldDir, ldPid) = await _discovery.ResolveLdPlayerPidAsync(adbPath, ldHint, conn.LdIndex, startupCt).ConfigureAwait(false);
-                        if (ldPid is > 0 && !string.IsNullOrWhiteSpace(ldDir))
-                            Emit(LogLevel.Info, $"启用雷电截图增强（PID={ldPid}）");
-                        else
-                            Emit(LogLevel.Warning, "已开启雷电增强但未解析到运行中的雷电进程，将回退标准截图模式。");
-                    }
-
-                    string? mumuDir = null;
-                    int mumuIdx = Math.Max(0, conn.MumuIndex);
-                    if (conn.MumuExtrasEnabled)
-                    {
-                        mumuDir = _discovery.ResolveMuMuInstallDir(conn.MumuInstallDir, adbPath, emuPath);
-                        if (mumuIdx == 0)
-                            mumuIdx = EmulatorDiscovery.InferMuMuIndexFromAddress(address, mumuIdx);
-                        if (!string.IsNullOrWhiteSpace(mumuDir))
-                            Emit(LogLevel.Info, $"启用 MuMu 12 增强模式（实例 #{mumuIdx}）");
-                        else
-                            Emit(LogLevel.Warning, "已开启 MuMu 12 增强但未找到 MuMu 安装目录，将回退标准模式。");
-                    }
-
-                    string? modAvdDir = conn.ModAvdExtrasEnabled && !string.IsNullOrWhiteSpace(conn.ModAvdInstallDir)
-                        ? conn.ModAvdInstallDir.Trim()
-                        : null;
-
-                    var extrasConfigured =
-                        (conn.LdExtrasEnabled && ldPid is > 0 && !string.IsNullOrWhiteSpace(ldDir)) ||
-                        (conn.MumuExtrasEnabled && !string.IsNullOrWhiteSpace(mumuDir)) ||
-                        conn.AvdExtrasEnabled ||
-                        (conn.ModAvdExtrasEnabled && !string.IsNullOrWhiteSpace(modAvdDir)) ||
-                        conn.AndrowsExtrasEnabled;
-
-                    var screencap = NativeMaaSession.ResolveScreencapMethodMask(conn, extrasConfigured);
-                    var extraConfigJson = NativeMaaSession.BuildAdbExtraConfigJson(
-                        ldExtrasEnabled: conn.LdExtrasEnabled,
-                        ldInstallDir: ldDir,
-                        ldPid: ldPid,
-                        ldIndex: conn.LdIndex,
-                        mumuExtrasEnabled: conn.MumuExtrasEnabled,
-                        mumuInstallDir: mumuDir,
-                        mumuIndex: mumuIdx,
-                        avdExtrasEnabled: conn.AvdExtrasEnabled,
-                        modAvdExtrasEnabled: conn.ModAvdExtrasEnabled,
-                        modAvdInstallDir: modAvdDir,
-                        androwsExtrasEnabled: conn.AndrowsExtrasEnabled);
-
                     var ctrlSpec = interfaceDoc.Controllers.FirstOrDefault();
-                    var timeoutSec = Math.Clamp(conn.ConnectTimeoutSeconds, 3, 120);
-                    Emit(LogLevel.Info, $"连接设备：{address}");
+                    var connectSnapshot = DeviceConnectionSnapshot.FromConfig(
+                        conn,
+                        adbPathOverride: adbPath,
+                        addressOverride: address,
+                        emulatorPathOverride: emuPath,
+                        agentBinaryPath: ResolveMaaAgentBinaryDir(),
+                        displayShortSide: ctrlSpec?.DisplayShortSide ?? 720,
+                        displayRaw: ctrlSpec?.DisplayRaw ?? false);
 
-                    var connectOpts = new MaaConnectOptions(
-                        AdbPath: adbPath,
-                        Address: address,
-                        ScreencapMethods: screencap,
-                        InputMethods: input,
-                        ConfigJson: extraConfigJson,
-                        AgentBinaryPath: ResolveMaaAgentBinaryDir(),
-                        DisplayShortSide: ctrlSpec?.DisplayShortSide ?? 720,
-                        DisplayRaw: ctrlSpec?.DisplayRaw ?? false,
-                        Timeout: TimeSpan.FromSeconds(timeoutSec));
+                    if (EmulatorDiscovery.IsTcpAddress(address))
+                        Emit(LogLevel.Info, $"连接 ADB：{address}");
+
+                    var connectBuild = await _connectOptionsBuilder
+                        .BuildDetailedAsync(connectSnapshot, ensureTcpConnected: true, startupCt)
+                        .ConfigureAwait(false);
+                    EmitConnectExtrasDiagnostics(connectBuild, isPostLaunchRetry: false);
+
+                    var connectOpts = connectBuild.Options;
+                    Emit(LogLevel.Info, $"连接设备：{address}");
 
                     var connectOk = await session.ConnectControllerAsync(connectOpts, startupCt).ConfigureAwait(false);
 
@@ -754,8 +706,11 @@ public sealed class TaskRunner : IDisposable
                             var waitSec = Math.Clamp(conn.EmulatorLaunchWaitSeconds, 5, 180);
                             Emit(LogLevel.Info, $"等待模拟器启动（{waitSec} 秒）...");
                             await Task.Delay(TimeSpan.FromSeconds(waitSec), startupCt).ConfigureAwait(false);
-                            if (EmulatorDiscovery.IsTcpAddress(address))
-                                await _discovery.EnsureTcpConnectedAsync(adbPath, address, startupCt).ConfigureAwait(false);
+                            connectBuild = await _connectOptionsBuilder
+                                .BuildDetailedAsync(connectSnapshot, ensureTcpConnected: true, startupCt)
+                                .ConfigureAwait(false);
+                            EmitConnectExtrasDiagnostics(connectBuild, isPostLaunchRetry: true);
+                            connectOpts = connectBuild.Options;
                             connectOk = await session.ConnectControllerAsync(connectOpts, startupCt).ConfigureAwait(false);
                         }
                     }
@@ -1138,6 +1093,27 @@ public sealed class TaskRunner : IDisposable
     {
         var h = (int)elapsed.TotalHours;
         return $"用时 {h}h {elapsed.Minutes}m {elapsed.Seconds}s";
+    }
+
+    private void EmitConnectExtrasDiagnostics(MaaConnectBuildResult buildResult, bool isPostLaunchRetry)
+    {
+        var prefix = isPostLaunchRetry ? "模拟器启动后重试：" : "";
+        switch (buildResult.ActiveExtra)
+        {
+            case ActiveEmulatorExtra.Ld:
+                if (buildResult.ResolvedLdPid is > 0 && !string.IsNullOrWhiteSpace(buildResult.ResolvedLdInstallDir))
+                    Emit(LogLevel.Info, $"{prefix}启用雷电截图增强（PID={buildResult.ResolvedLdPid}）");
+                else
+                    Emit(LogLevel.Warning, $"{prefix}已开启雷电增强但未解析到运行中的雷电进程，将回退标准截图模式。");
+                break;
+
+            case ActiveEmulatorExtra.Mumu:
+                if (!string.IsNullOrWhiteSpace(buildResult.ResolvedMumuInstallDir))
+                    Emit(LogLevel.Info, $"{prefix}启用 MuMu 12 增强模式（实例 #{buildResult.ResolvedMumuIndex}）");
+                else
+                    Emit(LogLevel.Warning, $"{prefix}已开启 MuMu 12 增强但未找到 MuMu 安装目录，将回退标准模式。");
+                break;
+        }
     }
 
     private void SetPhase(RunnerPhase phase)

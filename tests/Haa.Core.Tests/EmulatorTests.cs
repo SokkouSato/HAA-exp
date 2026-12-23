@@ -138,17 +138,46 @@ public static class EmulatorTests
 
         runner.Add("Emulator.MaaExtrasAndTouchModes_BuildExpectedConfigAndMasks", () =>
         {
-            var json = Haa.Core.Maa.NativeMaaSession.BuildAdbExtraConfigJson(
+            var ldJson = Haa.Core.Maa.NativeMaaSession.BuildAdbExtraConfigJson(
+                ldExtrasEnabled: true, ldInstallDir: @"D:\LD9", ldPid: 1234, ldIndex: 1);
+            Assert.Contains("\"ld\"", ldJson);
+            Assert.False(ldJson.Contains("\"mumu\"", StringComparison.Ordinal));
+
+            var mumuJson = Haa.Core.Maa.NativeMaaSession.BuildAdbExtraConfigJson(
+                mumuExtrasEnabled: true, mumuInstallDir: @"D:\MuMu12", mumuIndex: 2);
+            Assert.Contains("\"mumu\"", mumuJson);
+            Assert.False(mumuJson.Contains("\"ld\"", StringComparison.Ordinal));
+
+            var avdJson = Haa.Core.Maa.NativeMaaSession.BuildAdbExtraConfigJson(avdExtrasEnabled: true);
+            Assert.Contains("\"avd\"", avdJson);
+
+            var modAvdJson = Haa.Core.Maa.NativeMaaSession.BuildAdbExtraConfigJson(
+                modAvdExtrasEnabled: true, modAvdInstallDir: @"D:\ModAVD");
+            Assert.Contains("\"modavd\"", modAvdJson);
+
+            var androwsJson = Haa.Core.Maa.NativeMaaSession.BuildAdbExtraConfigJson(androwsExtrasEnabled: true);
+            Assert.Contains("\"androws\"", androwsJson);
+
+            // Legacy multi-flag call must emit at most one emulator block (never conflicting blocks together).
+            var multiJson = Haa.Core.Maa.NativeMaaSession.BuildAdbExtraConfigJson(
                 ldExtrasEnabled: true, ldInstallDir: @"D:\LD9", ldPid: 1234, ldIndex: 1,
                 mumuExtrasEnabled: true, mumuInstallDir: @"D:\MuMu12", mumuIndex: 2,
                 avdExtrasEnabled: true,
                 modAvdExtrasEnabled: true, modAvdInstallDir: @"D:\ModAVD",
                 androwsExtrasEnabled: true);
-            Assert.Contains("\"ld\"", json);
-            Assert.Contains("\"mumu\"", json);
-            Assert.Contains("\"avd\"", json);
-            Assert.Contains("\"modavd\"", json);
-            Assert.Contains("\"androws\"", json);
+            using (var doc = System.Text.Json.JsonDocument.Parse(multiJson))
+            {
+                var extras = doc.RootElement.GetProperty("extras");
+                Assert.Equal(1, extras.EnumerateObject().Count());
+                Assert.True(extras.TryGetProperty("ld", out _));
+            }
+
+            // When active LD extra lacks a valid PID, do NOT fall through to emit stale MuMu block.
+            var ldNoPidWithStaleMumu = Haa.Core.Maa.NativeMaaSession.BuildAdbExtraConfigJson(
+                ldExtrasEnabled: true, ldInstallDir: @"D:\LD9", ldPid: null, ldIndex: 0,
+                mumuExtrasEnabled: true, mumuInstallDir: @"D:\MuMu12", mumuIndex: 2);
+            Assert.Equal("{}", ldNoPidWithStaleMumu);
+
             Assert.Equal(2, EmulatorDiscovery.InferMuMuIndexFromAddress("127.0.0.1:16448"));
 
             var conn = new ConnectionConfig { TouchMode = "MiniTouch" };
@@ -160,6 +189,16 @@ public static class EmulatorTests
             conn.TouchMode = "EmulatorExtras";
             conn.MumuExtrasEnabled = true;
             Assert.True((Haa.Core.Maa.NativeMaaSession.ResolveInputMethodMask(conn) & Haa.Core.Maa.MaaAdbInputMethods.EmulatorExtras) != 0);
+
+            // Stale MumuExtrasEnabled alongside active LDPlayer preset must NOT enable EmulatorExtras input bit.
+            var legacyLdConn = new ConnectionConfig
+            {
+                PresetName = "雷电模拟器",
+                TouchMode = "Auto",
+                LdExtrasEnabled = true,
+                MumuExtrasEnabled = true,
+            };
+            Assert.Equal(Haa.Core.Maa.MaaAdbInputMethods.Default, Haa.Core.Maa.NativeMaaSession.ResolveInputMethodMask(legacyLdConn));
         });
     }
 }
