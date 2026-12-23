@@ -879,15 +879,26 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         }
     }
 
-    public void RefreshUiPreferences()
+    private long _visibleLogRebuildCount;
+
+    internal long VisibleLogRebuildCount => _visibleLogRebuildCount;
+
+    public void RefreshUiPreferences(UiPreferenceChangeScope scope = UiPreferenceChangeScope.All)
     {
-        OnPropertyChanged(nameof(UseCardLogStyle));
-        OnPropertyChanged(nameof(CompactLogs));
-        OnPropertyChanged(nameof(ShowDetailedLogs));
-        OnPropertyChanged(nameof(ShowTaskHoverActions));
-        OnPropertyChanged(nameof(InvertTaskRightClick));
-        OnPropertyChanged(nameof(ClearOrInverseButtonText));
-        RebuildVisibleLogs();
+        if ((scope & UiPreferenceChangeScope.TaskQueueUi) != 0)
+        {
+            OnPropertyChanged(nameof(UseCardLogStyle));
+            OnPropertyChanged(nameof(ShowTaskHoverActions));
+            OnPropertyChanged(nameof(InvertTaskRightClick));
+            OnPropertyChanged(nameof(ClearOrInverseButtonText));
+        }
+
+        if ((scope & UiPreferenceChangeScope.LogDisplay) != 0)
+        {
+            OnPropertyChanged(nameof(CompactLogs));
+            OnPropertyChanged(nameof(ShowDetailedLogs));
+            RebuildVisibleLogs();
+        }
     }
 
     public string BannerMessage
@@ -2256,6 +2267,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void RebuildVisibleLogs()
     {
+        _visibleLogRebuildCount++;
         var maxThumbs = GetMaxPreviewCacheCount();
         TrimPreviewCacheToCap(maxThumbs);
 
