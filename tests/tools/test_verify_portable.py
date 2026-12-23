@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 from pathlib import Path
 import sys
@@ -13,7 +14,7 @@ import zipfile
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-import verify_portable
+verify_portable = importlib.import_module("verify_portable")
 
 
 def _seed_valid_bundle(root: Path) -> None:

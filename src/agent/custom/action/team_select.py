@@ -1,7 +1,6 @@
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
-import time
 import re
 import json
 import utils as _utils

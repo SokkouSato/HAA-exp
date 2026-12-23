@@ -1,6 +1,4 @@
-from collections import Counter
 from pathlib import Path
-import time
 import random
 import re
 import unicodedata
@@ -267,7 +265,7 @@ class ActUtils:
                     break
         
         if retry_count >= max_retries:
-            logger.warning(f"OCR 已达到最大重试次数，将继续使用空结果")
+            logger.warning("OCR 已达到最大重试次数，将继续使用空结果")
         
         # 统计各语言数量
         for res in (ocr_results if compare_list is None else compare_list):
@@ -381,7 +379,7 @@ class ActUtils:
         if not markers:
             return False
 
-        for marker, roi in zip([markers[0], markers[1]], [[640,0,340,135], [22,537,375,181]]):
+        for marker, roi in zip([markers[0], markers[1]], [[640,0,340,135], [22,537,375,181]], strict=False):
             logger.info(f"尝试点击标记: {marker}，区域: {roi}")       
             open_finish = context.run_task(
                 "UtilsOCR",
@@ -419,7 +417,7 @@ class ActUtils:
         # 初始化标志变量
         ifsuit_finish = True
         
-        for path, roi in zip(path_list, roi_list):
+        for path, roi in zip(path_list, roi_list, strict=False):
             # 跳过 None 的路径
             if path is None:
                 continue

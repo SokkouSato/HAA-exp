@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import zipfile
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-import haa_build
+haa_build = importlib.import_module("haa_build")
 
 _V6_OCR_ENV = os.environ.get("HAA_V6_OCR_DIR", "").strip()
 V6_OCR_DIR: Path | None = Path(_V6_OCR_ENV) if _V6_OCR_ENV else None
@@ -249,6 +250,40 @@ class OcrUnifyExpTests(unittest.TestCase):
                 recognized = "".join(item.text for item in rec.filtered_results) if (rec and rec.filtered_results) else ""
                 print(f"  {locale} ({server_name}) layers={paths} -> target={text!r} ocr={recognized!r}")
                 self.assertIn(expected_substr, recognized, f"{locale}: expected {expected_substr!r} in {recognized!r}")
+
+
+class FetchV6OcrModelsTests(unittest.TestCase):
+    def test_all_pinned_files_have_valid_sha256(self):
+        import re
+
+        import fetch_v6_ocr_models
+
+        sha256_re = re.compile(r"^[0-9a-f]{64}$")
+        for key, spec in fetch_v6_ocr_models.PINNED_FILES.items():
+            digest = spec.get("sha256")
+            self.assertIsInstance(digest, str, msg=f"{key} sha256 must be a string")
+            self.assertRegex(digest, sha256_re, msg=f"{key} sha256 is not a 64-char lowercase hex digest")
+
+    def test_download_verified_rejects_missing_or_empty_sha256_before_network(self):
+        from unittest import mock
+
+        import fetch_v6_ocr_models
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "out" / "inference.yml"
+            for bad_digest in (None, "", "   "):
+                with mock.patch.object(
+                    fetch_v6_ocr_models.urllib.request,
+                    "urlopen",
+                    side_effect=AssertionError("Network request must not be made"),
+                ):
+                    with self.assertRaises(ValueError):
+                        fetch_v6_ocr_models.download_verified(
+                            "https://example.invalid/inference.yml",
+                            dest,
+                            bad_digest,  # type: ignore[arg-type]
+                        )
+                self.assertFalse(dest.parent.exists())
 
 
 if __name__ == "__main__":

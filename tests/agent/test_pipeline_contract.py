@@ -135,7 +135,7 @@ def _collect_agent_registrations():
 
 def _iter_dict_keys(node):
     if isinstance(node, ast.Dict):
-        for k, v in zip(node.keys, node.values):
+        for k, v in zip(node.keys, node.values, strict=False):
             if isinstance(k, ast.Constant) and isinstance(k.value, str):
                 yield k.value, v, k.lineno
             yield from _iter_dict_keys(v)

@@ -131,7 +131,7 @@ class ActionWaitTests(unittest.TestCase):
                         for node in ast.walk(override):
                             if not isinstance(node, ast.Dict):
                                 continue
-                            for key, value in zip(node.keys, node.values):
+                            for key, value in zip(node.keys, node.values, strict=False):
                                 if isinstance(key, ast.Constant) and key.value == "pre_wait_freezes" and isinstance(value, ast.Dict):
                                     has_target = any(isinstance(k, ast.Constant) and k.value == "target" for k in value.keys)
                     with self.subTest(path=str(path.relative_to(ROOT)), line=call.lineno):

@@ -389,8 +389,8 @@ class SelectSupportTests(unittest.TestCase):
             with self.subTest(case=label):
                 seen_hints = []
 
-                def fake_scan(_ctx, _img, hint, _tab, _poff, _gidx):
-                    seen_hints.append(hint)
+                def fake_scan(_ctx, _img, hint, _tab, _poff, _gidx, _seen=seen_hints):
+                    _seen.append(hint)
                     return [dict(sample_card)], ["p1"]
 
                 rule = sr.normalize_support_rule({"rule": raw_rule})
@@ -516,11 +516,11 @@ class SelectSupportTests(unittest.TestCase):
                     }
                 })
 
-                def fake_info2(_ctx, img, _hint, tab, poff, _gidx):
-                    page_counter["n"] += 1
-                    _, frame_mode = state["frames"][id(img)]
+                def fake_info2(_ctx, img, _hint, tab, poff, _gidx, _counter=page_counter, _state=state):
+                    _counter["n"] += 1
+                    _, frame_mode = _state["frames"][id(img)]
                     self.assertEqual(frame_mode, 2)
-                    pid = f"{tab}_p{poff}_{page_counter['n']}"
+                    pid = f"{tab}_p{poff}_{_counter['n']}"
                     card = {
                         "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8500, "AR_Lv": 0,
                         "box": [730, 210, 220, 90], "_band": [190, 320],
@@ -534,10 +534,10 @@ class SelectSupportTests(unittest.TestCase):
                     patch.object(
                         self.action,
                         "_scroll_support_to_top",
-                        side_effect=lambda _c, swipes_hint=3, view_mode=2: scroll_view_modes.append(view_mode),
+                        side_effect=lambda _c, swipes_hint=3, view_mode=2, _modes=scroll_view_modes: _modes.append(view_mode),
                     ),
                     patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
-                    patch.object(self.module.time, "sleep", side_effect=lambda s: state.__setitem__("sleep_total", state["sleep_total"] + s)),
+                    patch.object(self.module.time, "sleep", side_effect=lambda s, _st=state: _st.__setitem__("sleep_total", _st["sleep_total"] + s)),
                 ):
                     ok = self.action._run_v2_rule(ctx, rule, {})
 
@@ -579,10 +579,10 @@ class SelectSupportTests(unittest.TestCase):
                     }
                 })
 
-                def fake_info2(_ctx, img, _hint, tab, poff, _gidx):
-                    _, frame_mode = state["frames"][id(img)]
+                def fake_info2(_ctx, img, _hint, tab, poff, _gidx, _state=state, _order=scan_order):
+                    _, frame_mode = _state["frames"][id(img)]
                     self.assertEqual(frame_mode, 2)
-                    scan_order.append(("info2", tab, poff))
+                    _order.append(("info2", tab, poff))
                     # Card 0 matches by player identity; Card 1 matches by _band vertical center (<=35px)
                     c0 = {
                         "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8500, "AR_Lv": 0,
@@ -596,10 +596,10 @@ class SelectSupportTests(unittest.TestCase):
                     }
                     return [c0, c1], [f"{tab}_{poff}_p0", f"{tab}_{poff}_p1"]
 
-                def fake_info1(_ctx, img, tab, poff, _gidx, **_kwargs):
-                    _, frame_mode = state["frames"][id(img)]
+                def fake_info1(_ctx, img, tab, poff, _gidx, _state=state, _order=scan_order, **_kwargs):
+                    _, frame_mode = _state["frames"][id(img)]
                     self.assertEqual(frame_mode, 1)
-                    scan_order.append(("info1", tab, poff))
+                    _order.append(("info1", tab, poff))
                     i0 = {
                         "Level": 0, "AR_Lv": 75, "is_friend": True,
                         "_band": [195, 325],
@@ -612,10 +612,10 @@ class SelectSupportTests(unittest.TestCase):
                     }
                     return [i0, i1], [f"I1_{tab}_{poff}_0", f"I1_{tab}_{poff}_1"]
 
-                def fake_enrich(_ctx, img, cards, *_args, **_kwargs):
-                    _, frame_mode = state["frames"][id(img)]
-                    enrich_frame_modes.append(frame_mode)
-                    captured_candidates.extend(cards)
+                def fake_enrich(_ctx, img, cards, *_args, _state=state, _modes=enrich_frame_modes, _captured=captured_candidates, **_kwargs):
+                    _, frame_mode = _state["frames"][id(img)]
+                    _modes.append(frame_mode)
+                    _captured.extend(cards)
 
                 with (
                     patch.object(self.action, "_click_support_tab", return_value=True),
@@ -623,12 +623,12 @@ class SelectSupportTests(unittest.TestCase):
                     patch.object(
                         self.action,
                         "_scroll_support_to_top",
-                        side_effect=lambda _c, swipes_hint=3, view_mode=2: scroll_view_modes.append(view_mode),
+                        side_effect=lambda _c, swipes_hint=3, view_mode=2, _modes=scroll_view_modes: _modes.append(view_mode),
                     ),
                     patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
                     patch.object(self.action, "_scan_info1_fields", side_effect=fake_info1),
                     patch.object(self.action, "_enrich_cards_with_character_and_ar", side_effect=fake_enrich),
-                    patch.object(self.module.time, "sleep", side_effect=lambda s: state.__setitem__("sleep_total", state["sleep_total"] + s)),
+                    patch.object(self.module.time, "sleep", side_effect=lambda s, _st=state: _st.__setitem__("sleep_total", _st["sleep_total"] + s)),
                 ):
                     ok = self.action._run_v2_rule(ctx, rule, {})
 

@@ -2,9 +2,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
 from pathlib import Path
-import json
 import re
-import time
 from utils import logger, timeout_mgr, data_io, act_mgr, match_mgr, proj_path, info_share, ActionContext
 
 try:
@@ -1117,7 +1115,7 @@ class Formation(CustomAction):
             logger.info(f"正在配置 {slot_label}: {char_display} ({current_char})")
             click_box[0] = title.box[0] - 35
             click_box[1] = title.box[1] + 105
-            click_res = context.run_action(
+            context.run_action(
                     "UtilsClick",
                     click_box,
                     pipeline_override={

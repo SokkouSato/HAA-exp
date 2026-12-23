@@ -18,7 +18,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import py_compile
 import re
 import shutil
 import subprocess
@@ -1624,7 +1623,17 @@ def cmd_test_all(args: argparse.Namespace) -> int:
         run_cmd([str(VENV_PYTHON), "-m", "pytest", "-q", str(case)],
                 env={**os.environ, "PYTHONPATH": str(agent_dir)})
     run_cmd([str(VENV_PYTHON), "-m", "unittest", "discover", "-s", str(REPO_ROOT / "tests" / "Haa.Updater.Tests"), "-q"])
-    run_cmd([str(VENV_PYTHON), "-m", "unittest", "discover", "-s", str(REPO_ROOT / "tests" / "tools"), "-p", "test_*.py", "-q"])
+    tools_tests_dir = REPO_ROOT / "tests" / "tools"
+    tool_cases = sorted(tools_tests_dir.glob("test_*.py"))
+    if not tool_cases:
+        raise RuntimeError("No Tools tests found")
+    tools_dir = str(REPO_ROOT / "tools")
+    existing_pythonpath = os.environ.get("PYTHONPATH", "")
+    tools_pythonpath = f"{tools_dir}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else tools_dir
+    run_cmd(
+        [str(VENV_PYTHON), "-m", "pytest", "-q", str(tools_tests_dir)],
+        env={**os.environ, "PYTHONPATH": tools_pythonpath},
+    )
     return 0
 
 

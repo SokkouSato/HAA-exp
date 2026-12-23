@@ -165,7 +165,8 @@ def run_worker(protocol: str) -> None:
         def infer_3box_e2e(c0: np.ndarray, c1: np.ndarray, c2: np.ndarray):
             return [infer_bgr(c0), infer_bgr(c1), infer_bgr(c2)]
 
-        cleanup = lambda: None
+        def cleanup():
+            return None
     else:
         assert backend in ("avx-f16", "avx-f32", "avx-f16-batch", "avx-f32-batch")
         is_f16 = "f16" in backend
@@ -236,7 +237,8 @@ def run_worker(protocol: str) -> None:
                 ]
             return [infer_bgr(c0), infer_bgr(c1), infer_bgr(c2)]
 
-        cleanup = lambda: lib.tiny_destroy(handle)
+        def cleanup():
+            return lib.tiny_destroy(handle)
 
     use_bgr_single = backend.endswith("-batch")
 
@@ -252,7 +254,7 @@ def run_worker(protocol: str) -> None:
     # Single-line timing + predictions
     times_ms: list[float] = []
     rows = []
-    for x, crop, (group, target) in zip(tensors, bgr_crops, samples):
+    for x, crop, (group, target) in zip(tensors, bgr_crops, samples, strict=False):
         t0 = time.perf_counter_ns()
         ids, probs = infer_bgr(crop) if use_bgr_single else infer_tensor(x)
         times_ms.append((time.perf_counter_ns() - t0) / 1e6)
@@ -372,7 +374,7 @@ def run_compare(rounds: int = 3) -> None:
             private_delta_mib=round(float(np.median([x["private_delta_mib"] for x in runs[p]])), 2),
             step_match=f"{same_steps}/{total_steps}",
             step_match_pct=round(100.0 * same_steps / total_steps, 3),
-            diff_lines=sum(a["text"] != b["text"] for a, b in zip(ref, obs)),
+            diff_lines=sum(a["text"] != b["text"] for a, b in zip(ref, obs, strict=False)),
             max_step_conf_err=round(float(np.max(np.abs(ref_conf - obs_conf))), 6),
             max_line_conf_err=round(float(np.max(np.abs(ref_lconf - obs_lconf))), 6),
         )

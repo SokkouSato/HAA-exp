@@ -359,7 +359,7 @@ def _pick_real_featurematch_samples(img_root: Path) -> list[tuple[str, Path]]:
     for cname in sorted(low.keys()):
         if sum(1 for c, _ in samples if c == "low_star_mob") >= 4:
             break
-        for elem_key, einfo in sorted(low[cname].items()):
+        for _elem_key, einfo in sorted(low[cname].items()):
             if not isinstance(einfo, dict):
                 continue
             folder = img_root / str(einfo.get("path", "")).replace("\\", "/")

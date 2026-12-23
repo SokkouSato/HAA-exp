@@ -963,7 +963,7 @@ def identify_avatar_fast(
     best_fid = int(family_ids[best_idx])
 
     rival_family_score = -1.0
-    for j, v in zip(cand_list, peaks.tolist()):
+    for j, v in zip(cand_list, peaks.tolist(), strict=False):
         if int(family_ids[j]) != best_fid and v > rival_family_score:
             rival_family_score = v
     family_margin = best_score - rival_family_score
@@ -994,7 +994,7 @@ def identify_avatar_fast(
     # Low-star mob: family is confirmed; now disambiguate element & validate color trust
     best_id_key = int(identity_ids[best_idx])
     rival_id_score = -1.0
-    for j, v in zip(cand_list, peaks.tolist()):
+    for j, v in zip(cand_list, peaks.tolist(), strict=False):
         if int(identity_ids[j]) != best_id_key and v > rival_id_score:
             rival_id_score = v
     id_margin = best_score - rival_id_score
@@ -1014,7 +1014,7 @@ def identify_avatar_fast(
             for m in gm_indices[s0:s1].tolist()
             if excluded_mask is None or not bool(excluded_mask[m])
         }
-        for j, v in zip(cand_list, peaks.tolist()):
+        for j, v in zip(cand_list, peaks.tolist(), strict=False):
             if (
                 int(group_ids[j]) != best_gid
                 and int(identity_ids[j]) != best_id_key

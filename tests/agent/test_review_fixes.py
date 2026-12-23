@@ -254,7 +254,6 @@ class CommunityResultTests(unittest.TestCase):
         act = team_mod.TeamSelect()
         ctx = context()
         # Simulate Team Select modal already open (close X visible) and OCR returning BOTH card stats and Team 3
-        x_hit = NS(hit=True, best_result=NS(box=[1200, 30, 40, 40]), filtered_results=[])
         rows = [
             NS(text="40/4", box=[80, 210, 40, 20]),
             NS(text="625", box=[80, 250, 40, 20]),
@@ -290,7 +289,7 @@ class WeeklyStateTests(unittest.TestCase):
         original = self.helper.act_mgr.detect_lang
         def detect(*args, **kwargs):
             return original(*args, **kwargs) if kwargs.get("compare_list") is not None else language
-        with patch.object(self.module.time, "sleep"), redirect_stdout(io.StringIO()), \
+        with redirect_stdout(io.StringIO()), \
              patch.object(self.helper.act_mgr, "detect_lang", side_effect=detect):
             return self.action.run(self.ctx, NS(node_name="CheckWeeklyMissions.Record"))
 
@@ -349,6 +348,26 @@ class WeeklyStateTests(unittest.TestCase):
         self.ctx.run_recognition.side_effect = [ocr(), ocr("完成攻略3次地城", "1/3"), ocr("完成攻略3次地城", "1/3")]
         self.assertTrue(self.record())
 
+    def test_resolve_mode_parses_json_custom_action_param(self):
+        self.assertEqual(
+            self.action._resolve_mode(
+                NS(node_name="CustomNode", custom_action_param='{"mode": "record"}')
+            ),
+            "record",
+        )
+        self.assertEqual(
+            self.action._resolve_mode(
+                NS(node_name="CheckWeeklyMissions.Record", custom_action_param='{"mode": "all_completed"}')
+            ),
+            "all_completed",
+        )
+        self.assertEqual(
+            self.action._resolve_mode(
+                NS(node_name="CheckWeeklyMissions.Record", custom_action_param="not-valid-json")
+            ),
+            "record",
+        )
+
 
 class PotionLimitTests(unittest.TestCase):
     def setUp(self):
@@ -361,7 +380,7 @@ class PotionLimitTests(unittest.TestCase):
 
     def test_dp_unconfirmed_request_cannot_repeat_past_limit(self):
         self.ctx.run_recognition.side_effect = lambda *a, **kw: ocr("DP") if kw["pipeline_override"][a[0]]["recognition"]["param"].get("expected") == "DP" else ocr()
-        with patch.object(self.module.time, "sleep"), redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()):
             first = self.action.drink(self.ctx, "Ranpoil", {"Ranpoil": 1}, ["确定", "返回"])
             second = self.action.drink(self.ctx, "Ranpoil", {"Ranpoil": 1}, ["确定", "返回"])
         self.assertFalse(first)
@@ -399,9 +418,8 @@ class PotionLimitTests(unittest.TestCase):
                 return ocr("DP")
             return ocr("LOADING") if expected == "LOADING" else ocr()
         self.ctx.run_recognition.side_effect = recognize
-        with patch.object(self.module.time, "sleep"):
-            self.assertTrue(self.action.drink(self.ctx, "Ranpoil", {"Ranpoil": 1}, ["确定", "返回"]))
-            self.assertFalse(self.action.drink(self.ctx, "Ranpoil", {"Ranpoil": 1}, ["确定", "返回"]))
+        self.assertTrue(self.action.drink(self.ctx, "Ranpoil", {"Ranpoil": 1}, ["确定", "返回"]))
+        self.assertFalse(self.action.drink(self.ctx, "Ranpoil", {"Ranpoil": 1}, ["确定", "返回"]))
         self.assertEqual(self.ctx.run_action.call_count, 1)
         self.assertEqual(self.shared.drink_times["Ranpoil"], 1)
 

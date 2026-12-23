@@ -6,6 +6,7 @@ import asyncio
 import ctypes
 from dataclasses import dataclass
 import gc
+import importlib
 import json
 from pathlib import Path
 import sys
@@ -18,7 +19,7 @@ _TESTS_AGENT_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_AGENT_DIR not in sys.path:
     sys.path.insert(0, _TESTS_AGENT_DIR)
 
-from agent_modules import load_agent_module
+load_agent_module = importlib.import_module("agent_modules").load_agent_module
 
 
 class _WeakTasker:

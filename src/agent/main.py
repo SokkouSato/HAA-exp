@@ -1,3 +1,4 @@
+import importlib
 import sys
 import os
 import re
@@ -51,7 +52,7 @@ _ensure_agent_import_paths()
 # 日志系统（在 sys.path 就绪后初始化）
 # ---------------------------------------------------------------------------
 
-from utils.logger import logger
+logger = importlib.import_module("utils.logger").logger
 
 
 def _detect_internal_python_version(internal_path: Path) -> Optional[Tuple[int, int]]:
@@ -273,7 +274,7 @@ except ImportError as exc:
 logger.debug("MAA 框架导入成功")
 
 # 导入 custom 包，触发所有 @AgentServer 装饰器注册
-import custom  # noqa: F401
+importlib.import_module("custom")
 logger.debug("所有 custom action/recognition 已注册")
 
 

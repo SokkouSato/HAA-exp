@@ -171,7 +171,7 @@ def find_cycle_nodes(items: dict[str, dict[str, Any]]) -> list[str]:
         for node, item in items.items()
     }
     in_degree: dict[str, int] = {node: 0 for node in items}
-    for node, deps in adj.items():
+    for _node, deps in adj.items():
         for dep in deps:
             in_degree[dep] += 1
 

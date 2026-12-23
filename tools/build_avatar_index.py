@@ -553,7 +553,7 @@ def build_index_v2(
         else:
             shared_low_var = np.ones((16, 16), dtype=bool)
 
-        for ci, refc in zip(members, grids):
+        for ci, refc in zip(members, grids, strict=False):
             mask = shared_low_var & _CHAR_MASK16 & ((refc ** 2).sum(axis=2) > 200.0)
             if int(mask.sum()) >= 16:
                 ref_energy = float((refc[mask] ** 2).sum())
@@ -635,7 +635,7 @@ def build_index_v2(
 
     identity_to_id: dict[tuple[str, int, str], int] = {}
     char_identity_ids: list[int] = []
-    for nm, cid, el in zip(char_names, char_ids, char_elements):
+    for nm, cid, el in zip(char_names, char_ids, char_elements, strict=False):
         ikey = (nm, cid, el)
         iid = identity_to_id.get(ikey)
         if iid is None:

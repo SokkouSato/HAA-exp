@@ -1,7 +1,7 @@
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
-from utils import logger, timeout_mgr, data_io, act_mgr, match_mgr, proj_path, info_share, ActionContext
+from utils import logger, timeout_mgr, data_io, act_mgr, proj_path, info_share, ActionContext
 import random
 import time
 
@@ -769,7 +769,7 @@ class AutoCombat(CustomAction):
                     # 每一行各有一个开关，排除漏识别以及单行重复 OCR 框。
                     complete = len(switches) == 3 and all(
                         top <= result.box[1] < bottom
-                        for result, (top, bottom) in zip(switches, [(210, 310), (310, 425), (425, 510)])
+                        for result, (top, bottom) in zip(switches, [(210, 310), (310, 425), (425, 510)], strict=False)
                     )
                     if complete:
                         off = [(i, result) for i, result in enumerate(switches) if result.text.strip() == "OFF"]

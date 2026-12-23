@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
 from pathlib import Path
@@ -16,7 +17,7 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-import sync_upstream_mah as sync_tool
+sync_tool = importlib.import_module("sync_upstream_mah")
 
 
 def _make_sample_png(path: Path, color: tuple[int, int, int, int] = (20, 120, 220, 255)) -> None:
@@ -317,7 +318,7 @@ class CliAndCheckCurrentTests(unittest.TestCase):
                 live_iface["name"] = "MAH"
                 live_iface["option"]["show_progress"]["shows"][0]["json_path"] = "MAH.weekly_missions"
                 zf.writestr("MAH-main/assets/interface.json", json.dumps(live_iface, ensure_ascii=False))
-                for lang, rel_path in sync_tool.LOCALE_FILE_MAP:
+                for _lang, rel_path in sync_tool.LOCALE_FILE_MAP:
                     loc = sync_tool.load_json_doc(REPO_ROOT / "assets" / rel_path)
                     loc["current_progress_show_path"] = "./config/config.json"
                     loc["select_support_fast"] = "OLD"

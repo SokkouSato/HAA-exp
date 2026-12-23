@@ -154,7 +154,7 @@ class TraverseMatch(CustomRecognition):
         elif isinstance(param_raw, dict):
             # 直接传字典时，MAA 会将其转换为字符串，所以这个分支可能不会执行
             param = param_raw
-            logger.info(f"param_raw 本身是字典")
+            logger.info("param_raw 本身是字典")
         else:
             logger.info(f"param_raw 类型: {type(param_raw)}")
         

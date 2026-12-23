@@ -327,7 +327,7 @@ class AvatarExp2Tests(unittest.TestCase):
         # Verify all 89 low-star chroma banks and colorcheck masks avoid UI occlusion zones
         valid16 = ai._CHAR_MASK16
         for gid, (ys, xs, _, _) in v2["bank_by_group"].items():
-            for sy, sx in zip(ys.tolist(), xs.tolist()):
+            for sy, sx in zip(ys.tolist(), xs.tolist(), strict=False):
                 self.assertTrue(
                     bool(valid16[int(sy), int(sx)]),
                     f"Low-star chroma point ({sy},{sx}) in group {gid} falls inside UI occlusion zone!",

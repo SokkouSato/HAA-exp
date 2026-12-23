@@ -218,7 +218,7 @@ def test_real_screens_v6_small_vs_legacy_v5():
     print("\n=== Real 4-Screen OCR (isolated subprocess): Legacy PP-OCRv5 vs PP-OCRv6 Small ===")
     v5_ok = v6_ok = 0
     v5_ms = v6_ms = 0.0
-    for r5, r6 in zip(results["legacy_v5"], results["v6_small"]):
+    for r5, r6 in zip(results["legacy_v5"], results["v6_small"], strict=False):
         label, ok5, txt5, ms5 = r5
         _, ok6, txt6, ms6 = r6
         v5_ok += int(ok5)
@@ -313,7 +313,7 @@ def test_real_screens_tiny_dll_homepage_and_stamina():
         stam_batch = eng.recognize_batch_bgr(stam_crops, width=480, digit_only=False)
         stam_ms = (time.perf_counter() - t0) * 1000.0
         stam_ok = 0
-        for (label, roi, expected), (txt, conf) in zip(stamina_lines, stam_batch):
+        for (label, roi, expected), (txt, conf) in zip(stamina_lines, stam_batch, strict=False):
             ok = all(sub in txt for sub in expected)
             stam_ok += int(ok)
             print(f"  {label:12s} roi={roi} exp={expected} got={txt!r:30s} conf={conf:.4f} {'OK' if ok else 'XX'}")

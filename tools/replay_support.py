@@ -278,7 +278,7 @@ def verify_replay(
     matched_count = 0
     mismatch_count = 0
 
-    for idx, (rec, rule) in enumerate(zip(records, norm_rules)):
+    for idx, (rec, rule) in enumerate(zip(records, norm_rules, strict=False)):
         raw_candidates = rec.get("candidates") or []
         recorded_selected = _canonical_card_view(rec.get("selected"))
         replayed_selected, replayed_score, replayed_matched, replayed_reason = (
@@ -345,7 +345,7 @@ def diff_replay(
     hit_improved_count = 0
     hit_regressed_count = 0
 
-    for idx, (rec, old_rule) in enumerate(zip(records, old_rules)):
+    for idx, (rec, old_rule) in enumerate(zip(records, old_rules, strict=False)):
         raw_candidates = rec.get("candidates") or []
         old_selected = _canonical_card_view(rec.get("selected"))
         new_selected, new_score, new_matched, new_reason = _evaluate_rule_on_candidates(

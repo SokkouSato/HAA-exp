@@ -1,7 +1,6 @@
 from datetime import datetime
 import json
 import re
-from maa.custom_recognition import CustomRecognition
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
@@ -59,7 +58,7 @@ def _parse_homepage_tiny_batch(
     parsed: dict = {}
     if not batch_results or len(batch_results) != len(HOMEPAGE_TINY_ROIS):
         return parsed
-    for (field, _roi), item in zip(HOMEPAGE_TINY_ROIS, batch_results):
+    for (field, _roi), item in zip(HOMEPAGE_TINY_ROIS, batch_results, strict=False):
         try:
             raw_text, conf = item
         except (TypeError, ValueError):

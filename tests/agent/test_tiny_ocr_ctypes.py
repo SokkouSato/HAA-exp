@@ -288,7 +288,7 @@ def test_recognize_batch_bgr_parity_mixed_rejection_and_chunking():
         singles = [eng.recognize_bgr(c, width=96, digit_only=True) for c in crops3]
         batched = eng.recognize_batch_bgr(crops3, width=96, digit_only=True)
         assert len(batched) == 3
-        for (ts, cs), (tb, cb) in zip(singles, batched):
+        for (ts, cs), (tb, cb) in zip(singles, batched, strict=False):
             assert ts == tb
             assert abs(cs - cb) < 1e-6
 
@@ -304,7 +304,7 @@ def test_recognize_batch_bgr_parity_mixed_rejection_and_chunking():
         ]
         mixed_crops = [_render_bgr(txt, fnt) for txt, fnt, _ in mixed_specs]
         mixed_res = eng.recognize_batch_bgr(mixed_crops, width=160, digit_only=True)
-        for (txt, conf), (_, _, exp) in zip(mixed_res, mixed_specs):
+        for (txt, conf), (_, _, exp) in zip(mixed_res, mixed_specs, strict=False):
             assert txt == exp
             if exp:
                 assert conf > 0.90
@@ -344,10 +344,10 @@ def test_recognize_batch_bgr_ex_heterogeneous_widths_digit_mask_and_bounds():
 
     with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, max_w=96) as eng:
         assert eng._has_batch_ex is True
-        singles = [eng.recognize_bgr(c, width=w, digit_only=d) for c, w, d in zip(crops, widths, dflags)]
+        singles = [eng.recognize_bgr(c, width=w, digit_only=d) for c, w, d in zip(crops, widths, dflags, strict=False)]
         batched = eng.recognize_batch_bgr(crops, width=widths, digit_only=dflags)
         assert len(batched) == len(specs)
-        for (ts, cs), (tb, cb), (_, _, _, _, exp) in zip(singles, batched, specs):
+        for (ts, cs), (tb, cb), (_, _, _, _, exp) in zip(singles, batched, specs, strict=False):
             assert ts == tb == exp
             assert abs(cs - cb) < 1e-6
 
@@ -855,11 +855,11 @@ def test_single_thread_vs_multithread_numerical_parity(monkeypatch):
         monkeypatch.setenv("HAA_TINY_THREADS", str(n_threads))
         with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, KEYS_PATH, max_w=256) as eng:
             tensor_res = eng.recognize_tensor(tensor0, digit_only=True)
-            singles = [eng.recognize_bgr(c, width=w, digit_only=d) for c, w, d in zip(crops, widths, dflags)]
+            singles = [eng.recognize_bgr(c, width=w, digit_only=d) for c, w, d in zip(crops, widths, dflags, strict=False)]
             batched = eng.recognize_batch_bgr(crops, width=widths, digit_only=dflags)
             multichunk = eng.recognize_batch_bgr(chunk_crops, width=chunk_widths, digit_only=False)
             raw_steps = []
-            for c, w in zip(crops, widths):
+            for c, w in zip(crops, widths, strict=False):
                 arr, h, ww, st = tiny._prepare_bgr_view(c)
                 t = w // 8
                 ids = np.zeros(t, dtype=np.int32)
@@ -877,19 +877,19 @@ def test_single_thread_vs_multithread_numerical_parity(monkeypatch):
         assert t_res[0] == ref_tensor[0]
         assert abs(t_res[1] - ref_tensor[1]) < 1e-6
 
-        for (t1, c1), (tm, cm) in zip(ref_singles, s_res):
+        for (t1, c1), (tm, cm) in zip(ref_singles, s_res, strict=False):
             assert t1 == tm
             assert abs(c1 - cm) < 1e-6
 
-        for (t1, c1), (tm, cm) in zip(ref_batched, b_res):
+        for (t1, c1), (tm, cm) in zip(ref_batched, b_res, strict=False):
             assert t1 == tm
             assert abs(c1 - cm) < 1e-6
 
-        for (t1, c1), (tm, cm) in zip(ref_chunk, c_res):
+        for (t1, c1), (tm, cm) in zip(ref_chunk, c_res, strict=False):
             assert t1 == tm
             assert abs(c1 - cm) < 1e-6
 
-        for (i1, p1), (im, pm) in zip(ref_steps, step_res):
+        for (i1, p1), (im, pm) in zip(ref_steps, step_res, strict=False):
             assert np.array_equal(i1, im)
             assert float(np.max(np.abs(p1 - pm))) < 1e-6
 

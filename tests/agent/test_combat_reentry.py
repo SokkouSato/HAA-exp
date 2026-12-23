@@ -78,7 +78,7 @@ class CombatReentryTests(unittest.TestCase):
         pipeline = json.loads((ROOT / "assets/resource/base/pipeline/combat/global_combat.json")
                               .read_text(encoding="utf-8"))
         pipeline["Global.GoBackToHomePage"] = {}
-        for name, node in pipeline.items():
+        for _name, node in pipeline.items():
             # Retain the real routing and relative timeout budgets. Recognition
             # supplies only the expected screen; no test runs a real battle.
             node.update(timeout=max(1, node.get("timeout", 20000) // 100),

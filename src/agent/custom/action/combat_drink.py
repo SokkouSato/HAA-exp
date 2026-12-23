@@ -4,9 +4,8 @@ from maa.context import Context
 from types import SimpleNamespace
 import json
 import re
-import time
 import unicodedata
-from utils import logger, timeout_mgr, match_mgr, act_mgr, data_io, proj_path, info_share, ActionContext
+from utils import logger, timeout_mgr, act_mgr, proj_path, info_share, ActionContext
 
 try:
     import numpy as np
@@ -336,7 +335,7 @@ def try_scan_stamina_dialog_tiny(
         synthetic_items = []
         seen_potions: set[str] = set()
         saw_stone = False
-        for roi, item in zip(STAMINA_TINY_ROW_ROIS, batch_results):
+        for roi, item in zip(STAMINA_TINY_ROW_ROIS, batch_results, strict=False):
             text, conf = item
             cleaned = str(text or "").strip()
             if not cleaned or conf is None or float(conf) < min_conf:

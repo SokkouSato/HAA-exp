@@ -1,10 +1,9 @@
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
-import time
 import json
 import re
-from utils import logger, data_io, timeout_mgr, proj_path, info_share
+from utils import logger, timeout_mgr, info_share
 
 
 _TEXT_VARIANT_PAIRS = (

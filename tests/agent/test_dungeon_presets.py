@@ -233,7 +233,7 @@ class DungeonPresetTests(unittest.TestCase):
         for language, fixture in TEXT.items():
             labels = json.loads((ROOT / "assets/resource" / language / fixture["interface"])
                                 .read_text(encoding="utf-8"))
-            for name, expected in zip(CASES, fixture["labels"]):
+            for name, expected in zip(CASES, fixture["labels"], strict=False):
                 with self.subTest(language=language, case=name):
                     self.assertIn(name, cases)
                     self.assertEqual(labels[cases[name]["label"].removeprefix("$")], expected)

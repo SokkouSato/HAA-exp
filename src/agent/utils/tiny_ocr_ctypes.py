@@ -281,7 +281,7 @@ class TinyOcrEngine:
         chars: list[str] = []
         conf_sum = 0.0
         prev = 0
-        for cid, cf in zip(ids_list, conf_list):
+        for cid, cf in zip(ids_list, conf_list, strict=False):
             if cid and cid != prev:
                 chars.append(vocab[cid])
                 conf_sum += cf
@@ -357,7 +357,7 @@ class TinyOcrEngine:
         elif isinstance(width, Sequence) and not isinstance(width, (str, bytes)):
             if len(width) != n:
                 raise ValueError(f"Expected {n} widths, got {len(width)}")
-            out_ws = [_resolve_width(h, w, int(ow)) for (_, h, w, _), ow in zip(views, width)]
+            out_ws = [_resolve_width(h, w, int(ow)) for (_, h, w, _), ow in zip(views, width, strict=False)]
         else:
             uni_w = _resolve_width(views[0][1], views[0][2], int(width))
             out_ws = [uni_w] * n

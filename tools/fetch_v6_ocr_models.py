@@ -39,7 +39,7 @@ PINNED_FILES = {
         "repo": "PaddlePaddle/PP-OCRv6_small_rec_onnx",
         "commit": "b8f84f0b80c529de40b4fbb3544b84fa7233a513",
         "filename": "inference.yml",
-        "sha256": None,
+        "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
     },
     "tiny_rec": {
         "repo": "PaddlePaddle/PP-OCRv6_tiny_rec_onnx",
@@ -65,13 +65,16 @@ def file_sha256(path: Path) -> str:
 def download_verified(
     url: str,
     dest: Path,
-    expected_sha256: str | None = None,
+    expected_sha256: str,
     *,
     retries: int = MAX_RETRIES,
     timeout: int = 120,
 ) -> str:
+    if not isinstance(expected_sha256, str) or not expected_sha256.strip():
+        raise ValueError("expected_sha256 must be a non-empty SHA-256 hex digest")
+    expected_sha256 = expected_sha256.strip().lower()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if expected_sha256 and dest.is_file():
+    if dest.is_file():
         existing = file_sha256(dest)
         if existing == expected_sha256:
             print(f"[SKIP] {dest.name} already matches sha256 {existing[:16]}...")
@@ -96,7 +99,7 @@ def download_verified(
                     digest.update(chunk)
                     total += len(chunk)
             actual = digest.hexdigest()
-            if expected_sha256 and actual != expected_sha256:
+            if actual != expected_sha256:
                 raise ValueError(
                     f"SHA-256 mismatch for {dest.name}: expected {expected_sha256}, got {actual}"
                 )

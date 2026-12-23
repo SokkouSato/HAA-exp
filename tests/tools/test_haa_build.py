@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 import sys
@@ -12,8 +13,8 @@ import zipfile
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-import haa_build
-import optimize_pngs
+haa_build = importlib.import_module("haa_build")
+optimize_pngs = importlib.import_module("optimize_pngs")
 
 
 class HaaBuildTests(unittest.TestCase):
@@ -563,6 +564,89 @@ class HaaBuildTests(unittest.TestCase):
         self.assertGreater(haa_build.compare_versions("2.1.4-rc.1", "2.1.4-beta.2"), 0)
         self.assertGreater(haa_build.compare_versions("2.1.4-beta.1", "2.1.4-canary.9"), 0)
         self.assertEqual(haa_build.compare_versions("2.1.4+abc123", "2.1.4"), 0)
+
+    def test_cmd_test_all_invokes_pytest_for_tools_with_pythonpath(self):
+        import argparse
+        import os
+        from unittest import mock
+
+        recorded_calls: list[tuple[list[str], dict | None]] = []
+
+        def fake_run_cmd(cmd, **kwargs):
+            recorded_calls.append((list(cmd), kwargs.get("env")))
+
+        expected_tools_dir = str(haa_build.REPO_ROOT / "tools")
+        expected_tools_tests = str(haa_build.REPO_ROOT / "tests" / "tools")
+
+        for existing_pp in ("", "/custom/existing/path"):
+            recorded_calls.clear()
+            env_patch = {"PYTHONPATH": existing_pp} if existing_pp else {}
+            with (
+                mock.patch.dict(os.environ, env_patch, clear=False),
+                mock.patch.object(haa_build, "cmd_test_core"),
+                mock.patch.object(haa_build, "cmd_test_wpf"),
+                mock.patch.object(haa_build, "run_cmd", side_effect=fake_run_cmd),
+            ):
+                if not existing_pp:
+                    os.environ.pop("PYTHONPATH", None)
+                rc = haa_build.cmd_test_all(argparse.Namespace())
+            self.assertEqual(rc, 0)
+
+            tools_cmd, tools_env = recorded_calls[-1]
+            self.assertEqual(
+                tools_cmd,
+                [str(haa_build.VENV_PYTHON), "-m", "pytest", "-q", expected_tools_tests],
+            )
+            self.assertIsNotNone(tools_env)
+            assert tools_env is not None
+            if existing_pp:
+                self.assertEqual(
+                    tools_env["PYTHONPATH"],
+                    f"{expected_tools_dir}{os.pathsep}{existing_pp}",
+                )
+            else:
+                self.assertEqual(tools_env["PYTHONPATH"], expected_tools_dir)
+
+    def test_pytest_collect_only_discovers_all_tools_modules_and_lean_pack_functions(self):
+        import os
+        import subprocess
+
+        tools_dir = str(REPO_ROOT / "tools")
+        existing = os.environ.get("PYTHONPATH", "")
+        env = {
+            **os.environ,
+            "PYTHONPATH": f"{tools_dir}{os.pathsep}{existing}" if existing else tools_dir,
+        }
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-q", str(REPO_ROOT / "tests" / "tools")],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+        collected_lines = [line.strip() for line in proc.stdout.splitlines() if "::" in line]
+        expected_modules = [
+            "test_exp_lean_pack.py",
+            "test_fr_dp_matrix.py",
+            "test_haa_build.py",
+            "test_ocr_unify_exp.py",
+            "test_perf_diagnose_gate.py",
+            "test_sync_upstream_mah.py",
+            "test_verify_portable.py",
+        ]
+        for mod in expected_modules:
+            self.assertTrue(
+                any(mod in line for line in collected_lines),
+                msg=f"Expected module {mod} in collected tests:\n{proc.stdout}",
+            )
+        lean_pack_tests = [line for line in collected_lines if "test_exp_lean_pack.py::" in line]
+        self.assertEqual(
+            len(lean_pack_tests),
+            6,
+            msg=f"Expected 6 functions in test_exp_lean_pack.py, got {lean_pack_tests}",
+        )
 
 
 if __name__ == "__main__":

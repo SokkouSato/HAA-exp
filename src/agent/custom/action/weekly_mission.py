@@ -1,8 +1,6 @@
-from maa.custom_recognition import CustomRecognition
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
-from datetime import datetime
 from utils import logger, data_io, timeout_mgr, act_mgr, info_share, ActionContext
 
 try:
@@ -59,8 +57,8 @@ except (ImportError, ModuleNotFoundError):
         },
     }
 from copy import deepcopy
+import json
 import re
-import time
 
 @AgentServer.custom_action("WeeklyMission")
 class WeeklyMission(CustomAction):
@@ -178,7 +176,7 @@ class WeeklyMission(CustomAction):
         ) if saved else ""
         # 四种模板按相同任务顺序定义；切换语言时保留已有进度，不改变界面语言。
         if state_language in templates:
-            for old_key, new_key in zip(templates[state_language], mission_data):
+            for old_key, new_key in zip(templates[state_language], mission_data, strict=False):
                 if old_key in saved:
                     mission_data[new_key] = deepcopy(saved[old_key])
         else:
