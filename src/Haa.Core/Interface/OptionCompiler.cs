@@ -254,60 +254,60 @@ public static class OptionCompiler
         {
             case "select":
             case "switch":
-            {
-                var selectedName = ResolveSelectedCaseName(opt, saved);
-                var selectedCase = opt.Cases.FirstOrDefault(c => string.Equals(c.Name, selectedName, StringComparison.Ordinal));
-                if (selectedCase is null)
-                    return;
-
-                if (selectedCase.PipelineOverride is not null)
-                    DeepMerge(target, selectedCase.PipelineOverride);
-
-                foreach (var child in selectedCase.ChildOptions)
-                    CompileOption(document, child, childScope, target, errors, visited, replacedHidden);
-                break;
-            }
-            case "checkbox":
-            {
-                var selected = ResolveSelectedCheckboxCases(opt, saved);
-                foreach (var c in opt.Cases)
                 {
-                    if (!selected.Contains(c.Name))
-                        continue;
+                    var selectedName = ResolveSelectedCaseName(opt, saved);
+                    var selectedCase = opt.Cases.FirstOrDefault(c => string.Equals(c.Name, selectedName, StringComparison.Ordinal));
+                    if (selectedCase is null)
+                        return;
 
-                    if (c.PipelineOverride is not null)
-                        DeepMerge(target, c.PipelineOverride);
+                    if (selectedCase.PipelineOverride is not null)
+                        DeepMerge(target, selectedCase.PipelineOverride);
 
-                    foreach (var child in c.ChildOptions)
+                    foreach (var child in selectedCase.ChildOptions)
                         CompileOption(document, child, childScope, target, errors, visited, replacedHidden);
+                    break;
                 }
-                break;
-            }
+            case "checkbox":
+                {
+                    var selected = ResolveSelectedCheckboxCases(opt, saved);
+                    foreach (var c in opt.Cases)
+                    {
+                        if (!selected.Contains(c.Name))
+                            continue;
+
+                        if (c.PipelineOverride is not null)
+                            DeepMerge(target, c.PipelineOverride);
+
+                        foreach (var child in c.ChildOptions)
+                            CompileOption(document, child, childScope, target, errors, visited, replacedHidden);
+                    }
+                    break;
+                }
             case "input":
-            {
-                var values = new Dictionary<string, (string Raw, string PipelineType)>(StringComparer.Ordinal);
-                foreach (var field in opt.Inputs)
                 {
-                    var raw = field.Default;
-                    if (saved?.Inputs is not null && saved.Inputs.TryGetValue(field.Name, out var userVal))
-                        raw = userVal ?? "";
+                    var values = new Dictionary<string, (string Raw, string PipelineType)>(StringComparer.Ordinal);
+                    foreach (var field in opt.Inputs)
+                    {
+                        var raw = field.Default;
+                        if (saved?.Inputs is not null && saved.Inputs.TryGetValue(field.Name, out var userVal))
+                            raw = userVal ?? "";
 
-                    if (string.IsNullOrWhiteSpace(raw) && IsRequiredInputField(optName, field.Name))
-                        errors.Add($"{opt.Label} {field.Label} 不能为空");
-                    else if (!IsInputValueValid(field, raw))
-                        errors.Add($"{opt.Label} {field.Label} 格式不合法：\"{raw}\"");
+                        if (string.IsNullOrWhiteSpace(raw) && IsRequiredInputField(optName, field.Name))
+                            errors.Add($"{opt.Label} {field.Label} 不能为空");
+                        else if (!IsInputValueValid(field, raw))
+                            errors.Add($"{opt.Label} {field.Label} 格式不合法：\"{raw}\"");
 
-                    values[field.Name] = (raw, field.PipelineType);
+                        values[field.Name] = (raw, field.PipelineType);
+                    }
+
+                    if (opt.PipelineOverride is not null)
+                    {
+                        var substituted = SubstitutePlaceholders(opt.PipelineOverride, values) as JsonObject;
+                        if (substituted is not null)
+                            DeepMerge(target, substituted);
+                    }
+                    break;
                 }
-
-                if (opt.PipelineOverride is not null)
-                {
-                    var substituted = SubstitutePlaceholders(opt.PipelineOverride, values) as JsonObject;
-                    if (substituted is not null)
-                        DeepMerge(target, substituted);
-                }
-                break;
-            }
             case "show":
                 // Display-only option; does not emit pipeline_override.
                 break;
