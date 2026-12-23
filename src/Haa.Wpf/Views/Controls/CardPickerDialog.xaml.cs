@@ -553,12 +553,12 @@ public partial class CardPickerDialog : Window
                 return false;
         }
 
-        var tileBorder = FindVisualChild<Border>(itemContainer, b => b.Name == "TileBorder");
-        if (tileBorder is null || !tileBorder.Focusable)
+        var tileButton = FindVisualChild<RadioButton>(itemContainer, b => b.Name == "TileButton");
+        if (tileButton is null || !tileButton.Focusable)
             return false;
 
-        tileBorder.Focus();
-        Keyboard.Focus(tileBorder);
+        tileButton.Focus();
+        Keyboard.Focus(tileButton);
         return true;
     }
 
@@ -577,16 +577,33 @@ public partial class CardPickerDialog : Window
         return null;
     }
 
-    private void OnTileMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void OnTileClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement fe || fe.DataContext is not PickerTileItem tile)
+        if (sender is not RadioButton rb || rb.DataContext is not PickerTileItem tile)
             return;
 
-        fe.Focus();
+        rb.Focus();
         SelectTile(tile);
+    }
 
-        if (e.ClickCount >= 2)
-            CommitSelection();
+    private void OnTileChecked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton rb || rb.DataContext is not PickerTileItem tile)
+            return;
+
+        if (!tile.IsSelected)
+            SelectTile(tile);
+    }
+
+    private void OnTileMouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not RadioButton rb || rb.DataContext is not PickerTileItem tile)
+            return;
+
+        rb.Focus();
+        SelectTile(tile);
+        CommitSelection();
+        e.Handled = true;
     }
 
     private void OnTilePreviewKeyDown(object sender, KeyEventArgs e)
