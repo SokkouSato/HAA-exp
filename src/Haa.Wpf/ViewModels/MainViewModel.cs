@@ -42,6 +42,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly DeviceConnectionReadModel _connectionReadModel;
     private readonly object _pendingScheduleLock = new();
     private PendingScheduledRun? _pendingScheduledRun;
+    private int _postStartupTasksStarted;
     private int _startupAutoRunTriggered;
     private int _disposed;
     private CopilotViewModel? _copilot;
@@ -56,6 +57,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public AppLaunchOptions LaunchOptions => _launchOptions;
     internal ScheduledTaskService Scheduler => _scheduler;
+    internal bool HasStartedPostStartupTasks => Volatile.Read(ref _postStartupTasksStarted) != 0;
     public void RequestBringToFront() => BringToFrontRequested?.Invoke();
 
     private int _selectedTabIndex;
@@ -419,6 +421,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public async Task RunPostStartupTasksAsync()
     {
+        if (Interlocked.Exchange(ref _postStartupTasksStarted, 1) != 0)
+            return;
+
         var integrity = await PackageIntegrity.CheckAsync(_appRoot);
         if (!integrity.IsValid)
         {
