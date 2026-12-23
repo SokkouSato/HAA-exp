@@ -11,6 +11,13 @@ ASSETS_DIR = REPO_ROOT / "assets"
 INTERFACE_PATH = ASSETS_DIR / "interface.json"
 AGENT_DIR = REPO_ROOT / "src" / "agent"
 RESOURCE_BUNDLES = ("base", "resource_en", "resource_jp", "resource_tw")
+NON_CN_BUNDLES = ("resource_en", "resource_jp", "resource_tw")
+CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+# Base OCR nodes whose expected patterns intentionally embed CN/TW/JP/EN tokens shared across all locales.
+SHARED_CJK_OCR_ALLOWLIST = frozenset({
+    "Global.AutoCombat.Drink1",
+    "Global.AutoCombat.PreDrink",
+})
 # Canonical MaaFramework Pipeline Node properties (self-contained for fresh checkouts).
 NODE_ALLOWED_FIELDS = frozenset({
     "action",
@@ -135,6 +142,38 @@ def _iter_dict_keys(node):
     elif isinstance(node, (ast.List, ast.Tuple)):
         for item in node.elts:
             yield from _iter_dict_keys(item)
+
+
+def _extract_ocr_expected(node_def, *, require_ocr_type: bool = True):
+    if not isinstance(node_def, dict):
+        return []
+    rec = node_def.get("recognition")
+    if not isinstance(rec, dict):
+        return []
+    rtype = rec.get("type")
+    param = rec.get("param") or {}
+    if not isinstance(param, dict):
+        return []
+    out = []
+    if rtype == "OCR" or (not require_ocr_type and rtype is None):
+        exp = param.get("expected")
+        if isinstance(exp, str):
+            out.append(exp)
+        elif isinstance(exp, list):
+            out.extend(item for item in exp if isinstance(item, str))
+    if rtype in ("And", "Or") or (not require_ocr_type and rtype is None):
+        for key in ("all_of", "any_of"):
+            for sub in param.get(key, []):
+                if not isinstance(sub, dict):
+                    continue
+                if require_ocr_type and sub.get("recognition") != "OCR":
+                    continue
+                exp = sub.get("expected")
+                if isinstance(exp, str):
+                    out.append(exp)
+                elif isinstance(exp, list):
+                    out.extend(item for item in exp if isinstance(item, str))
+    return out
 
 
 class PipelineContractTests(unittest.TestCase):
@@ -293,6 +332,81 @@ class PipelineContractTests(unittest.TestCase):
             self.assertGreaterEqual(roi[0] + roi[2], 195, f"{node_name} ROI clips right edge of label")
         self.assertIn("巴比伦", base_nodes["Dungeon.Gold.Choice"]["recognition"]["param"]["expected"])
         self.assertIn("洞窟", base_nodes["Dungeon.Gold.Episode"]["recognition"]["param"]["expected"])
+
+    def _load_raw_bundle_nodes(self, bundle_name: str):
+        directory = ASSETS_DIR / "resource" / bundle_name / "pipeline"
+        raw_nodes = {}
+        sources = {}
+        if not directory.is_dir():
+            return raw_nodes, sources
+        for path in sorted(directory.rglob("*.json")):
+            data = _load_jsonc(path)
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            for node_name, node_def in data.items():
+                if node_name in raw_nodes and isinstance(raw_nodes[node_name], dict) and isinstance(node_def, dict):
+                    raw_nodes[node_name] = {**raw_nodes[node_name], **node_def}
+                else:
+                    raw_nodes[node_name] = node_def
+                sources[node_name] = rel
+        return raw_nodes, sources
+
+    def _assert_cjk_locale_parity(self, base_nodes, base_sources, locale_raw_bundles):
+        # Ensure allowlist entries still exist in base so stale allowlist entries fail fast.
+        for allowed_node in sorted(SHARED_CJK_OCR_ALLOWLIST):
+            self.assertIn(
+                allowed_node,
+                base_nodes,
+                f"SHARED_CJK_OCR_ALLOWLIST entry {allowed_node!r} not found in base pipeline",
+            )
+
+        missing = []
+        for node_name, node_def in sorted(base_nodes.items()):
+            base_expected = _extract_ocr_expected(node_def, require_ocr_type=True)
+            if not any(CJK_RE.search(token) for token in base_expected):
+                continue
+            if node_name in SHARED_CJK_OCR_ALLOWLIST:
+                continue
+            src = base_sources.get(node_name, "base")
+            for bundle in NON_CN_BUNDLES:
+                bundle_nodes = locale_raw_bundles[bundle]
+                override_def = bundle_nodes.get(node_name)
+                override_expected = _extract_ocr_expected(override_def, require_ocr_type=False)
+                if not override_expected:
+                    missing.append(f"{bundle} missing OCR override for {node_name} ({src})")
+
+        self.assertEqual(
+            missing,
+            [],
+            "Base CJK OCR nodes missing non-CN locale overrides:\n" + "\n".join(missing),
+        )
+
+    def test_base_cjk_ocr_nodes_have_non_cn_locale_overrides(self):
+        base_nodes, base_sources = self._load_raw_bundle_nodes("base")
+        locale_raw_bundles = {
+            bundle: self._load_raw_bundle_nodes(bundle)[0]
+            for bundle in NON_CN_BUNDLES
+        }
+        self._assert_cjk_locale_parity(base_nodes, base_sources, locale_raw_bundles)
+
+        # Verify the gate actually rejects a missing non-allowlisted override.
+        mutated = {
+            bundle: dict(nodes)
+            for bundle, nodes in locale_raw_bundles.items()
+        }
+        mutated["resource_en"].pop("Global.AutoCombat.FirstClearBonus")
+        with self.assertRaises(AssertionError):
+            self._assert_cjk_locale_parity(base_nodes, base_sources, mutated)
+
+    def test_weekly_mission_to_homepage_has_on_error_recovery(self):
+        base_nodes, _ = self._load_bundle_nodes("base")
+        node = base_nodes["CheckWeeklyMissions.toHomePage"]
+        on_error = node.get("on_error", [])
+        self.assertIsInstance(on_error, list)
+        self.assertTrue(on_error, "CheckWeeklyMissions.toHomePage must define on_error recovery edges")
+        self.assertTrue(
+            any("Global.Entry" in edge for edge in on_error),
+            f"CheckWeeklyMissions.toHomePage on_error should route through Global.Entry, got {on_error}",
+        )
 
 
 if __name__ == "__main__":
