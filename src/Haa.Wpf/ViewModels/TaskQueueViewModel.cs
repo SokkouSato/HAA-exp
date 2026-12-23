@@ -346,6 +346,68 @@ public sealed class LogRunCard : ObservableObject
     }
 }
 
+public enum LogCardRowKind
+{
+    CardHeader,
+    LogEntry
+}
+
+public enum LogCardRowPosition
+{
+    Standalone,
+    First,
+    Middle,
+    Last
+}
+
+public abstract class LogCardRowViewModel : ObservableObject
+{
+    private LogCardRowPosition _position;
+
+    public LogCardRowKind Kind { get; }
+    public LogRunCard Card { get; }
+    public LogItemViewModel? Entry { get; }
+    public bool IsHeader => Kind == LogCardRowKind.CardHeader;
+    public bool IsEntry => Kind == LogCardRowKind.LogEntry;
+
+    public LogCardRowPosition Position
+    {
+        get => _position;
+        internal set => SetProperty(ref _position, value);
+    }
+
+    protected LogCardRowViewModel(
+        LogCardRowKind kind,
+        LogRunCard card,
+        LogItemViewModel? entry,
+        LogCardRowPosition position)
+    {
+        Kind = kind;
+        Card = card;
+        Entry = entry;
+        _position = position;
+    }
+}
+
+public sealed class LogCardHeaderRowViewModel : LogCardRowViewModel
+{
+    public LogCardHeaderRowViewModel(LogRunCard card, LogCardRowPosition position)
+        : base(LogCardRowKind.CardHeader, card, entry: null, position)
+    {
+    }
+}
+
+public sealed class LogCardEntryRowViewModel : LogCardRowViewModel
+{
+    public new LogItemViewModel Entry { get; }
+
+    public LogCardEntryRowViewModel(LogRunCard card, LogItemViewModel entry, LogCardRowPosition position)
+        : base(LogCardRowKind.LogEntry, card, entry, position)
+    {
+        Entry = entry;
+    }
+}
+
 /// <summary>
 /// Tab 1 ("一键长草") three-column ViewModel.
 /// Strictly enforces UI-thread mutations, in-place option diffing (never clearing ComboBox parent during callback),
@@ -423,6 +485,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
     public ObservableCollection<NamedOption> CombatScriptChoices { get; } = [];
     public ObservableCollection<LogItemViewModel> VisibleLogs { get; } = [];
     public ObservableCollection<LogRunCard> LogCards { get; } = [];
+    public ObservableCollection<LogCardRowViewModel> FlatLogCardRows { get; } = [];
     public bool HasLogs => VisibleLogs.Count > 0;
     public IReadOnlyList<InterfaceTaskConfig> TaskTemplates => _interfaceDoc.Tasks;
     private List<string> _presetFileNames = [];
@@ -1646,9 +1709,16 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         if (removed.IsSectionDivider)
         {
             while (LogCards.Count > 1 && LogCards[0].Entries.Count == 0)
+            {
+                var emptyCard = LogCards[0];
                 LogCards.RemoveAt(0);
+                RemoveFlatCardHeader(emptyCard);
+            }
             if (VisibleLogs.Count == 0)
+            {
                 LogCards.Clear();
+                FlatLogCardRows.Clear();
+            }
             return;
         }
 
@@ -1658,15 +1728,129 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             if (card.Entries.Count > 0 && ReferenceEquals(card.Entries[0], removed))
             {
                 card.Entries.RemoveAt(0);
-                if (card.Entries.Count == 0 && (LogCards.Count > 1 || VisibleLogs.Count == 0))
+                var removeCard = card.Entries.Count == 0 && (LogCards.Count > 1 || VisibleLogs.Count == 0);
+                if (removeCard)
                     LogCards.RemoveAt(i);
+                RemoveFlatEntryRow(card, removed, removeCard);
                 return;
             }
             if (card.Entries.Remove(removed))
             {
-                if (card.Entries.Count == 0 && (LogCards.Count > 1 || VisibleLogs.Count == 0))
+                var removeCard = card.Entries.Count == 0 && (LogCards.Count > 1 || VisibleLogs.Count == 0);
+                if (removeCard)
                     LogCards.RemoveAt(i);
+                RemoveFlatEntryRow(card, removed, removeCard);
                 return;
+            }
+        }
+    }
+
+    private void AppendFlatNewCard(LogRunCard card, LogItemViewModel? initialEntry)
+    {
+        if (initialEntry is null)
+        {
+            FlatLogCardRows.Add(new LogCardHeaderRowViewModel(card, LogCardRowPosition.Standalone));
+            return;
+        }
+
+        FlatLogCardRows.Add(new LogCardHeaderRowViewModel(card, LogCardRowPosition.First));
+        FlatLogCardRows.Add(new LogCardEntryRowViewModel(card, initialEntry, LogCardRowPosition.Last));
+    }
+
+    private void AppendFlatEntryToLastCard(LogRunCard card, LogItemViewModel entry)
+    {
+        if (FlatLogCardRows.Count > 0 && ReferenceEquals(FlatLogCardRows[^1].Card, card))
+        {
+            var previousLast = FlatLogCardRows[^1];
+            previousLast.Position = previousLast.IsHeader
+                ? LogCardRowPosition.First
+                : LogCardRowPosition.Middle;
+        }
+
+        FlatLogCardRows.Add(new LogCardEntryRowViewModel(card, entry, LogCardRowPosition.Last));
+    }
+
+    private void RemoveFlatCardHeader(LogRunCard card)
+    {
+        if (FlatLogCardRows.Count > 0 &&
+            FlatLogCardRows[0].IsHeader &&
+            ReferenceEquals(FlatLogCardRows[0].Card, card))
+        {
+            FlatLogCardRows.RemoveAt(0);
+            return;
+        }
+
+        for (int i = 0; i < FlatLogCardRows.Count; i++)
+        {
+            if (FlatLogCardRows[i].IsHeader && ReferenceEquals(FlatLogCardRows[i].Card, card))
+            {
+                FlatLogCardRows.RemoveAt(i);
+                return;
+            }
+        }
+    }
+
+    private void RemoveFlatEntryRow(LogRunCard card, LogItemViewModel removed, bool removeCardHeader)
+    {
+        int headerIndex = -1;
+        int entryIndex = -1;
+
+        for (int i = 0; i < FlatLogCardRows.Count; i++)
+        {
+            var row = FlatLogCardRows[i];
+            if (!ReferenceEquals(row.Card, card))
+            {
+                if (headerIndex >= 0)
+                    break;
+                continue;
+            }
+
+            if (row.IsHeader)
+            {
+                headerIndex = i;
+            }
+            else if (ReferenceEquals(row.Entry, removed))
+            {
+                entryIndex = i;
+                break;
+            }
+        }
+
+        if (entryIndex >= 0)
+            FlatLogCardRows.RemoveAt(entryIndex);
+
+        if (removeCardHeader)
+        {
+            if (headerIndex >= 0 && headerIndex < FlatLogCardRows.Count &&
+                FlatLogCardRows[headerIndex].IsHeader &&
+                ReferenceEquals(FlatLogCardRows[headerIndex].Card, card))
+            {
+                FlatLogCardRows.RemoveAt(headerIndex);
+            }
+            else
+            {
+                RemoveFlatCardHeader(card);
+            }
+            return;
+        }
+
+        if (headerIndex >= 0 && headerIndex < FlatLogCardRows.Count &&
+            FlatLogCardRows[headerIndex].IsHeader &&
+            ReferenceEquals(FlatLogCardRows[headerIndex].Card, card))
+        {
+            if (card.Entries.Count == 0)
+            {
+                FlatLogCardRows[headerIndex].Position = LogCardRowPosition.Standalone;
+            }
+            else
+            {
+                FlatLogCardRows[headerIndex].Position = LogCardRowPosition.First;
+                var lastEntryIndex = headerIndex + card.Entries.Count;
+                if (lastEntryIndex < FlatLogCardRows.Count &&
+                    ReferenceEquals(FlatLogCardRows[lastEntryIndex].Card, card))
+                {
+                    FlatLogCardRows[lastEntryIndex].Position = LogCardRowPosition.Last;
+                }
             }
         }
     }
@@ -1808,12 +1992,14 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             if (!record.IsSectionDivider)
                 newCard.Entries.Add(item);
             LogCards.Add(newCard);
+            AppendFlatNewCard(newCard, record.IsSectionDivider ? null : item);
             return;
         }
 
         if (TryGetRunSummaryStatus(record, out var summaryStatus))
         {
             LogRunCard card;
+            var createdNewCard = false;
             if (LogCards.Count > 0)
             {
                 card = LogCards[^1];
@@ -1822,19 +2008,26 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             {
                 card = new LogRunCard(InferFallbackCardTitle(record), summaryStatus);
                 LogCards.Add(card);
+                createdNewCard = true;
             }
 
             card.Entries.Add(item);
+            if (createdNewCard)
+                AppendFlatNewCard(card, item);
+            else
+                AppendFlatEntryToLastCard(card, item);
             if (!card.IsCompleted)
                 card.Status = summaryStatus;
             return;
         }
 
         LogRunCard target;
+        var createdTargetCard = false;
         if (LogCards.Count == 0 || LogCards[^1].IsCompleted)
         {
             target = new LogRunCard(InferFallbackCardTitle(record), LogRunCardStatus.Running);
             LogCards.Add(target);
+            createdTargetCard = true;
         }
         else
         {
@@ -1842,6 +2035,10 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         }
 
         target.Entries.Add(item);
+        if (createdTargetCard)
+            AppendFlatNewCard(target, item);
+        else
+            AppendFlatEntryToLastCard(target, item);
         if (record.Level == LogLevel.Error)
             target.HasErrors = true;
 
@@ -1986,6 +2183,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         _visibleLogByPreviewId.Clear();
         VisibleLogs.Clear();
         LogCards.Clear();
+        FlatLogCardRows.Clear();
         var fmt = _configStore.Current.Ui.LogDateFormat;
         foreach (var record in _rawLogs)
         {
@@ -2084,6 +2282,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         TrimPreviewCacheToCap(0);
         VisibleLogs.Clear();
         LogCards.Clear();
+        FlatLogCardRows.Clear();
         OnPropertyChanged(nameof(HasLogs));
         _dialogs.ShowToast("HAA", "已清空运行日志", systemNotify: false);
     }
