@@ -18,6 +18,7 @@ internal static class FormationTests
         runner.Add("Formation.FightActionValidatorAcceptsValidAndRejectsInvalid", FightActionValidatorAcceptsValidAndRejectsInvalid);
         runner.Add("Formation.IndentedRuleTreeEvaluatorMatchesPythonSemantics", IndentedRuleTreeEvaluatorMatchesPythonSemantics);
         runner.Add("Formation.CustomRegexFilterExpressionEvaluator", CustomRegexFilterExpressionEvaluator);
+        runner.Add("Formation.CustomRegexFilterRejectsPathologicalAndUnsafePatterns", CustomRegexFilterRejectsPathologicalAndUnsafePatterns);
         runner.Add("Formation.ExpressionParserLengthAndRecursionDepthLimits", ExpressionParserLengthAndRecursionDepthLimits);
         runner.Add("Formation.FormulaEvaluatorGoldenSuiteMatchesPythonSemantics", () => FormulaEvaluatorGoldenSuiteMatchesPythonSemantics(repoRoot));
         runner.Add("Formation.CatalogIconIndexMatchesOriginalParserItemForItem", () => CatalogIconIndexMatchesOriginalParserItemForItem(repoRoot));
@@ -415,6 +416,75 @@ internal static class FormationTests
         var reloaded = TeamPresetDocument.FromJson(doc.ToJson());
         Assert.True(reloaded.SupportRule.UseCustomFilterExpression);
         Assert.Equal("CHAR ~= \"masakado\" && ARLV >= 10", reloaded.SupportRule.FilterExpression);
+    }
+
+    private static void CustomRegexFilterRejectsPathologicalAndUnsafePatterns()
+    {
+        // Preset JSON import + GetRequiredInfoViews with catastrophic backtracking pattern must not throw
+        const string redosPresetJson = """
+        {
+          "team": {
+            "LEADER": { "name": "masakado", "id": 2 },
+            "SUPPORT": {
+              "rule": {
+                "custom_filter": true,
+                "filter_expression": "AR ~= \"((.+)+)+!$\""
+              }
+            }
+          }
+        }
+        """;
+
+        var sw = Stopwatch.StartNew();
+        var doc = TeamPresetDocument.FromJson(redosPresetJson);
+        _ = doc.SupportRule.GetRequiredInfoViews();
+        var evalRes = SupportFilterExpressionEvaluator.Evaluate(doc.SupportRule.FilterExpression);
+        sw.Stop();
+
+        Assert.False(evalRes.IsValid, "Pathological nested-quantifier regex must be marked invalid");
+        Assert.False(string.IsNullOrWhiteSpace(evalRes.Error), "Invalid regex must report a clear error message");
+        Assert.True(sw.ElapsedMilliseconds < 200, $"Expected fast rejection, took {sw.ElapsedMilliseconds} ms");
+
+        // Reject nested quantifiers, alternation-in-repeat, backreferences, lookarounds, over-length, and malformed regexes
+        var overLengthPattern = new string('a', SupportFilterExpressionEvaluator.MaxRegexPatternLength + 1);
+        var unsafePatterns = new[]
+        {
+            "AR ~= \"((.+)+)+!$\"",
+            "AR !~ \"((.+)+)+!$\"",
+            "CHAR ~= \"(a+)+$\"",
+            "CHAR ~= \"(a?){20}a{20}\"",
+            "CHAR ~= \"(a|aa)+$\"",
+            "CHAR ~= \"(a)\\\\1\"",
+            "CHAR ~= \"(?=masakado)masakado\"",
+            "CHAR ~= \"[unclosed\"",
+            $"CHAR ~= \"{overLengthPattern}\"",
+        };
+        foreach (var expr in unsafePatterns)
+        {
+            var res = SupportFilterExpressionEvaluator.Evaluate(expr);
+            Assert.False(res.IsValid, $"Expected pattern to be rejected: {expr}");
+            Assert.False(res.Matched, $"Rejected pattern must not match: {expr}");
+            Assert.False(string.IsNullOrWhiteSpace(res.Error), $"Rejected pattern must include error message: {expr}");
+        }
+
+        // Preserve valid community patterns including alternation, anchors, optional prefix, char classes, and !~
+        var maxLenPattern = new string('a', SupportFilterExpressionEvaluator.MaxRegexPatternLength);
+        var validCases = new (string Expr, bool ExpectedMatch)[]
+        {
+            ("CHAR ~= \"masakado|horkeukamui\"", true),
+            ("CHAR !~ \"horkeukamui|kimunkamui\"", true),
+            ("AR ~= \"^ar_.*alberich$\"", true),
+            ("AREFF ~= \"^(?:coin|flower)$\"", true),
+            ("AR ~= \"^(?:ar_)?(andvari_alberich|other)$\"", true),
+            ("CHAR ~= \"[a-z0-9_+]+\"", true),
+            ($"CHAR ~= \"{maxLenPattern}\"", false),
+        };
+        foreach (var (expr, expectedMatch) in validCases)
+        {
+            var res = SupportFilterExpressionEvaluator.Evaluate(expr);
+            Assert.True(res.IsValid, $"Expected valid expression '{expr}', got error: {res.Error}");
+            Assert.Equal(expectedMatch, res.Matched, $"Unexpected match result for '{expr}'");
+        }
     }
 
     private static void ExpressionParserLengthAndRecursionDepthLimits()
