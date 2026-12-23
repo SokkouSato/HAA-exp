@@ -413,8 +413,8 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             all_results=[SimpleNamespace(box=[1026, 617, 217, 68], text="继续")],
             best_result=SimpleNamespace(box=[1026, 617, 217, 68], text="继续"),
         )
-        # settings, back, menu -> empty; then _detect_complete -> TOUCH(empty), back_res("继续") hit
-        ctx_ac.run_recognition = Mock(side_effect=[empty, empty, empty, empty, continue_hit])
+        # settings, back, menu -> empty; then _detect_complete -> MENU(empty), TOUCH(empty), back_res("继续") hit
+        ctx_ac.run_recognition = Mock(side_effect=[empty, empty, empty, empty, empty, continue_hit])
         self.assertTrue(ac._enable_options(ctx_ac, "Global.AutoCombat"))
         self.assertTrue(ac.if_complete)
 
@@ -453,7 +453,8 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         ctx_defeat = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
         ctx_defeat.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(succeeded=True)
         ctx_defeat.tasker.controller.cached_image = "img"
-        ctx_defeat.run_recognition = Mock(side_effect=[empty, empty, defeat_hit])
+        # MENU(empty), complete(empty), back(empty), defeat(hit)
+        ctx_defeat.run_recognition = Mock(side_effect=[empty, empty, empty, defeat_hit])
         self.assertTrue(ac_defeat._detect_complete(ctx_defeat))
         self.assertFalse(ac_defeat.if_complete)
         self.assertTrue(ac_defeat.if_failed)
@@ -469,8 +470,8 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             all_results=[SimpleNamespace(box=[20, 20, 70, 40], text="返回")],
             best_result=SimpleNamespace(box=[20, 20, 70, 40], text="返回"),
         )
-        # frame 1: complete, back, defeat, menu(empty), quest_return(empty), top_back(hit) -> confirm 1
-        # frame 2: complete, back, defeat, menu(empty), quest_return(empty), top_back(hit) -> confirm 2 -> if_failed
+        # frame 1: menu(empty), complete(empty), back(empty), defeat(empty), quest_return(empty), top_back(hit) -> confirm 1
+        # frame 2: menu(empty), complete(empty), back(empty), defeat(empty), quest_return(empty), top_back(hit) -> confirm 2 -> if_failed
         ctx_exit.run_recognition = Mock(side_effect=[
             empty, empty, empty, empty, empty, back_top_hit,
             empty, empty, empty, empty, empty, back_top_hit,

@@ -20,6 +20,8 @@ class AutoCombat(CustomAction):
         self.failure_reason = ""
         self._defeat_detected = False
         self._exit_confirm_hits = 0
+        self._menu_visible_ticks = 0
+        self._active_defeat_check_interval = 0
         self.UNIT_LENGTH = 110
         
     def _move_data(self, action_list, start_pos=None):
@@ -203,8 +205,23 @@ class AutoCombat(CustomAction):
             return True
         return False
 
-    def _detect_defeat_or_exit(self, context, current_image) -> bool:
-        """检测战斗失败（GAME OVER/败北/复活弹窗）或已手动退出至非战斗界面。"""
+    def _is_menu_visible(self, context, current_image) -> bool:
+        """检查战斗顶部工具栏的 MENU 按钮是否可见（42,240px 轻量 OCR）。"""
+        menu_res = context.run_recognition(
+            "UtilsOCR",
+            current_image,
+            pipeline_override={
+                "UtilsOCR": {
+                    "recognition": {"param": {"roi": self.toolbar_roi, "expected": ["^MENU$"]}}
+                }
+            },
+        )
+        if menu_res is None:
+            raise RuntimeError("MENU 识别返回 None")
+        return bool(getattr(menu_res, "best_result", None))
+
+    def _detect_defeat(self, context, current_image) -> bool:
+        """检测战斗失败（GAME OVER/败北/复活弹窗）。"""
         defeat_res = context.run_recognition(
             "UtilsOCR",
             current_image,
@@ -248,18 +265,15 @@ class AutoCombat(CustomAction):
             self.failure_reason = f"关卡战斗失败（检测到: {best_defeat.text}），终止自动战斗"
             logger.error(self.failure_reason)
             return True
+        return False
+
+    def _detect_defeat_or_exit(self, context, current_image, *, menu_absent: bool = False) -> bool:
+        """检测战斗失败（GAME OVER/败北/复活弹窗）或已手动退出至非战斗界面。"""
+        if self._detect_defeat(context, current_image):
+            return True
 
         # 检查是否已手动退出战斗回到地图/选关/结算返回页（须确认 MENU 栏已消失）
-        menu_res = context.run_recognition(
-            "UtilsOCR",
-            current_image,
-            pipeline_override={
-                "UtilsOCR": {
-                    "recognition": {"param": {"roi": self.toolbar_roi, "expected": ["^MENU$"]}}
-                }
-            },
-        )
-        if menu_res and getattr(menu_res, "best_result", None):
+        if not menu_absent and self._is_menu_visible(context, current_image):
             self._exit_confirm_hits = 0
             return False
 
@@ -480,6 +494,25 @@ class AutoCombat(CustomAction):
         try:
             context.tasker.controller.post_screencap().wait()
             current_image = context.tasker.controller.cached_image
+            if self._is_menu_visible(context, current_image):
+                self._exit_confirm_hits = 0
+                self._menu_visible_ticks += 1
+                if self._check_running(context):
+                    return True
+                if (
+                    self._active_defeat_check_interval > 0
+                    and self._menu_visible_ticks % self._active_defeat_check_interval == 0
+                ):
+                    if self._detect_defeat(context, current_image):
+                        return True
+                    if self._check_running(context):
+                        return True
+                return False
+
+            self._menu_visible_ticks = 0
+            if self._check_running(context):
+                return True
+
             complete_res = context.run_recognition(
                 "UtilsOCR",
                 current_image,
@@ -542,7 +575,7 @@ class AutoCombat(CustomAction):
                 logger.info(f"检测到返回按钮文本: {back_res.best_result.text}，正在点击继续...")
                 self.if_complete = True
                 return True
-            elif self._detect_defeat_or_exit(context, current_image):
+            elif self._detect_defeat_or_exit(context, current_image, menu_absent=True):
                 return True
             return False
         except Exception as e:
@@ -1074,4 +1107,5 @@ class AutoCombat(CustomAction):
             self.failure_reason = ""
             self._defeat_detected = False
             self._exit_confirm_hits = 0
+            self._menu_visible_ticks = 0
             timeout_mgr.stop_monitoring(argv.node_name)

@@ -87,7 +87,7 @@ class BattleFailureTests(unittest.TestCase):
         self.script()
         self.shared.leader_pos = [700, 500]
         self.action._get_posL = Mock(side_effect=[[810, 500], None])
-        self.ctx.run_recognition.side_effect = [ocr(), ocr("再次挑战")]
+        self.ctx.run_recognition.side_effect = [ocr(), ocr(), ocr("再次挑战")]
         self.assertTrue(self.run_battle())
         self.action._get_posL.assert_called_once_with(self.ctx)
         self.assertEqual(self.shared.leader_pos, [])
@@ -109,7 +109,7 @@ class BattleFailureTests(unittest.TestCase):
         self.assertFalse(self.run_battle())
 
     def test_normal_results_screen_is_success(self):
-        self.ctx.run_recognition.side_effect = [ocr(), ocr("再次挑战")]
+        self.ctx.run_recognition.side_effect = [ocr(), ocr(), ocr("再次挑战")]
         self.assertTrue(self.run_battle())
 
     def test_failed_menu_does_not_set_combat_options(self):
