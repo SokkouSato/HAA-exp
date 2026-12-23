@@ -477,5 +477,79 @@ public static class MaaConnectOptionsBuilderTests
             Assert.Equal("{}", results[2].ConfigJson);
             Assert.Equal(MaaAdbInputMethods.AdbShell, results[2].InputMethods);
         });
+
+        runner.AddAsync("MaaConnectOptionsBuilder.LegacyMultiExtraFlags_NormalizesToSingleBlockAndConsistentMasks", async () =>
+        {
+            var ldCalls = 0;
+            var mumuCalls = 0;
+            var builder = new MaaConnectOptionsBuilder(
+                ensureTcpConnectedAsync: (_, _, _) => Task.FromResult(true),
+                resolveLdPlayerPidAsync: (_, _, _, _) =>
+                {
+                    ldCalls++;
+                    return Task.FromResult<(string?, int?)>((@"D:\LD9", 4567));
+                },
+                resolveMuMuInstallDir: (_, _, _) =>
+                {
+                    mumuCalls++;
+                    return @"D:\MuMu12";
+                });
+
+            // Case 1: Legacy config switched to MuMu 12 with stale LdExtrasEnabled still true -> picks MuMu only
+            var mumuPresetSnap = new DeviceConnectionSnapshot(
+                AdbPath: @"D:\MuMu12\shell\adb.exe",
+                Address: "127.0.0.1:16384",
+                PresetName: "MuMu 模拟器 12",
+                LdExtrasEnabled: true,
+                LdInstallDir: @"D:\LD9",
+                MumuExtrasEnabled: true,
+                MumuInstallDir: @"D:\MuMu12",
+                AvdExtrasEnabled: true,
+                TouchMode: "Auto",
+                ScreencapMethod: MaaAdbScreencapMethods.Encode);
+
+            var mumuRes = await builder.BuildDetailedAsync(mumuPresetSnap, ensureTcpConnected: false);
+            Assert.Equal(ActiveEmulatorExtra.Mumu, mumuRes.ActiveExtra);
+            Assert.True(mumuRes.ExtrasConfigured);
+            Assert.Equal(0, ldCalls);
+            Assert.Equal(1, mumuCalls);
+            Assert.Equal(MaaAdbScreencapMethods.Encode | MaaAdbScreencapMethods.EmulatorExtras, mumuRes.Options.ScreencapMethods);
+            Assert.Equal(MaaAdbInputMethods.Default | MaaAdbInputMethods.EmulatorExtras, mumuRes.Options.InputMethods);
+            using (var doc = JsonDocument.Parse(mumuRes.Options.ConfigJson))
+            {
+                var extras = doc.RootElement.GetProperty("extras");
+                Assert.Equal(1, extras.EnumerateObject().Count());
+                Assert.True(extras.TryGetProperty("mumu", out _));
+            }
+
+            // Case 2: Legacy config on LDPlayer preset with stale MumuExtrasEnabled still true -> picks LD only, no EmulatorExtras input bit
+            var ldPresetSnap = mumuPresetSnap with { PresetName = "雷电模拟器" };
+            var ldRes = await builder.BuildDetailedAsync(ldPresetSnap, ensureTcpConnected: false);
+            Assert.Equal(ActiveEmulatorExtra.Ld, ldRes.ActiveExtra);
+            Assert.True(ldRes.ExtrasConfigured);
+            Assert.Equal(4567, ldRes.ResolvedLdPid);
+            Assert.Equal(1, ldCalls);
+            Assert.Equal(1, mumuCalls); // unchanged
+            Assert.Equal(MaaAdbScreencapMethods.Encode | MaaAdbScreencapMethods.EmulatorExtras, ldRes.Options.ScreencapMethods);
+            Assert.Equal(MaaAdbInputMethods.Default, ldRes.Options.InputMethods);
+            using (var doc = JsonDocument.Parse(ldRes.Options.ConfigJson))
+            {
+                var extras = doc.RootElement.GetProperty("extras");
+                Assert.Equal(1, extras.EnumerateObject().Count());
+                Assert.True(extras.TryGetProperty("ld", out _));
+            }
+
+            // Case 3: Legacy config with Auto preset and both LD + MuMu enabled -> deterministic single block (LD), consistent input mask
+            var autoPresetSnap = mumuPresetSnap with { PresetName = "Auto" };
+            var autoRes = await builder.BuildDetailedAsync(autoPresetSnap, ensureTcpConnected: false);
+            Assert.Equal(ActiveEmulatorExtra.Ld, autoRes.ActiveExtra);
+            Assert.Equal(MaaAdbInputMethods.Default, autoRes.Options.InputMethods);
+            using (var doc = JsonDocument.Parse(autoRes.Options.ConfigJson))
+            {
+                var extras = doc.RootElement.GetProperty("extras");
+                Assert.Equal(1, extras.EnumerateObject().Count());
+                Assert.True(extras.TryGetProperty("ld", out _));
+            }
+        });
     }
 }

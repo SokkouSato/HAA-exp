@@ -21,6 +21,7 @@ public sealed class ConnectionViewModel : ObservableObject
     private readonly IMaaRuntimeFactory _runtimeFactory;
     private readonly IUiDispatcher _dispatcher;
     private readonly IDialogService _dialogs;
+    private readonly IMaaConnectOptionsBuilder _connectOptionsBuilder;
 
     private HaaProfile _profile;
     private DiscoveredDevice? _selectedDetectedDevice;
@@ -61,13 +62,15 @@ public sealed class ConnectionViewModel : ObservableObject
         EmulatorDiscovery discovery,
         IMaaRuntimeFactory runtimeFactory,
         IUiDispatcher dispatcher,
-        IDialogService dialogs)
+        IDialogService dialogs,
+        IMaaConnectOptionsBuilder? connectOptionsBuilder = null)
     {
         _configStore = configStore;
         _discovery = discovery;
         _runtimeFactory = runtimeFactory;
         _dispatcher = dispatcher;
         _dialogs = dialogs;
+        _connectOptionsBuilder = connectOptionsBuilder ?? new MaaConnectOptionsBuilder(discovery);
         _profile = _configStore.Current.GetActiveProfile();
 
         foreach (var r in interfaceDoc.Resources)
@@ -135,13 +138,38 @@ public sealed class ConnectionViewModel : ObservableObject
         get => MapPresetToDisplay(_profile.Connection.PresetName);
         set
         {
-            var normalized = string.IsNullOrWhiteSpace(value) ? "自动识别" : value;
+            var raw = string.IsNullOrWhiteSpace(value) ? "自动识别" : value.Trim();
+            var normalized = MapPresetToDisplay(raw);
             if (MapPresetToDisplay(_profile.Connection.PresetName) == normalized) return;
             _profile.Connection.PresetName = normalized;
-            if (normalized == "雷电模拟器" && !LdExtrasEnabled)
-                LdExtrasEnabled = true;
-            else if (normalized == "MuMu 模拟器 12" && !MumuExtrasEnabled)
-                MumuExtrasEnabled = true;
+            switch (normalized)
+            {
+                case "雷电模拟器":
+                    ApplyExclusiveExtras(ld: true, scheduleSave: false);
+                    break;
+                case "MuMu 模拟器 12":
+                    ApplyExclusiveExtras(mumu: true, scheduleSave: false);
+                    break;
+                case "AVD / ModAVD":
+                    if (string.Equals(raw, "ModAVD", StringComparison.OrdinalIgnoreCase))
+                        ApplyExclusiveExtras(
+                            modAvd: _profile.Connection.ModAvdExtrasEnabled,
+                            avd: !_profile.Connection.ModAvdExtrasEnabled && _profile.Connection.AvdExtrasEnabled,
+                            scheduleSave: false);
+                    else if (_profile.Connection.AvdExtrasEnabled)
+                        ApplyExclusiveExtras(avd: true, scheduleSave: false);
+                    else if (_profile.Connection.ModAvdExtrasEnabled)
+                        ApplyExclusiveExtras(modAvd: true, scheduleSave: false);
+                    else
+                        ApplyExclusiveExtras(scheduleSave: false);
+                    break;
+                case "Androws":
+                    ApplyExclusiveExtras(androws: _profile.Connection.AndrowsExtrasEnabled, scheduleSave: false);
+                    break;
+                default:
+                    ApplyExclusiveExtras(scheduleSave: false);
+                    break;
+            }
             OnPropertyChanged(nameof(PresetName));
             OnPropertyChanged(nameof(IsLdSectionVisible));
             OnPropertyChanged(nameof(IsMumuSectionVisible));
@@ -149,6 +177,65 @@ public sealed class ConnectionViewModel : ObservableObject
             OnPropertyChanged(nameof(IsAndrowsSectionVisible));
             _configStore.ScheduleSave();
         }
+    }
+
+    private void ApplyExclusiveExtras(
+        bool ld = false,
+        bool mumu = false,
+        bool avd = false,
+        bool modAvd = false,
+        bool androws = false,
+        bool scheduleSave = true)
+    {
+        var conn = _profile.Connection;
+        var changed = false;
+
+        if (conn.LdExtrasEnabled != ld)
+        {
+            conn.LdExtrasEnabled = ld;
+            OnPropertyChanged(nameof(LdExtrasEnabled));
+            OnPropertyChanged(nameof(IsLdSectionVisible));
+            changed = true;
+        }
+
+        if (conn.MumuExtrasEnabled != mumu)
+        {
+            conn.MumuExtrasEnabled = mumu;
+            OnPropertyChanged(nameof(MumuExtrasEnabled));
+            OnPropertyChanged(nameof(IsMumuSectionVisible));
+            changed = true;
+        }
+
+        var avdSectionChanged = false;
+        if (conn.AvdExtrasEnabled != avd)
+        {
+            conn.AvdExtrasEnabled = avd;
+            OnPropertyChanged(nameof(AvdExtrasEnabled));
+            avdSectionChanged = true;
+            changed = true;
+        }
+
+        if (conn.ModAvdExtrasEnabled != modAvd)
+        {
+            conn.ModAvdExtrasEnabled = modAvd;
+            OnPropertyChanged(nameof(ModAvdExtrasEnabled));
+            avdSectionChanged = true;
+            changed = true;
+        }
+
+        if (avdSectionChanged)
+            OnPropertyChanged(nameof(IsAvdSectionVisible));
+
+        if (conn.AndrowsExtrasEnabled != androws)
+        {
+            conn.AndrowsExtrasEnabled = androws;
+            OnPropertyChanged(nameof(AndrowsExtrasEnabled));
+            OnPropertyChanged(nameof(IsAndrowsSectionVisible));
+            changed = true;
+        }
+
+        if (changed && scheduleSave)
+            _configStore.ScheduleSave();
     }
 
     public bool IsLdSectionVisible => PresetName is "自动识别" or "雷电模拟器" || LdExtrasEnabled;
@@ -279,8 +366,13 @@ public sealed class ConnectionViewModel : ObservableObject
         get => _profile.Connection.LdExtrasEnabled;
         set
         {
-            if (_profile.Connection.LdExtrasEnabled == value) return;
-            _profile.Connection.LdExtrasEnabled = value;
+            if (value)
+            {
+                ApplyExclusiveExtras(ld: true);
+                return;
+            }
+            if (!_profile.Connection.LdExtrasEnabled) return;
+            _profile.Connection.LdExtrasEnabled = false;
             OnPropertyChanged(nameof(LdExtrasEnabled));
             OnPropertyChanged(nameof(IsLdSectionVisible));
             _configStore.ScheduleSave();
@@ -330,8 +422,13 @@ public sealed class ConnectionViewModel : ObservableObject
         get => _profile.Connection.MumuExtrasEnabled;
         set
         {
-            if (_profile.Connection.MumuExtrasEnabled == value) return;
-            _profile.Connection.MumuExtrasEnabled = value;
+            if (value)
+            {
+                ApplyExclusiveExtras(mumu: true);
+                return;
+            }
+            if (!_profile.Connection.MumuExtrasEnabled) return;
+            _profile.Connection.MumuExtrasEnabled = false;
             OnPropertyChanged(nameof(MumuExtrasEnabled));
             OnPropertyChanged(nameof(IsMumuSectionVisible));
             _configStore.ScheduleSave();
@@ -369,8 +466,13 @@ public sealed class ConnectionViewModel : ObservableObject
         get => _profile.Connection.AvdExtrasEnabled;
         set
         {
-            if (_profile.Connection.AvdExtrasEnabled == value) return;
-            _profile.Connection.AvdExtrasEnabled = value;
+            if (value)
+            {
+                ApplyExclusiveExtras(avd: true);
+                return;
+            }
+            if (!_profile.Connection.AvdExtrasEnabled) return;
+            _profile.Connection.AvdExtrasEnabled = false;
             OnPropertyChanged(nameof(AvdExtrasEnabled));
             OnPropertyChanged(nameof(IsAvdSectionVisible));
             _configStore.ScheduleSave();
@@ -382,8 +484,13 @@ public sealed class ConnectionViewModel : ObservableObject
         get => _profile.Connection.ModAvdExtrasEnabled;
         set
         {
-            if (_profile.Connection.ModAvdExtrasEnabled == value) return;
-            _profile.Connection.ModAvdExtrasEnabled = value;
+            if (value)
+            {
+                ApplyExclusiveExtras(modAvd: true);
+                return;
+            }
+            if (!_profile.Connection.ModAvdExtrasEnabled) return;
+            _profile.Connection.ModAvdExtrasEnabled = false;
             OnPropertyChanged(nameof(ModAvdExtrasEnabled));
             OnPropertyChanged(nameof(IsAvdSectionVisible));
             _configStore.ScheduleSave();
@@ -408,8 +515,13 @@ public sealed class ConnectionViewModel : ObservableObject
         get => _profile.Connection.AndrowsExtrasEnabled;
         set
         {
-            if (_profile.Connection.AndrowsExtrasEnabled == value) return;
-            _profile.Connection.AndrowsExtrasEnabled = value;
+            if (value)
+            {
+                ApplyExclusiveExtras(androws: true);
+                return;
+            }
+            if (!_profile.Connection.AndrowsExtrasEnabled) return;
+            _profile.Connection.AndrowsExtrasEnabled = false;
             OnPropertyChanged(nameof(AndrowsExtrasEnabled));
             OnPropertyChanged(nameof(IsAndrowsSectionVisible));
             _configStore.ScheduleSave();
@@ -718,46 +830,21 @@ public sealed class ConnectionViewModel : ObservableObject
         {
             var adb = AdbPath.Trim();
             var addr = Address.Trim();
-            var conn = _profile.Connection;
             var timeout = TimeSpan.FromSeconds(Math.Clamp(ConnectTimeoutSeconds, 3, 30));
+            var snapshot = DeviceConnectionSnapshot.FromConfig(
+                _profile.Connection,
+                adbPathOverride: adb,
+                addressOverride: addr,
+                timeoutOverride: timeout);
 
             var (ok, minMs, avgMs, maxMs, dimText) = await Task.Run(async () =>
             {
-                if (EmulatorDiscovery.IsTcpAddress(addr))
-                    await _discovery.EnsureTcpConnectedAsync(adb, addr);
-
-                string? ldDir = null;
-                int? ldPid = null;
-                if (conn.LdExtrasEnabled)
-                    (ldDir, ldPid) = await _discovery.ResolveLdPlayerPidAsync(adb, !string.IsNullOrWhiteSpace(conn.LdInstallDir) ? conn.LdInstallDir : conn.EmulatorPath, conn.LdIndex);
-
-                string? mumuDir = conn.MumuExtrasEnabled
-                    ? _discovery.ResolveMuMuInstallDir(conn.MumuInstallDir, adb, conn.EmulatorPath)
-                    : null;
-                var mumuIdx = conn.MumuIndex > 0 ? conn.MumuIndex : EmulatorDiscovery.InferMuMuIndexFromAddress(addr, 0);
-
-                var extrasConfigured =
-                    (conn.LdExtrasEnabled && ldPid is > 0 && !string.IsNullOrWhiteSpace(ldDir)) ||
-                    (conn.MumuExtrasEnabled && !string.IsNullOrWhiteSpace(mumuDir)) ||
-                    conn.AvdExtrasEnabled ||
-                    (conn.ModAvdExtrasEnabled && !string.IsNullOrWhiteSpace(conn.ModAvdInstallDir)) ||
-                    conn.AndrowsExtrasEnabled;
-
-                var extraJson = NativeMaaSession.BuildAdbExtraConfigJson(
-                    ldExtrasEnabled: conn.LdExtrasEnabled, ldInstallDir: ldDir, ldPid: ldPid, ldIndex: conn.LdIndex,
-                    mumuExtrasEnabled: conn.MumuExtrasEnabled, mumuInstallDir: mumuDir, mumuIndex: mumuIdx,
-                    avdExtrasEnabled: conn.AvdExtrasEnabled,
-                    modAvdExtrasEnabled: conn.ModAvdExtrasEnabled, modAvdInstallDir: conn.ModAvdInstallDir,
-                    androwsExtrasEnabled: conn.AndrowsExtrasEnabled);
+                var buildResult = await _connectOptionsBuilder
+                    .BuildDetailedAsync(snapshot, ensureTcpConnected: true)
+                    .ConfigureAwait(false);
 
                 using var session = _runtimeFactory.CreateSession();
-                var connected = await session.ConnectControllerAsync(new MaaConnectOptions(
-                    AdbPath: adb,
-                    Address: addr,
-                    ScreencapMethods: NativeMaaSession.ResolveScreencapMethodMask(conn, extrasConfigured),
-                    InputMethods: NativeMaaSession.ResolveInputMethodMask(conn),
-                    ConfigJson: extraJson,
-                    Timeout: timeout));
+                var connected = await session.ConnectControllerAsync(buildResult.Options).ConfigureAwait(false);
                 if (!connected) return (false, 0L, 0L, 0L, "");
 
                 var samples = new List<long>(5);
@@ -822,17 +909,20 @@ public sealed class ConnectionViewModel : ObservableObject
             var adb = AdbPath.Trim();
             var addr = Address.Trim();
             var timeout = TimeSpan.FromSeconds(Math.Clamp(ConnectTimeoutSeconds, 3, 30));
+            var snapshot = DeviceConnectionSnapshot.FromConfig(
+                _profile.Connection,
+                adbPathOverride: adb,
+                addressOverride: addr,
+                timeoutOverride: timeout);
 
             var (ok, res) = await Task.Run(async () =>
             {
-                if (EmulatorDiscovery.IsTcpAddress(addr))
-                    await _discovery.EnsureTcpConnectedAsync(adb, addr);
+                var buildResult = await _connectOptionsBuilder
+                    .BuildDetailedAsync(snapshot, ensureTcpConnected: true)
+                    .ConfigureAwait(false);
 
                 using var session = _runtimeFactory.CreateSession();
-                var connected = await session.ConnectControllerAsync(new MaaConnectOptions(
-                    AdbPath: adb,
-                    Address: addr,
-                    Timeout: timeout));
+                var connected = await session.ConnectControllerAsync(buildResult.Options).ConfigureAwait(false);
                 return (connected, connected ? session.GetResolution() : null);
             });
 

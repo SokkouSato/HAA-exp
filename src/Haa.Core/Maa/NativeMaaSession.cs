@@ -420,6 +420,71 @@ public sealed class NativeMaaSession : IMaaSession
         return MaaNative.MaaControllerGetResolution(ctrl, out var w, out var h) != 0 ? (w, h) : null;
     }
 
+    public static ActiveEmulatorExtra ResolveActiveExtra(Config.ConnectionConfig conn)
+    {
+        ArgumentNullException.ThrowIfNull(conn);
+        return ResolveActiveExtra(
+            presetName: conn.PresetName,
+            ldExtrasEnabled: conn.LdExtrasEnabled,
+            mumuExtrasEnabled: conn.MumuExtrasEnabled,
+            avdExtrasEnabled: conn.AvdExtrasEnabled,
+            modAvdExtrasEnabled: conn.ModAvdExtrasEnabled,
+            androwsExtrasEnabled: conn.AndrowsExtrasEnabled);
+    }
+
+    public static ActiveEmulatorExtra ResolveActiveExtra(
+        string? presetName,
+        bool ldExtrasEnabled,
+        bool mumuExtrasEnabled,
+        bool avdExtrasEnabled,
+        bool modAvdExtrasEnabled,
+        bool androwsExtrasEnabled)
+    {
+        var preset = (presetName ?? "").Trim();
+        if (!string.IsNullOrEmpty(preset))
+        {
+            if ((preset.Equals("雷电模拟器", StringComparison.OrdinalIgnoreCase) ||
+                 preset.Equals("LDPlayer", StringComparison.OrdinalIgnoreCase)) &&
+                ldExtrasEnabled)
+            {
+                return ActiveEmulatorExtra.Ld;
+            }
+
+            if ((preset.Equals("MuMu 模拟器 12", StringComparison.OrdinalIgnoreCase) ||
+                 preset.Equals("MuMu 模拟器", StringComparison.OrdinalIgnoreCase) ||
+                 preset.Equals("MuMu12", StringComparison.OrdinalIgnoreCase) ||
+                 preset.Equals("MuMu", StringComparison.OrdinalIgnoreCase)) &&
+                mumuExtrasEnabled)
+            {
+                return ActiveEmulatorExtra.Mumu;
+            }
+
+            if (preset.Equals("ModAVD", StringComparison.OrdinalIgnoreCase))
+            {
+                if (modAvdExtrasEnabled) return ActiveEmulatorExtra.ModAvd;
+                if (avdExtrasEnabled) return ActiveEmulatorExtra.Avd;
+            }
+            else if (preset.Equals("AVD / ModAVD", StringComparison.OrdinalIgnoreCase) ||
+                     preset.Equals("AVD", StringComparison.OrdinalIgnoreCase))
+            {
+                if (avdExtrasEnabled) return ActiveEmulatorExtra.Avd;
+                if (modAvdExtrasEnabled) return ActiveEmulatorExtra.ModAvd;
+            }
+
+            if (preset.Equals("Androws", StringComparison.OrdinalIgnoreCase) && androwsExtrasEnabled)
+            {
+                return ActiveEmulatorExtra.Androws;
+            }
+        }
+
+        if (ldExtrasEnabled) return ActiveEmulatorExtra.Ld;
+        if (mumuExtrasEnabled) return ActiveEmulatorExtra.Mumu;
+        if (avdExtrasEnabled) return ActiveEmulatorExtra.Avd;
+        if (modAvdExtrasEnabled) return ActiveEmulatorExtra.ModAvd;
+        if (androwsExtrasEnabled) return ActiveEmulatorExtra.Androws;
+        return ActiveEmulatorExtra.None;
+    }
+
     public static string BuildAdbExtraConfigJson(bool ldExtrasEnabled, string? ldInstallDir, int? ldPid)
         => BuildAdbExtraConfigJson(
             ldExtrasEnabled: ldExtrasEnabled,
@@ -440,46 +505,61 @@ public sealed class NativeMaaSession : IMaaSession
         string? modAvdInstallDir = null,
         bool androwsExtrasEnabled = false)
     {
+        var activeExtra = ResolveActiveExtra(
+            presetName: null,
+            ldExtrasEnabled: ldExtrasEnabled,
+            mumuExtrasEnabled: mumuExtrasEnabled,
+            avdExtrasEnabled: avdExtrasEnabled,
+            modAvdExtrasEnabled: modAvdExtrasEnabled,
+            androwsExtrasEnabled: androwsExtrasEnabled);
+
         var extras = new JsonObject();
 
-        if (ldExtrasEnabled && !string.IsNullOrWhiteSpace(ldInstallDir) && ldPid is > 0)
+        switch (activeExtra)
         {
-            extras["ld"] = new JsonObject
-            {
-                ["enable"] = true,
-                ["path"] = ldInstallDir,
-                ["index"] = Math.Max(0, ldIndex),
-                ["pid"] = ldPid.Value
-            };
-        }
+            case ActiveEmulatorExtra.Ld:
+                if (!string.IsNullOrWhiteSpace(ldInstallDir) && ldPid is > 0)
+                {
+                    extras["ld"] = new JsonObject
+                    {
+                        ["enable"] = true,
+                        ["path"] = ldInstallDir,
+                        ["index"] = Math.Max(0, ldIndex),
+                        ["pid"] = ldPid.Value
+                    };
+                }
+                break;
 
-        if (mumuExtrasEnabled && !string.IsNullOrWhiteSpace(mumuInstallDir))
-        {
-            extras["mumu"] = new JsonObject
-            {
-                ["enable"] = true,
-                ["path"] = mumuInstallDir,
-                ["index"] = Math.Max(0, mumuIndex)
-            };
-        }
+            case ActiveEmulatorExtra.Mumu:
+                if (!string.IsNullOrWhiteSpace(mumuInstallDir))
+                {
+                    extras["mumu"] = new JsonObject
+                    {
+                        ["enable"] = true,
+                        ["path"] = mumuInstallDir,
+                        ["index"] = Math.Max(0, mumuIndex)
+                    };
+                }
+                break;
 
-        if (avdExtrasEnabled)
-        {
-            extras["avd"] = new JsonObject { ["enable"] = true };
-        }
+            case ActiveEmulatorExtra.Avd:
+                extras["avd"] = new JsonObject { ["enable"] = true };
+                break;
 
-        if (modAvdExtrasEnabled && !string.IsNullOrWhiteSpace(modAvdInstallDir))
-        {
-            extras["modavd"] = new JsonObject
-            {
-                ["enable"] = true,
-                ["path"] = modAvdInstallDir
-            };
-        }
+            case ActiveEmulatorExtra.ModAvd:
+                if (!string.IsNullOrWhiteSpace(modAvdInstallDir))
+                {
+                    extras["modavd"] = new JsonObject
+                    {
+                        ["enable"] = true,
+                        ["path"] = modAvdInstallDir
+                    };
+                }
+                break;
 
-        if (androwsExtrasEnabled)
-        {
-            extras["androws"] = new JsonObject { ["enable"] = true };
+            case ActiveEmulatorExtra.Androws:
+                extras["androws"] = new JsonObject { ["enable"] = true };
+                break;
         }
 
         if (extras.Count == 0)
@@ -494,7 +574,8 @@ public sealed class NativeMaaSession : IMaaSession
             return conn.InputMethod;
 
         var mode = (conn.TouchMode ?? "Auto").Trim();
-        var hasInputExtras = conn.MumuExtrasEnabled || conn.ModAvdExtrasEnabled || conn.AndrowsExtrasEnabled;
+        var activeExtra = ResolveActiveExtra(conn);
+        var hasInputExtras = activeExtra is ActiveEmulatorExtra.Mumu or ActiveEmulatorExtra.ModAvd or ActiveEmulatorExtra.Androws;
         return mode switch
         {
             "MiniTouch" => MaaAdbInputMethods.MinitouchAndAdbKey,

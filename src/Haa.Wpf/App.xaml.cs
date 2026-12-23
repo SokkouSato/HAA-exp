@@ -104,11 +104,15 @@ public partial class App : Application
             appRoot,
             AppContext.BaseDirectory,
             Path.Combine(appRoot, ".venv", "Lib", "site-packages", "maa", "bin"));
-        var taskRunner = new TaskRunner(appRoot, runtimeFactory, discovery);
+        var connectOptionsBuilder = new MaaConnectOptionsBuilder(discovery);
+        var taskRunner = new TaskRunner(
+            appRoot,
+            runtimeFactory,
+            discovery,
+            connectOptionsBuilder: connectOptionsBuilder);
         var toolStateStore = new JsonToolStateStore(Path.Combine(appRoot, "config", "tools"));
         var retentionPolicy = DebugRetentionPolicyService.FromAppRoot(configStore, appRoot);
         var characterCatalog = new CharacterCatalogService(appRoot);
-        var connectOptionsBuilder = new MaaConnectOptionsBuilder(discovery);
 
         _mainViewModel = new MainViewModel(
             appRoot,

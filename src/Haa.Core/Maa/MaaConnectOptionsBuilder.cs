@@ -70,7 +70,20 @@ public sealed record DeviceConnectionSnapshot(
 }
 
 /// <summary>
-/// Structured result returned by <see cref="MaaConnectOptionsBuilder.BuildDetailedAsync"/>
+/// Normalized single active emulator-extra backend (at most one may be active at runtime).
+/// </summary>
+public enum ActiveEmulatorExtra
+{
+    None = 0,
+    Ld,
+    Mumu,
+    Avd,
+    ModAvd,
+    Androws,
+}
+
+/// <summary>
+/// Structured result returned by <see cref="IMaaConnectOptionsBuilder.BuildDetailedAsync"/>
 /// containing both the final <see cref="MaaConnectOptions"/> and resolved emulator-extras metadata.
 /// </summary>
 public sealed record MaaConnectBuildResult(
@@ -80,11 +93,17 @@ public sealed record MaaConnectBuildResult(
     int? ResolvedLdPid,
     string? ResolvedMumuInstallDir,
     int ResolvedMumuIndex,
-    string? ResolvedModAvdInstallDir);
+    string? ResolvedModAvdInstallDir,
+    ActiveEmulatorExtra ActiveExtra = ActiveEmulatorExtra.None);
 
 public interface IMaaConnectOptionsBuilder
 {
     Task<MaaConnectOptions> BuildAsync(
+        DeviceConnectionSnapshot snapshot,
+        bool ensureTcpConnected = true,
+        CancellationToken ct = default);
+
+    Task<MaaConnectBuildResult> BuildDetailedAsync(
         DeviceConnectionSnapshot snapshot,
         bool ensureTcpConnected = true,
         CancellationToken ct = default);
@@ -155,14 +174,20 @@ public sealed class MaaConnectOptionsBuilder : IMaaConnectOptionsBuilder
             await _ensureTcpConnectedAsync(adbPath, address, ct).ConfigureAwait(false);
         }
 
-        var maskConfig = ToMaskConnectionConfig(snapshot);
-        var input = NativeMaaSession.ResolveInputMethodMask(maskConfig);
+        // Normalize legacy configs that have multiple extra flags enabled so at most one emulator extra is active.
+        var activeExtra = NativeMaaSession.ResolveActiveExtra(
+            presetName: snapshot.PresetName,
+            ldExtrasEnabled: snapshot.LdExtrasEnabled,
+            mumuExtrasEnabled: snapshot.MumuExtrasEnabled,
+            avdExtrasEnabled: snapshot.AvdExtrasEnabled,
+            modAvdExtrasEnabled: snapshot.ModAvdExtrasEnabled,
+            androwsExtrasEnabled: snapshot.AndrowsExtrasEnabled);
 
         // ---- LDPlayer Extras ----
         string? ldDir = null;
         int? ldPid = null;
         var ldIndex = Math.Max(0, snapshot.LdIndex);
-        if (snapshot.LdExtrasEnabled)
+        if (activeExtra == ActiveEmulatorExtra.Ld)
         {
             var rawLdDir = (snapshot.LdInstallDir ?? "").Trim();
             var explicitLdDir = !string.IsNullOrWhiteSpace(rawLdDir) &&
@@ -195,7 +220,7 @@ public sealed class MaaConnectOptionsBuilder : IMaaConnectOptionsBuilder
         // ---- MuMu 12 Extras ----
         string? mumuDir = null;
         var mumuIdx = Math.Max(0, snapshot.MumuIndex);
-        if (snapshot.MumuExtrasEnabled)
+        if (activeExtra == ActiveEmulatorExtra.Mumu)
         {
             var rawMumuDir = (snapshot.MumuInstallDir ?? "").Trim();
             var explicitMumuDir = !string.IsNullOrWhiteSpace(rawMumuDir) &&
@@ -212,33 +237,39 @@ public sealed class MaaConnectOptionsBuilder : IMaaConnectOptionsBuilder
 
         // ---- ModAVD Extras ----
         string? modAvdDir = null;
-        if (snapshot.ModAvdExtrasEnabled && !string.IsNullOrWhiteSpace(snapshot.ModAvdInstallDir))
+        if (activeExtra == ActiveEmulatorExtra.ModAvd && !string.IsNullOrWhiteSpace(snapshot.ModAvdInstallDir))
         {
             var candidate = snapshot.ModAvdInstallDir.Trim();
             if (_directoryExists is null || _directoryExists(candidate))
                 modAvdDir = candidate;
         }
 
-        var extrasConfigured =
-            (snapshot.LdExtrasEnabled && ldPid is > 0 && !string.IsNullOrWhiteSpace(ldDir)) ||
-            (snapshot.MumuExtrasEnabled && !string.IsNullOrWhiteSpace(mumuDir)) ||
-            snapshot.AvdExtrasEnabled ||
-            (snapshot.ModAvdExtrasEnabled && !string.IsNullOrWhiteSpace(modAvdDir)) ||
-            snapshot.AndrowsExtrasEnabled;
+        var extrasConfigured = activeExtra switch
+        {
+            ActiveEmulatorExtra.Ld => ldPid is > 0 && !string.IsNullOrWhiteSpace(ldDir),
+            ActiveEmulatorExtra.Mumu => !string.IsNullOrWhiteSpace(mumuDir),
+            ActiveEmulatorExtra.Avd => true,
+            ActiveEmulatorExtra.ModAvd => !string.IsNullOrWhiteSpace(modAvdDir),
+            ActiveEmulatorExtra.Androws => true,
+            _ => false,
+        };
 
+        var effectiveExtra = extrasConfigured ? activeExtra : ActiveEmulatorExtra.None;
+        var maskConfig = ToMaskConnectionConfig(snapshot, effectiveExtra);
+        var input = NativeMaaSession.ResolveInputMethodMask(maskConfig);
         var screencap = NativeMaaSession.ResolveScreencapMethodMask(maskConfig, extrasConfigured);
         var extraConfigJson = NativeMaaSession.BuildAdbExtraConfigJson(
-            ldExtrasEnabled: snapshot.LdExtrasEnabled,
+            ldExtrasEnabled: effectiveExtra == ActiveEmulatorExtra.Ld,
             ldInstallDir: ldDir,
             ldPid: ldPid,
             ldIndex: ldIndex,
-            mumuExtrasEnabled: snapshot.MumuExtrasEnabled,
+            mumuExtrasEnabled: effectiveExtra == ActiveEmulatorExtra.Mumu,
             mumuInstallDir: mumuDir,
             mumuIndex: mumuIdx,
-            avdExtrasEnabled: snapshot.AvdExtrasEnabled,
-            modAvdExtrasEnabled: snapshot.ModAvdExtrasEnabled,
+            avdExtrasEnabled: effectiveExtra == ActiveEmulatorExtra.Avd,
+            modAvdExtrasEnabled: effectiveExtra == ActiveEmulatorExtra.ModAvd,
             modAvdInstallDir: modAvdDir,
-            androwsExtrasEnabled: snapshot.AndrowsExtrasEnabled);
+            androwsExtrasEnabled: effectiveExtra == ActiveEmulatorExtra.Androws);
 
         var timeout = snapshot.Timeout is { } explicitTimeout && explicitTimeout > TimeSpan.Zero
             ? explicitTimeout
@@ -262,16 +293,18 @@ public sealed class MaaConnectOptionsBuilder : IMaaConnectOptionsBuilder
             ResolvedLdPid: ldPid,
             ResolvedMumuInstallDir: mumuDir,
             ResolvedMumuIndex: mumuIdx,
-            ResolvedModAvdInstallDir: modAvdDir);
+            ResolvedModAvdInstallDir: modAvdDir,
+            ActiveExtra: activeExtra);
     }
 
-    private static ConnectionConfig ToMaskConnectionConfig(DeviceConnectionSnapshot snapshot) => new()
+    private static ConnectionConfig ToMaskConnectionConfig(DeviceConnectionSnapshot snapshot, ActiveEmulatorExtra activeExtra) => new()
     {
-        LdExtrasEnabled = snapshot.LdExtrasEnabled,
-        MumuExtrasEnabled = snapshot.MumuExtrasEnabled,
-        AvdExtrasEnabled = snapshot.AvdExtrasEnabled,
-        ModAvdExtrasEnabled = snapshot.ModAvdExtrasEnabled,
-        AndrowsExtrasEnabled = snapshot.AndrowsExtrasEnabled,
+        PresetName = snapshot.PresetName,
+        LdExtrasEnabled = activeExtra == ActiveEmulatorExtra.Ld,
+        MumuExtrasEnabled = activeExtra == ActiveEmulatorExtra.Mumu,
+        AvdExtrasEnabled = activeExtra == ActiveEmulatorExtra.Avd,
+        ModAvdExtrasEnabled = activeExtra == ActiveEmulatorExtra.ModAvd,
+        AndrowsExtrasEnabled = activeExtra == ActiveEmulatorExtra.Androws,
         TouchMode = string.IsNullOrWhiteSpace(snapshot.TouchMode) ? "Auto" : snapshot.TouchMode.Trim(),
         ScreencapMethod = snapshot.ScreencapMethod,
         InputMethod = snapshot.InputMethod,

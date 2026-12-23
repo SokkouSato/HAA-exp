@@ -17,6 +17,8 @@ public static class RunnerTests
         public bool IsAgentConnected { get; private set; }
         public string RunId { get; set; } = "";
         public MaaConnectOptions? LastConnectOptions { get; private set; }
+        public List<MaaConnectOptions> ConnectAttempts { get; } = [];
+        public Func<MaaConnectOptions, CancellationToken, Task<bool>>? OnConnectController { get; set; }
         public List<(string Entry, string OverrideJson)> ExecutedTasks { get; } = [];
         public Func<string, CancellationToken, Task<MaaTaskRunResult>>? OnRunTask { get; set; }
         public bool StopRequested { get; private set; }
@@ -33,11 +35,18 @@ public static class RunnerTests
         public Task<bool> LoadResourcesAsync(IReadOnlyList<string> bundlePaths, CancellationToken ct = default)
             => Task.FromResult(bundlePaths.Count > 0);
 
-        public Task<bool> ConnectControllerAsync(MaaConnectOptions options, CancellationToken ct = default)
+        public async Task<bool> ConnectControllerAsync(MaaConnectOptions options, CancellationToken ct = default)
         {
             LastConnectOptions = options;
+            ConnectAttempts.Add(options);
+            if (OnConnectController is not null)
+            {
+                var ok = await OnConnectController(options, ct).ConfigureAwait(false);
+                IsConnected = ok;
+                return ok;
+            }
             IsConnected = true;
-            return Task.FromResult(true);
+            return true;
         }
 
         public string PrepareAgentClient(bool useTcp = true, string? preferredIdentifier = null, int timeoutMs = 20000)
@@ -930,6 +939,105 @@ public static class RunnerTests
             }
 
             Console.WriteLine("    [Metric P1-2/Core-LateWake] lateWakeHit=1 beyondWindow=0 midnightWrapHit=1 unifiedDup=0 disabledSlot=0 allDisabled=0");
+        });
+
+        runner.AddAsync("Runner.LaunchEmulatorOnConnectFail_RebuildsOptionsAndResolvesLiveLdPidOnRetry", async () =>
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), $"haa-runner-ldretry-{Guid.NewGuid():N}");
+            try
+            {
+                var pyDir = Path.Combine(tempRoot, "runtime", "python");
+                var agentDir = Path.Combine(tempRoot, "agent");
+                var resDir = Path.Combine(tempRoot, "assets", "resource", "base");
+                Directory.CreateDirectory(pyDir);
+                Directory.CreateDirectory(agentDir);
+                Directory.CreateDirectory(resDir);
+                File.WriteAllText(Path.Combine(pyDir, "python.exe"), "");
+                File.WriteAllText(Path.Combine(agentDir, "main.py"), "");
+
+                var testDoc = doc with
+                {
+                    Resources = [new InterfaceResourceConfig("TestRes", "TestRes", "", [resDir], [])],
+                    Agent = new InterfaceAgentConfig("python", ["agent/main.py"], ""),
+                };
+
+                var emulatorLaunched = false;
+                var preLaunchResolveCalls = 0;
+                var postLaunchResolveCalls = 0;
+                var builder = new MaaConnectOptionsBuilder(
+                    ensureTcpConnectedAsync: (_, _, _) => Task.FromResult(true),
+                    resolveLdPlayerPidAsync: (_, _, _, _) =>
+                    {
+                        if (emulatorLaunched)
+                        {
+                            postLaunchResolveCalls++;
+                            return Task.FromResult<(string?, int?)>((@"D:\LDPlayer9", 9123));
+                        }
+                        preLaunchResolveCalls++;
+                        return Task.FromResult<(string?, int?)>((@"D:\LDPlayer9", null));
+                    },
+                    resolveMuMuInstallDir: (_, _, _) => null);
+
+                var session = new FakeMaaSession();
+                session.OnConnectController = (_, _) => Task.FromResult(emulatorLaunched);
+
+                var taskRunner = new TaskRunner(
+                    tempRoot,
+                    new FakeRuntimeFactory(session),
+                    new EmulatorDiscovery(new EmptyEnv()),
+                    new FakeAgentLauncher(),
+                    new FakePostActionSystem(),
+                    launchEmulatorFunc: (_, _) =>
+                    {
+                        emulatorLaunched = true;
+                        return true;
+                    },
+                    connectOptionsBuilder: builder);
+
+                var logs = new List<HaaLogEntry>();
+                taskRunner.LogEmitted += logs.Add;
+
+                var profile = HaaProfile.CreateDefault();
+                profile.Resource = "TestRes";
+                profile.Connection.PresetName = "雷电模拟器";
+                profile.Connection.AdbPath = @"D:\LDPlayer9\adb.exe";
+                profile.Connection.Address = "emulator-5554";
+                profile.Connection.EmulatorPath = @"D:\LDPlayer9\dnplayer.exe";
+                profile.Connection.LdExtrasEnabled = true;
+                profile.Connection.LdInstallDir = @"D:\LDPlayer9";
+                profile.Connection.LdIndex = 0;
+                profile.Connection.ScreencapMethod = MaaAdbScreencapMethods.Encode;
+                profile.Connection.RestartAdbServerOnFail = false;
+                profile.Connection.LaunchEmulatorOnConnectFail = true;
+                profile.Connection.EmulatorLaunchWaitSeconds = 5;
+                profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var outcome = await taskRunner.RunAsync(profile, testDoc);
+                Assert.True(outcome.Succeeded, outcome.Summary);
+                Assert.True(emulatorLaunched, "Emulator should have been launched after initial connect failure.");
+                Assert.True(preLaunchResolveCalls >= 1, "Expected initial LDPlayer PID resolution attempt.");
+                Assert.Equal(1, postLaunchResolveCalls);
+                Assert.Equal(2, session.ConnectAttempts.Count);
+
+                // Initial attempt: LDPlayer not running yet -> no extras block and no EmulatorExtras screencap bit
+                Assert.Equal("{}", session.ConnectAttempts[0].ConfigJson);
+                Assert.Equal(MaaAdbScreencapMethods.Encode, session.ConnectAttempts[0].ScreencapMethods);
+
+                // Post-launch retry: LDPlayer PID resolved -> ld block present and EmulatorExtras screencap bit enabled
+                Assert.Contains("\"ld\"", session.ConnectAttempts[1].ConfigJson);
+                Assert.Contains("\"pid\":9123", session.ConnectAttempts[1].ConfigJson);
+                Assert.Equal(MaaAdbScreencapMethods.Encode | MaaAdbScreencapMethods.EmulatorExtras, session.ConnectAttempts[1].ScreencapMethods);
+
+                // Diagnostic logs emitted for both initial fallback and post-launch activation
+                Assert.True(logs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("未解析到运行中的雷电进程")),
+                    "Expected initial LDPlayer fallback warning log.");
+                Assert.True(logs.Any(l => l.Level == LogLevel.Info && l.Message.Contains("PID=9123")),
+                    "Expected post-launch LDPlayer activation log with resolved PID.");
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+            }
         });
     }
 
