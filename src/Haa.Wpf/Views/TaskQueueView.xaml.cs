@@ -208,4 +208,34 @@ public partial class TaskQueueView : UserControl
             btn.ContextMenu.IsOpen = true;
         }
     }
+
+    private void OnTaskListPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (DataContext is not TaskQueueViewModel vm || vm.IsRunning)
+            return;
+
+        if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0)
+            return;
+
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key != Key.Up && key != Key.Down)
+            return;
+
+        var item = (Keyboard.FocusedElement as FrameworkElement)?.DataContext as TaskItemViewModel
+                   ?? TaskListBox.SelectedItem as TaskItemViewModel
+                   ?? vm.SelectedTask;
+        if (item is null)
+            return;
+
+        if (key == Key.Up && vm.MoveTaskUpCommand.CanExecute(item))
+        {
+            vm.MoveTaskUpCommand.Execute(item);
+            e.Handled = true;
+        }
+        else if (key == Key.Down && vm.MoveTaskDownCommand.CanExecute(item))
+        {
+            vm.MoveTaskDownCommand.Execute(item);
+            e.Handled = true;
+        }
+    }
 }

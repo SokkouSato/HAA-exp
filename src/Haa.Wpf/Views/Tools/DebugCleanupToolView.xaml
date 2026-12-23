@@ -26,6 +26,7 @@
                                     FontSize="{StaticResource HaaFontBody}"
                                     Padding="10,4" />
                             <TextBlock Text="当前状态"
+                                       AutomationProperties.HeadingLevel="Level2"
                                        FontSize="{StaticResource HaaFontTitle}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource HaaTextPrimaryBrush}"
@@ -52,6 +53,7 @@
                         Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="本次清理参数"
+                                   AutomationProperties.HeadingLevel="Level2"
                                    FontSize="{StaticResource HaaFontTitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource HaaTextPrimaryBrush}"
@@ -71,6 +73,7 @@
                                        VerticalAlignment="Center" />
                             <TextBox Grid.Column="1"
                                      Text="{Binding OverrideRetentionDays, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="保留天数"
                                      Width="88"
                                      HorizontalContentAlignment="Center"
                                      Padding="6,4"
@@ -96,6 +99,7 @@
                                        VerticalAlignment="Center" />
                             <TextBox Grid.Column="1"
                                      Text="{Binding OverrideMaxImages, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="最大图片数"
                                      Width="88"
                                      HorizontalContentAlignment="Center"
                                      Padding="6,4"

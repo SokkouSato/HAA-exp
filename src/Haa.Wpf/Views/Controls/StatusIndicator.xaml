@@ -1,0 +1,43 @@
+<UserControl x:Class="Haa.Wpf.Views.Controls.StatusIndicator"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="clr-namespace:Haa.Wpf.Infrastructure"
+             x:Name="RootControl"
+             Focusable="False"
+             VerticalAlignment="Center"
+             AutomationProperties.Name="{Binding Label, ElementName=RootControl}">
+    <StackPanel Orientation="Horizontal"
+                VerticalAlignment="Center">
+        <Viewbox Width="{Binding IconSize, ElementName=RootControl}"
+                 Height="{Binding IconSize, ElementName=RootControl}"
+                 VerticalAlignment="Center"
+                 Stretch="Uniform">
+            <Canvas Width="16" Height="16">
+                <Path Data="{Binding IconGeometry, ElementName=RootControl}"
+                      Stroke="{Binding IndicatorBrush, ElementName=RootControl}"
+                      StrokeThickness="1.8"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round"
+                      infra:AccessibilityHelper.IsDecorative="True" />
+            </Canvas>
+        </Viewbox>
+        <TextBlock Text="{Binding Label, ElementName=RootControl}"
+                   Foreground="{Binding IndicatorBrush, ElementName=RootControl}"
+                   FontSize="{StaticResource HaaFontCaption}"
+                   FontWeight="SemiBold"
+                   VerticalAlignment="Center"
+                   Margin="4,0,0,0">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowLabel, ElementName=RootControl}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+    </StackPanel>
+</UserControl>

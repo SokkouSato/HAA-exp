@@ -16,6 +16,7 @@
                    Foreground="{DynamicResource HaaTextPrimaryBrush}"
                    Margin="0,0,0,8" />
         <TextBox x:Name="InputBox"
+                 AutomationProperties.LabeledBy="{Binding ElementName=PromptLabel}"
                  FontSize="{StaticResource HaaFontBody}"
                  Padding="8,6"
                  Margin="0,0,0,14" />

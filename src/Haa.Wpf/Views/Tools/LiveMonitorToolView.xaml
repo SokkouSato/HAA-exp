@@ -11,12 +11,15 @@
         </Grid.RowDefinitions>
 
         <WrapPanel Grid.Row="0" Margin="0,0,0,12" VerticalAlignment="Center">
-            <TextBlock Text="帧率"
+            <TextBlock x:Name="FpsLabel"
+                       Text="帧率"
                        FontSize="{StaticResource HaaFontBody}"
                        Foreground="{DynamicResource HaaTextSecondaryBrush}"
                        VerticalAlignment="Center"
                        Margin="0,0,6,4" />
             <TextBox Text="{Binding MonitorFpsText, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.Name="监测帧率"
+                     AutomationProperties.LabeledBy="{Binding ElementName=FpsLabel}"
                      Width="52"
                      Padding="6,4"
                      FontSize="{StaticResource HaaFontBody}"
@@ -36,6 +39,7 @@
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsMonitoring}" Value="True">
                                 <Setter Property="Background" Value="{DynamicResource HaaDangerBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource HaaOnDangerBrush}" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -96,6 +100,7 @@
                 BorderThickness="1"
                 CornerRadius="8">
             <Image Source="{Binding CapturedImage}"
+                   AutomationProperties.Name="{Binding CurrentTargetSummary, StringFormat=实时监测画面：{0}, FallbackValue=实时监测画面}"
                    Stretch="Uniform"
                    RenderOptions.BitmapScalingMode="HighQuality"
                    Margin="10" />

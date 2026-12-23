@@ -526,11 +526,15 @@ testRunner.Add("HelpBadge.BuildsTooltipContentDirectly", () =>
 
             var badge = new Haa.Wpf.Views.Controls.HelpBadge { HelpText = "测试问号提示文本" };
             Assert.True(badge.HasHelpText);
-            var tip = badge.ToolTip as System.Windows.Controls.ToolTip;
-            Assert.NotNull(tip);
-            var tb = tip!.Content as System.Windows.Controls.TextBlock;
-            Assert.NotNull(tb);
-            Assert.Equal("测试问号提示文本", tb!.Text);
+            Assert.True(badge.TriggerButton.Focusable);
+            Assert.True(badge.TriggerButton.MinWidth >= 24.0);
+            Assert.True(badge.TriggerButton.MinHeight >= 24.0);
+            Assert.Equal("测试问号提示文本", badge.PopupText);
+
+            badge.IsPopupOpen = true;
+            Assert.True(badge.IsPopupOpen);
+            badge.DismissPopup();
+            Assert.False(badge.IsPopupOpen);
         }
         catch (Exception ex) { staEx = ex; }
     });
@@ -4033,7 +4037,7 @@ UiPreferenceRoutingTests.Register(testRunner, interfaceDoc);
 StartupAndTrayFallbackTests.Register(testRunner, repoRoot, interfaceDoc);
 ConnectionOptionsUnificationTests.Register(testRunner, repoRoot, interfaceDoc);
 RunLogVirtualizationTests.Register(testRunner, repoRoot, interfaceDoc);
-AccessibilityBehaviorTests.Register(testRunner, interfaceDoc);
+AccessibilityBehaviorTests.Register(testRunner, repoRoot, interfaceDoc);
 
 testRunner.Add("PostAction.IsDoNothing_FalseClickNotifiesAndStaysTrue", () =>
 {

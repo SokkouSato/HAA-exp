@@ -178,8 +178,13 @@ public partial class MainWindow : HandyControl.Controls.Window
             isError ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
         ToastMessageText.Text = text;
         ToastTimeText.Text = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss");
-        ToastIconFrame.BorderBrush = TryFindResource(isError ? "HaaDangerBrush" : "HaaAccentBrush") as Brush
-                                     ?? (isError ? Brushes.Crimson : Brushes.DarkOrange);
+        var statusBrush = TryFindResource(isError ? "HaaDangerTextBrush" : "HaaAccentTextBrush") as Brush
+                          ?? (isError ? Brushes.Crimson : Brushes.DarkOrange);
+        ToastIconFrame.BorderBrush = TryFindResource(isError ? "HaaDangerBrush" : "HaaAccentBorderBrush") as Brush
+                                     ?? statusBrush;
+        ToastStatusIndicator.IconGeometry = TryFindResource(isError ? "StatusFailedGeometry" : "StatusInfoGeometry") as Geometry;
+        ToastStatusIndicator.Label = isError ? "错误" : "提示";
+        ToastStatusIndicator.IndicatorBrush = statusBrush;
         ToastHost.Visibility = Visibility.Visible;
         TransitionHelper.AnimateEntrance(ToastHost, offsetY: 0, offsetX: 16);
 

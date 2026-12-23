@@ -232,10 +232,10 @@ public sealed class TaskStateToBrushConverter : IValueConverter
 public sealed class LogLevelToBrushConverter : IValueConverter
 {
     private static readonly Brush InfoFallback = CreateFrozen("#1F2329");
-    private static readonly Brush DebugFallback = CreateFrozen("#787878");
-    private static readonly Brush SuccessFallback = CreateFrozen("#1E8E3E");
-    private static readonly Brush WarnFallback = CreateFrozen("#B26A00");
-    private static readonly Brush ErrorFallback = CreateFrozen("#D93025");
+    private static readonly Brush DebugFallback = CreateFrozen("#666B73");
+    private static readonly Brush SuccessFallback = CreateFrozen("#167934");
+    private static readonly Brush WarnFallback = CreateFrozen("#995800");
+    private static readonly Brush ErrorFallback = CreateFrozen("#C5221F");
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
@@ -264,4 +264,137 @@ public sealed class LogLevelToBrushConverter : IValueConverter
         brush.Freeze();
         return brush;
     }
+}
+
+public sealed class TaskStateToGeometryConverter : IValueConverter
+{
+    public static readonly Geometry RunningFallback = ParseFrozen("M 4,2.5 L 13,8 L 4,13.5 Z");
+    public static readonly Geometry SucceededFallback = ParseFrozen("M 2.5,8.5 L 6.2,12.2 L 13.5,4.2");
+    public static readonly Geometry FailedFallback = ParseFrozen("M 3.5,3.5 L 12.5,12.5 M 12.5,3.5 L 3.5,12.5");
+    public static readonly Geometry StoppedFallback = ParseFrozen("M 4,4 H 12 V 12 H 4 Z");
+    public static readonly Geometry SkippedFallback = ParseFrozen("M 3,8 H 13");
+    public static readonly Geometry PendingFallback = ParseFrozen("M 8,3 A 5,5 0 1 1 7.99,3 Z");
+
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not TaskRunState state)
+            return Resolve("StatusInfoGeometry", PendingFallback);
+
+        return state switch
+        {
+            TaskRunState.Running => Resolve("StatusRunningGeometry", RunningFallback),
+            TaskRunState.Succeeded => Resolve("StatusSucceededGeometry", SucceededFallback),
+            TaskRunState.Failed => Resolve("StatusFailedGeometry", FailedFallback),
+            TaskRunState.Stopped => Resolve("StatusStoppedGeometry", StoppedFallback),
+            TaskRunState.Skipped => Resolve("StatusSkippedGeometry", SkippedFallback),
+            _ => Resolve("StatusInfoGeometry", PendingFallback)
+        };
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => Binding.DoNothing;
+
+    private static Geometry Resolve(string key, Geometry fallback)
+        => Application.Current?.TryFindResource(key) as Geometry ?? fallback;
+
+    private static Geometry ParseFrozen(string data)
+    {
+        var g = Geometry.Parse(data);
+        g.Freeze();
+        return g;
+    }
+}
+
+public sealed class TaskStateToLabelConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return value is TaskRunState state
+            ? state switch
+            {
+                TaskRunState.Running => "运行中",
+                TaskRunState.Succeeded => "已完成",
+                TaskRunState.Failed => "失败",
+                TaskRunState.Stopped => "已停止",
+                TaskRunState.Skipped => "已跳过",
+                _ => "等待中"
+            }
+            : "等待中";
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => Binding.DoNothing;
+}
+
+public sealed class LogLevelToGeometryConverter : IValueConverter
+{
+    public static readonly Geometry InfoFallback = ParseFrozen("M 8,2.5 A 5.5,5.5 0 1 1 7.99,2.5 Z M 8,7.2 V 11.2 M 8,4.8 V 5.6");
+    public static readonly Geometry DebugFallback = ParseFrozen("M 4,5.5 L 6.5,8 L 4,10.5 M 8,10.5 H 12");
+    public static readonly Geometry SuccessFallback = ParseFrozen("M 2.5,8.5 L 6.2,12.2 L 13.5,4.2");
+    public static readonly Geometry WarningFallback = ParseFrozen("M 8,2.5 L 14,13 H 2 Z M 8,6.5 V 9.5 M 8,11 V 11.8");
+    public static readonly Geometry ErrorFallback = ParseFrozen("M 3.5,3.5 L 12.5,12.5 M 12.5,3.5 L 3.5,12.5");
+
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not LogLevel level)
+            return Resolve("StatusInfoGeometry", InfoFallback);
+
+        return level switch
+        {
+            LogLevel.Debug => Resolve("StatusSkippedGeometry", DebugFallback),
+            LogLevel.Success => Resolve("StatusSucceededGeometry", SuccessFallback),
+            LogLevel.Warning => Resolve("StatusWarningGeometry", WarningFallback),
+            LogLevel.Error => Resolve("StatusFailedGeometry", ErrorFallback),
+            _ => Resolve("StatusInfoGeometry", InfoFallback)
+        };
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => Binding.DoNothing;
+
+    private static Geometry Resolve(string key, Geometry fallback)
+        => Application.Current?.TryFindResource(key) as Geometry ?? fallback;
+
+    private static Geometry ParseFrozen(string data)
+    {
+        var g = Geometry.Parse(data);
+        g.Freeze();
+        return g;
+    }
+}
+
+public sealed class LogLevelToLabelConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return value is LogLevel level
+            ? level switch
+            {
+                LogLevel.Debug => "调试",
+                LogLevel.Success => "成功",
+                LogLevel.Warning => "警告",
+                LogLevel.Error => "错误",
+                _ => "信息"
+            }
+            : "信息";
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => Binding.DoNothing;
+}
+
+public sealed class EqualsIgnoreCaseConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (values is not { Length: >= 2 })
+            return false;
+
+        var left = values[0]?.ToString()?.Trim();
+        var right = values[1]?.ToString()?.Trim();
+        return !string.IsNullOrEmpty(left) && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
 }
