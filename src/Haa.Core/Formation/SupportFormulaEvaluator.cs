@@ -20,6 +20,9 @@ public sealed record FormulaEvalResult(
 /// </summary>
 public static class SupportFormulaEvaluator
 {
+    public const int MaxExpressionLength = 4096;
+    public const int MaxRecursionDepth = 64;
+
     public const string VariableLegend =
         "HP(生命) / ATK(攻击) / LV(等级) / SKL(技能) / SA(神器) / ARLV(AR等级) / SHP(种子HP) / SATK(种子ATK) / SLV(种子等级) / SSKL(种子技能) / FRD(战友1或0)";
 
@@ -73,6 +76,8 @@ public static class SupportFormulaEvaluator
         var expr = (expression ?? "").Trim();
         if (string.IsNullOrEmpty(expr))
             return new FormulaEvalResult(false, 0, "公式不能为空", new HashSet<string>());
+        if (expr.Length > MaxExpressionLength)
+            return new FormulaEvalResult(false, 0, $"公式长度超过上限（最多 {MaxExpressionLength} 个字符）", new HashSet<string>());
 
         var values = stats ?? SampleStats;
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -97,12 +102,20 @@ public static class SupportFormulaEvaluator
         private readonly IReadOnlyDictionary<string, double> _values;
         private readonly HashSet<string> _used;
         private int _pos;
+        private int _depth;
 
         public Parser(string s, IReadOnlyDictionary<string, double> values, HashSet<string> used)
         {
             _s = s;
             _values = values;
             _used = used;
+        }
+
+        private void EnterDepth()
+        {
+            _depth++;
+            if (_depth > MaxRecursionDepth)
+                throw new FormatException($"公式嵌套层级超过上限（最多 {MaxRecursionDepth} 层）");
         }
 
         public void EnsureEnd()
@@ -114,15 +127,23 @@ public static class SupportFormulaEvaluator
 
         public double ParseExpression()
         {
-            var left = ParseTerm();
-            while (true)
+            EnterDepth();
+            try
             {
-                SkipWs();
-                if (Match('+')) left += ParseTerm();
-                else if (Match('-')) left -= ParseTerm();
-                else break;
+                var left = ParseTerm();
+                while (true)
+                {
+                    SkipWs();
+                    if (Match('+')) left += ParseTerm();
+                    else if (Match('-')) left -= ParseTerm();
+                    else break;
+                }
+                return left;
             }
-            return left;
+            finally
+            {
+                _depth--;
+            }
         }
 
         private double ParseTerm()
@@ -162,10 +183,36 @@ public static class SupportFormulaEvaluator
 
         private double ParseUnary()
         {
-            SkipWs();
-            if (Match('+')) return ParseUnary();
-            if (Match('-')) return -ParseUnary();
-            return ParsePrimary();
+            int unaryCount = 0;
+            bool negate = false;
+            try
+            {
+                while (true)
+                {
+                    SkipWs();
+                    if (Match('+'))
+                    {
+                        EnterDepth();
+                        unaryCount++;
+                    }
+                    else if (Match('-'))
+                    {
+                        EnterDepth();
+                        unaryCount++;
+                        negate = !negate;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+                var value = ParsePrimary();
+                return negate ? -value : value;
+            }
+            finally
+            {
+                _depth -= unaryCount;
+            }
         }
 
         private double ParsePrimary()

@@ -292,7 +292,10 @@ public sealed class UpdateService
         }
 
         shouldDispose = true;
-        var handler = new HttpClientHandler();
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false
+        };
         var proxyText = (httpProxy ?? "").Trim();
         if (!string.IsNullOrEmpty(proxyText))
         {
@@ -402,8 +405,9 @@ public sealed class UpdateService
         string? httpProxy)
     {
         var normalizedChannel = NormalizeChannel(channel);
-        var rawJson = await FetchStringWithRoundCacheAsync(effectiveFeed, httpProxy, roundCache, ct);
-        var manifest = await ParseSoftwareManifestAsync(rawJson, normalizedChannel, httpProxy, roundCache, ct);
+        var allowLocalFile = ClassifyFeedOriginAllowLocalFile(effectiveFeed);
+        var rawJson = await FetchStringWithRoundCacheAsync(effectiveFeed, httpProxy, roundCache, ct, allowLocalFile);
+        var manifest = await ParseSoftwareManifestAsync(rawJson, normalizedChannel, httpProxy, roundCache, ct, allowLocalFile);
 
         if (manifest is null)
             return new UpdateCheckResult(false, _currentVersion, _currentVersion, normalizedChannel, null, "", "未找到匹配当前通道的软件发布版本。");
@@ -464,8 +468,9 @@ public sealed class UpdateService
         string? httpProxy)
     {
         var normalizedChannel = NormalizeChannel(channel);
-        var rawJson = await FetchStringWithRoundCacheAsync(effectiveFeed, httpProxy, roundCache, ct);
-        var manifest = await ParseResourceManifestAsync(rawJson, normalizedChannel, httpProxy, roundCache, ct);
+        var allowLocalFile = ClassifyFeedOriginAllowLocalFile(effectiveFeed);
+        var rawJson = await FetchStringWithRoundCacheAsync(effectiveFeed, httpProxy, roundCache, ct, allowLocalFile);
+        var manifest = await ParseResourceManifestAsync(rawJson, normalizedChannel, httpProxy, roundCache, ct, allowLocalFile);
 
         if (manifest is null)
             return new UpdateCheckResult(false, currentResourceVersion, currentResourceVersion, normalizedChannel, null, "", "当前发布源暂无独立资源更新包。");
@@ -506,7 +511,8 @@ public sealed class UpdateService
         string channel,
         string? httpProxy,
         CheckRoundCache? roundCache,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowLocalFile)
     {
         using var doc = JsonDocument.Parse(rawJson);
         if (doc.RootElement.ValueKind == JsonValueKind.Array ||
@@ -528,7 +534,7 @@ public sealed class UpdateService
                     ? ExtractResourceVersionFromAssetName(resItemInRelease.Name, rel.TagName)
                     : "";
 
-                var checksumResult = await FetchChecksumsAsync(rel.ChecksumUrl, httpProxy, roundCache, ct);
+                var checksumResult = await FetchChecksumsAsync(rel.ChecksumUrl, httpProxy, roundCache, ct, allowLocalFile);
                 var assets = new List<UpdateAsset>(softItems.Count);
                 foreach (var a in softItems)
                 {
@@ -581,7 +587,8 @@ public sealed class UpdateService
         string channel,
         string? httpProxy,
         CheckRoundCache? roundCache,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowLocalFile)
     {
         using var doc = JsonDocument.Parse(rawJson);
         if (doc.RootElement.ValueKind == JsonValueKind.Array ||
@@ -596,7 +603,7 @@ public sealed class UpdateService
                     .ToList();
                 if (resAssets.Count == 0) continue;
 
-                var checksumResult = await FetchChecksumsAsync(rel.ChecksumUrl, httpProxy, roundCache, ct);
+                var checksumResult = await FetchChecksumsAsync(rel.ChecksumUrl, httpProxy, roundCache, ct, allowLocalFile);
                 var chosen = resAssets[0];
                 checksumResult.Checksums.TryGetValue(chosen.Name, out var sha);
                 var resVer = ExtractResourceVersionFromAssetName(chosen.Name, rel.TagName);
@@ -639,32 +646,45 @@ public sealed class UpdateService
         private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _rawFetches = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, Lazy<Task<ChecksumManifestResult>>> _checksumFetches = new(StringComparer.OrdinalIgnoreCase);
 
-        public Task<string> GetOrFetchRawAsync(string url, Func<string, Task<string>> factory)
+        public Task<string> GetOrFetchRawAsync(string url, bool allowLocalFile, Func<string, Task<string>> factory)
         {
-            var key = NormalizeCacheKey(url);
+            var key = NormalizeCacheKey(url, allowLocalFile);
             var lazy = _rawFetches.GetOrAdd(
                 key,
                 _ => new Lazy<Task<string>>(() => factory(url), LazyThreadSafetyMode.ExecutionAndPublication));
             return lazy.Value;
         }
 
-        public Task<ChecksumManifestResult> GetOrFetchChecksumsAsync(string url, Func<string, Task<ChecksumManifestResult>> factory)
+        public Task<ChecksumManifestResult> GetOrFetchChecksumsAsync(string url, bool allowLocalFile, Func<string, Task<ChecksumManifestResult>> factory)
         {
-            var key = NormalizeCacheKey(url);
+            var key = NormalizeCacheKey(url, allowLocalFile);
             var lazy = _checksumFetches.GetOrAdd(
                 key,
                 _ => new Lazy<Task<ChecksumManifestResult>>(() => factory(url), LazyThreadSafetyMode.ExecutionAndPublication));
             return lazy.Value;
         }
 
-        private static string NormalizeCacheKey(string url)
+        private static string NormalizeCacheKey(string url, bool allowLocalFile)
         {
+            var scope = allowLocalFile ? "local|" : "https|";
             var trimmed = url.Trim();
-            if (File.Exists(trimmed))
-                return Path.GetFullPath(trimmed);
+            if (IsUncPathOrPrefix(trimmed))
+                return scope + trimmed;
+
             if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
-                return uri.AbsoluteUri;
-            return trimmed;
+            {
+                if (uri.IsUnc)
+                    return scope + uri.AbsoluteUri;
+                if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+                    return scope + uri.AbsoluteUri;
+                if (uri.IsFile)
+                    return scope + Path.GetFullPath(uri.LocalPath);
+                return scope + uri.AbsoluteUri;
+            }
+
+            if (allowLocalFile && File.Exists(trimmed))
+                return scope + Path.GetFullPath(trimmed);
+            return scope + trimmed;
         }
     }
 
@@ -672,18 +692,20 @@ public sealed class UpdateService
         string feedUrl,
         string? httpProxy,
         CheckRoundCache? roundCache,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowLocalFile)
     {
         if (roundCache is null)
-            return FetchStringAsync(feedUrl, httpProxy, ct);
-        return roundCache.GetOrFetchRawAsync(feedUrl, url => FetchStringAsync(url, httpProxy, ct));
+            return FetchStringAsync(feedUrl, httpProxy, ct, allowLocalFile);
+        return roundCache.GetOrFetchRawAsync(feedUrl, allowLocalFile, url => FetchStringAsync(url, httpProxy, ct, allowLocalFile));
     }
 
     private Task<ChecksumManifestResult> FetchChecksumsAsync(
         string? url,
         string? httpProxy,
         CheckRoundCache? roundCache,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowLocalFile)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -694,17 +716,17 @@ public sealed class UpdateService
         }
 
         if (roundCache is null)
-            return FetchChecksumsUncachedAsync(url, httpProxy, ct);
+            return FetchChecksumsUncachedAsync(url, httpProxy, ct, allowLocalFile);
 
-        return roundCache.GetOrFetchChecksumsAsync(url, u => FetchChecksumsUncachedAsync(u, httpProxy, ct));
+        return roundCache.GetOrFetchChecksumsAsync(url, allowLocalFile, u => FetchChecksumsUncachedAsync(u, httpProxy, ct, allowLocalFile));
     }
 
-    private async Task<ChecksumManifestResult> FetchChecksumsUncachedAsync(string url, string? httpProxy, CancellationToken ct)
+    private async Task<ChecksumManifestResult> FetchChecksumsUncachedAsync(string url, string? httpProxy, CancellationToken ct, bool allowLocalFile)
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var text = await FetchStringAsync(url, httpProxy, ct);
+            var text = await FetchStringAsync(url, httpProxy, ct, allowLocalFile);
             foreach (var rawLine in text.Split('\n'))
             {
                 var parts = rawLine.Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
@@ -897,9 +919,9 @@ public sealed class UpdateService
             ? targetVersion
             : null;
 
-        var resolvedUri = ResolveAssetUri(feedUrl, asset.Url);
-        if (resolvedUri.Scheme is not ("https" or "file"))
-            throw new InvalidOperationException($"仅允许 https 或 file 协议下载更新包：{resolvedUri.Scheme}");
+        var allowLocalFile = ClassifyFeedOriginAllowLocalFile(feedUrl);
+        var resolvedUri = ResolveAssetUri(feedUrl, asset.Url, allowLocalFile);
+        ValidateResolvedAssetUri(resolvedUri, allowLocalFile);
 
         var packagesDir = Path.Combine(_rootDirectory, "update", "packages");
         Directory.CreateDirectory(packagesDir);
@@ -935,7 +957,7 @@ public sealed class UpdateService
             var http = CreateHttpClient(httpProxy, out var disposeClient);
             try
             {
-                using var resp = await http.GetAsync(resolvedUri, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var resp = await SendGetWithHttpsRedirectsAsync(http, resolvedUri, HttpCompletionOption.ResponseHeadersRead, ct);
                 resp.EnsureSuccessStatusCode();
                 var total = resp.Content.Headers.ContentLength ?? asset.Size;
                 await using var src = await resp.Content.ReadAsStreamAsync(ct);
@@ -1327,41 +1349,242 @@ public sealed class UpdateService
             throw new InvalidOperationException($"拒绝使用符号链接或目录联接：{path}");
     }
 
-    private async Task<string> FetchStringAsync(string feedUrl, string? httpProxy, CancellationToken ct)
+    private const int MaxHttpsRedirects = 5;
+
+    private static bool IsUncPathOrPrefix(string? value)
     {
-        if (File.Exists(feedUrl))
-            return await File.ReadAllTextAsync(feedUrl, ct);
+        var trimmed = (value ?? "").Trim();
+        return trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
+               trimmed.StartsWith("//", StringComparison.Ordinal) ||
+               trimmed.StartsWith(@"\/", StringComparison.Ordinal) ||
+               trimmed.StartsWith(@"/\", StringComparison.Ordinal);
+    }
 
-        var uri = new Uri(feedUrl);
-        if (uri.IsFile)
-            return await File.ReadAllTextAsync(uri.LocalPath, ct);
-        if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"更新源仅支持 https 或本地文件：{uri.Scheme}");
+    /// <summary>
+    /// Classifies the originating feed URL/path and returns true only for a local non-UNC file/directory path.
+    /// Returns false for https:// feeds. Rejects UNC paths and unsupported schemes.
+    /// </summary>
+    private static bool ClassifyFeedOriginAllowLocalFile(string feedUrl)
+    {
+        var trimmed = (feedUrl ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            throw new InvalidOperationException("更新源地址不能为空。");
 
-        var http = CreateHttpClient(httpProxy, out var disposeClient);
-        try
+        if (IsUncPathOrPrefix(trimmed))
+            throw new InvalidOperationException($"拒绝使用 UNC 路径作为更新源：{trimmed}");
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
         {
-            return await http.GetStringAsync(uri, ct);
+            if (uri.IsUnc || (uri.IsFile && IsUncPathOrPrefix(uri.LocalPath)))
+                throw new InvalidOperationException($"拒绝使用 UNC 路径作为更新源：{trimmed}");
+
+            if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (uri.IsFile)
+                return true;
+
+            throw new InvalidOperationException($"更新源仅支持 https 或本地非 UNC 文件：{uri.Scheme}");
         }
-        finally
+
+        // Relative local non-UNC path
+        return true;
+    }
+
+    private static void ValidateHttpsUri(Uri uri)
+    {
+        if (uri.IsUnc || (uri.IsFile && IsUncPathOrPrefix(uri.LocalPath)))
+            throw new InvalidOperationException($"拒绝访问 UNC 路径：{uri}");
+
+        if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"仅允许 https 协议请求或重定向：{uri.Scheme}");
+    }
+
+    private static void ValidateResolvedAssetUri(Uri uri, bool allowLocalFile)
+    {
+        if (uri.IsUnc || (uri.IsFile && IsUncPathOrPrefix(uri.LocalPath)))
+            throw new InvalidOperationException($"拒绝使用 UNC 路径下载更新包：{uri}");
+
+        if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (allowLocalFile && uri.IsFile)
+            return;
+
+        throw new InvalidOperationException(
+            allowLocalFile
+                ? $"仅允许 https 或本地非 UNC 文件下载更新包：{uri.Scheme}"
+                : $"HTTPS 更新源仅允许使用 https 协议下载更新包：{uri.Scheme}");
+    }
+
+    private static bool IsRedirectStatusCode(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
+
+    private static async Task<HttpResponseMessage> SendGetWithHttpsRedirectsAsync(
+        HttpClient http,
+        Uri initialUri,
+        HttpCompletionOption completionOption,
+        CancellationToken ct)
+    {
+        var currentUri = initialUri;
+        ValidateHttpsUri(currentUri);
+
+        for (int redirectCount = 0; ; redirectCount++)
         {
-            if (disposeClient) http.Dispose();
+            var response = await http.GetAsync(currentUri, completionOption, ct);
+            if (!IsRedirectStatusCode(response.StatusCode))
+                return response;
+
+            var statusCode = response.StatusCode;
+            var location = response.Headers.Location;
+            var rawLocation = location is not null
+                ? (location.IsAbsoluteUri ? location.AbsoluteUri : location.OriginalString)
+                : (response.Headers.TryGetValues("Location", out var values) ? values.FirstOrDefault() : null);
+
+            response.Dispose();
+
+            if (redirectCount >= MaxHttpsRedirects)
+                throw new InvalidOperationException($"HTTPS 重定向次数超过上限（{MaxHttpsRedirects}）。");
+
+            if (string.IsNullOrWhiteSpace(rawLocation))
+                throw new InvalidOperationException($"重定向响应（{(int)statusCode}）缺少 Location 头。");
+
+            var trimmedLocation = rawLocation.Trim();
+            if (IsUncPathOrPrefix(trimmedLocation))
+                throw new InvalidOperationException($"拒绝重定向到 UNC 路径：{trimmedLocation}");
+
+            Uri nextUri;
+            if (location is not null && !location.IsAbsoluteUri)
+            {
+                if (!Uri.TryCreate(currentUri, location, out nextUri!))
+                    throw new InvalidOperationException($"无法解析重定向目标地址：{trimmedLocation}");
+            }
+            else if (Uri.TryCreate(trimmedLocation, UriKind.Absolute, out var absNext) &&
+                     !(trimmedLocation.StartsWith('/') && !trimmedLocation.StartsWith("//", StringComparison.Ordinal)))
+            {
+                nextUri = absNext;
+            }
+            else if (!Uri.TryCreate(currentUri, trimmedLocation, out nextUri!))
+            {
+                throw new InvalidOperationException($"无法解析重定向目标地址：{trimmedLocation}");
+            }
+
+            ValidateHttpsUri(nextUri);
+            currentUri = nextUri;
         }
     }
 
-    private static Uri ResolveAssetUri(string feedUrl, string assetUrl)
+    private async Task<string> FetchStringAsync(string feedUrl, string? httpProxy, CancellationToken ct, bool allowLocalFile)
     {
-        if (Uri.TryCreate(assetUrl, UriKind.Absolute, out var abs))
-            return abs;
+        var trimmed = (feedUrl ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            throw new InvalidOperationException("更新源地址不能为空。");
 
-        if (File.Exists(feedUrl))
+        if (IsUncPathOrPrefix(trimmed))
+            throw new InvalidOperationException($"拒绝访问 UNC 路径：{trimmed}");
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
         {
-            var baseDir = Path.GetDirectoryName(Path.GetFullPath(feedUrl))!;
-            return new Uri(Path.GetFullPath(Path.Combine(baseDir, assetUrl)));
+            if (uri.IsUnc || (uri.IsFile && IsUncPathOrPrefix(uri.LocalPath)))
+                throw new InvalidOperationException($"拒绝访问 UNC 路径：{trimmed}");
+
+            if (uri.IsFile)
+            {
+                if (!allowLocalFile)
+                    throw new InvalidOperationException($"HTTPS 更新源不允许读取本地文件：{trimmed}");
+
+                return await File.ReadAllTextAsync(uri.LocalPath, ct);
+            }
+
+            if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"更新源仅支持 https{(allowLocalFile ? " 或本地非 UNC 文件" : "")}：{uri.Scheme}");
+
+            var http = CreateHttpClient(httpProxy, out var disposeClient);
+            try
+            {
+                using var resp = await SendGetWithHttpsRedirectsAsync(http, uri, HttpCompletionOption.ResponseContentRead, ct);
+                resp.EnsureSuccessStatusCode();
+                return await resp.Content.ReadAsStringAsync(ct);
+            }
+            finally
+            {
+                if (disposeClient) http.Dispose();
+            }
         }
 
-        var baseUri = new Uri(feedUrl);
-        return new Uri(baseUri, assetUrl);
+        if (!allowLocalFile)
+            throw new InvalidOperationException($"HTTPS 更新源仅允许 https 绝对地址：{trimmed}");
+
+        if (File.Exists(trimmed))
+            return await File.ReadAllTextAsync(trimmed, ct);
+
+        throw new InvalidOperationException($"无效的更新源地址或本地文件不存在：{trimmed}");
+    }
+
+    private static Uri ResolveAssetUri(string feedUrl, string assetUrl, bool allowLocalFile)
+    {
+        var trimmedAsset = (assetUrl ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmedAsset))
+            throw new InvalidOperationException("更新包下载地址不能为空。");
+
+        if (IsUncPathOrPrefix(trimmedAsset))
+            throw new InvalidOperationException($"拒绝使用 UNC 路径下载更新包：{trimmedAsset}");
+
+        var trimmedFeed = (feedUrl ?? "").Trim();
+        if (IsUncPathOrPrefix(trimmedFeed))
+            throw new InvalidOperationException($"拒绝使用 UNC 路径作为更新源：{trimmedFeed}");
+
+        // On Linux, root-relative paths like "/releases/pkg.zip" parse as file:// absolute URIs.
+        // For HTTPS feeds, treat single-slash root-relative paths (not starting with "file:") as relative to the HTTPS feed URI.
+        var isPosixRootRelativeOnHttpsFeed = !allowLocalFile &&
+                                             trimmedAsset.StartsWith('/') &&
+                                             !trimmedAsset.StartsWith("//", StringComparison.Ordinal);
+
+        if (!isPosixRootRelativeOnHttpsFeed && Uri.TryCreate(trimmedAsset, UriKind.Absolute, out var abs))
+        {
+            ValidateResolvedAssetUri(abs, allowLocalFile);
+            return abs;
+        }
+
+        if (!allowLocalFile)
+        {
+            var baseUri = new Uri(trimmedFeed);
+            var resolved = new Uri(baseUri, trimmedAsset);
+            ValidateResolvedAssetUri(resolved, allowLocalFile: false);
+            return resolved;
+        }
+
+        if (Uri.TryCreate(trimmedFeed, UriKind.Absolute, out var feedUri) && feedUri.IsFile)
+        {
+            if (feedUri.IsUnc || IsUncPathOrPrefix(feedUri.LocalPath))
+                throw new InvalidOperationException($"拒绝使用 UNC 路径作为更新源：{trimmedFeed}");
+
+            var feedLocalPath = Path.GetFullPath(feedUri.LocalPath);
+            var baseDir = Directory.Exists(feedLocalPath)
+                ? feedLocalPath
+                : Path.GetDirectoryName(feedLocalPath)!;
+            var combined = Path.GetFullPath(Path.Combine(baseDir, trimmedAsset));
+            if (IsUncPathOrPrefix(combined))
+                throw new InvalidOperationException($"拒绝使用 UNC 路径下载更新包：{combined}");
+            var resolved = new Uri(combined);
+            ValidateResolvedAssetUri(resolved, allowLocalFile: true);
+            return resolved;
+        }
+
+        var fullFeedPath = Path.GetFullPath(trimmedFeed);
+        var localBaseDir = Directory.Exists(fullFeedPath)
+            ? fullFeedPath
+            : Path.GetDirectoryName(fullFeedPath)!;
+        var localCombined = Path.GetFullPath(Path.Combine(localBaseDir, trimmedAsset));
+        if (IsUncPathOrPrefix(localCombined))
+            throw new InvalidOperationException($"拒绝使用 UNC 路径下载更新包：{localCombined}");
+        var localResolved = new Uri(localCombined);
+        ValidateResolvedAssetUri(localResolved, allowLocalFile: true);
+        return localResolved;
     }
 
     private static async Task CopyFileWithProgressAsync(string srcPath, string dstPath, IProgress<double>? progress, CancellationToken ct)

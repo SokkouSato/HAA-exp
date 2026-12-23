@@ -1135,6 +1135,333 @@ public static class UpdateTests
                 try { Directory.Delete(dir, true); } catch { }
             }
         });
+
+        runner.AddAsync("Security.HttpsFeed_RejectsFileSchemeChecksumsAndPackages", async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-sec-https-file-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(root);
+            try
+            {
+                // Prepare a real local ZIP and SHA256SUMS.txt on disk that an attacker tries to reference from an https:// feed
+                var localZip = Path.Combine(root, "HAA-v9.9.9-full.zip");
+                using (var z = ZipFile.Open(localZip, ZipArchiveMode.Create))
+                {
+                    using (var sw = new StreamWriter(z.CreateEntry("HAA.exe").Open())) sw.Write("exe");
+                    using (var sw = new StreamWriter(z.CreateEntry("filelist.txt").Open())) sw.Write("HAA.exe\n");
+                }
+                var localSha = UpdateService.ComputeSha256Hex(localZip);
+                var localSize = new FileInfo(localZip).Length;
+                var localSums = Path.Combine(root, "SHA256SUMS.txt");
+                File.WriteAllText(localSums, $"{localSha}  HAA-v9.9.9-full.zip\n");
+
+                var fileZipUri = new Uri(localZip).AbsoluteUri;
+                var fileSumsUri = new Uri(localSums).AbsoluteUri;
+
+                const string feedUrl = "https://mock-feed.example.invalid/repos/example/repo/releases";
+                var ghPayload = $$"""
+                [
+                  {
+                    "tag_name": "v9.9.9",
+                    "draft": false,
+                    "prerelease": false,
+                    "body": "Malicious cross-scheme release",
+                    "assets": [
+                      { "name": "HAA-v9.9.9-full.zip", "browser_download_url": "{{fileZipUri}}", "size": {{localSize}} },
+                      { "name": "SHA256SUMS.txt", "browser_download_url": "{{fileSumsUri}}", "size": {{new FileInfo(localSums).Length}} }
+                    ]
+                  }
+                ]
+                """;
+
+                const string customFeedUrl = "https://mock-feed.example.invalid/custom/manifest.json";
+                var customManifest = JsonSerializer.Serialize(new UpdateManifest
+                {
+                    Version = "9.9.9",
+                    Channel = "stable",
+                    Notes = "Custom manifest with file:// asset",
+                    Assets =
+                    [
+                        new UpdateAsset
+                        {
+                            Name = "HAA-v9.9.9-full.zip",
+                            Url = fileZipUri,
+                            Sha256 = localSha,
+                            Size = localSize,
+                            Type = "full",
+                        }
+                    ]
+                });
+
+                var handler = new MockCountingHttpHandler(new Dictionary<string, (HttpStatusCode, byte[], string)>
+                {
+                    [feedUrl] = (HttpStatusCode.OK, Encoding.UTF8.GetBytes(ghPayload), "application/json"),
+                    [customFeedUrl] = (HttpStatusCode.OK, Encoding.UTF8.GetBytes(customManifest), "application/json"),
+                });
+                using var http = new HttpClient(handler);
+                var svc = new UpdateService(root, "2.0.0", http);
+
+                // 1. HTTPS GitHub feed returning file:// SHA256SUMS.txt -> must reject checksum read (ChecksumManifestMissing == true)
+                var check = await svc.CheckForUpdateAsync(feedUrl, "stable");
+                Assert.True(check.HasUpdate);
+                Assert.NotNull(check.SelectedAsset);
+                Assert.True(check.SelectedAsset!.ChecksumManifestMissing, "file:// checksum URL on https:// feed must be rejected");
+                Assert.Equal("", check.SelectedAsset.Sha256);
+
+                // 2. HTTPS feed staging a file:// package URL -> must throw InvalidOperationException and never copy local file
+                var fileAssetWithValidSha = new UpdateAsset
+                {
+                    Name = "HAA-v9.9.9-full.zip",
+                    Url = fileZipUri,
+                    Sha256 = localSha,
+                    Size = localSize,
+                    Type = "full",
+                };
+                InvalidOperationException? fileEx = null;
+                try { await svc.DownloadAndStageAsync(feedUrl, fileAssetWithValidSha, "9.9.9"); }
+                catch (InvalidOperationException ex) { fileEx = ex; }
+                Assert.NotNull(fileEx);
+                Assert.True(svc.Pending is null, "Must never stage file:// asset from https:// feed");
+
+                // 3. Custom UpdateManifest loaded from https:// with file:// asset URL -> must throw InvalidOperationException
+                var customCheck = await svc.CheckForUpdateAsync(customFeedUrl, "stable");
+                Assert.True(customCheck.HasUpdate);
+                InvalidOperationException? customFileEx = null;
+                try { await svc.DownloadAndStageAsync(customFeedUrl, customCheck.SelectedAsset!, customCheck.LatestVersion); }
+                catch (InvalidOperationException ex) { customFileEx = ex; }
+                Assert.NotNull(customFileEx);
+                Assert.True(svc.Pending is null);
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        runner.AddAsync("Security.UncPaths_RejectedAcrossFeedsChecksumsAndPackages", async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-sec-unc-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(root);
+            try
+            {
+                var fakeSha = new string('a', 64);
+                var svc = new UpdateService(root, "2.0.0");
+
+                // 1. UNC feed URLs must throw InvalidOperationException before any File.Exists / File.ReadAllTextAsync
+                foreach (var uncFeed in new[]
+                {
+                    "file://127.0.0.1/inert-probe/manifest.json",
+                    @"\\127.0.0.1\inert-probe\manifest.json",
+                    "//127.0.0.1/inert-probe/manifest.json",
+                })
+                {
+                    InvalidOperationException? ex = null;
+                    try { await svc.CheckForUpdateAsync(uncFeed, "stable"); }
+                    catch (InvalidOperationException caught) { ex = caught; }
+                    Assert.NotNull(ex, $"Expected InvalidOperationException for UNC feed '{uncFeed}'");
+                }
+
+                // 2. UNC asset URLs on both https:// and local non-UNC feeds must throw InvalidOperationException
+                var localManifest = Path.Combine(root, "manifest.json");
+                File.WriteAllText(localManifest, "{}");
+
+                foreach (var feed in new[] { "https://mock-feed.example.invalid/repos/example/repo/releases", localManifest })
+                {
+                    foreach (var uncAssetUrl in new[]
+                    {
+                        "file://127.0.0.1/inert-probe/pkg.zip",
+                        @"\\127.0.0.1\inert-probe\pkg.zip",
+                        "//127.0.0.1/inert-probe/pkg.zip",
+                    })
+                    {
+                        var asset = new UpdateAsset
+                        {
+                            Name = "pkg.zip",
+                            Url = uncAssetUrl,
+                            Sha256 = fakeSha,
+                            Size = 123,
+                            Type = "full",
+                        };
+                        InvalidOperationException? ex = null;
+                        try { await svc.DownloadAndStageAsync(feed, asset, "9.9.9"); }
+                        catch (InvalidOperationException caught) { ex = caught; }
+                        Assert.NotNull(ex, $"Expected InvalidOperationException for UNC asset '{uncAssetUrl}' on feed '{feed}'");
+                    }
+                }
+
+                // 3. Local non-UNC feed referencing a UNC checksum URL must mark ChecksumManifestMissing == true
+                var localGhFeed = Path.Combine(root, "releases-unc-sums.json");
+                File.WriteAllText(localGhFeed, """
+                [
+                  {
+                    "tag_name": "v9.9.9",
+                    "draft": false,
+                    "prerelease": false,
+                    "body": "UNC checksum probe",
+                    "assets": [
+                      { "name": "HAA-9.9.9-full.zip", "browser_download_url": "https://example.invalid/HAA-9.9.9-full.zip", "size": 100 },
+                      { "name": "SHA256SUMS.txt", "browser_download_url": "file://127.0.0.1/inert-probe/SHA256SUMS.txt", "size": 100 }
+                    ]
+                  }
+                ]
+                """);
+                var uncCheck = await svc.CheckForUpdateAsync(localGhFeed, "stable");
+                Assert.True(uncCheck.HasUpdate);
+                Assert.True(uncCheck.SelectedAsset!.ChecksumManifestMissing, "UNC checksum URL must be rejected even on local feed");
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
+
+        runner.AddAsync("Security.HttpsRedirects_DisablesAutoRedirectAndBlocksDowngrades", async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-sec-redir-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(root);
+            try
+            {
+                // 1. Verify CreateHttpClient disables HttpClientHandler.AllowAutoRedirect
+                var defaultSvc = new UpdateService(root, "2.0.0");
+                var createMethod = typeof(UpdateService).GetMethod("CreateHttpClient", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                Assert.NotNull(createMethod);
+                var args = new object?[] { null, false };
+                using var createdClient = (HttpClient)createMethod!.Invoke(defaultSvc, args)!;
+                var invokerHandlerField = typeof(HttpMessageInvoker).GetField("_handler", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                Assert.NotNull(invokerHandlerField);
+                var innerHandler = invokerHandlerField!.GetValue(createdClient) as HttpClientHandler;
+                Assert.NotNull(innerHandler);
+                Assert.False(innerHandler!.AllowAutoRedirect, "CreateHttpClient must set HttpClientHandler.AllowAutoRedirect = false");
+
+                // Build a valid full ZIP for redirect download tests
+                var zipPath = Path.Combine(root, "HAA-3.0.0-full.zip");
+                using (var z = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                {
+                    using (var sw = new StreamWriter(z.CreateEntry("HAA.exe").Open())) sw.Write("exe");
+                    using (var sw = new StreamWriter(z.CreateEntry("filelist.txt").Open())) sw.Write("HAA.exe\n");
+                }
+                var zipBytes = File.ReadAllBytes(zipPath);
+                var zipSha = UpdateService.ComputeSha256Hex(zipPath);
+
+                const string feedStart = "https://api.github.com/repos/SokkouSato/HAA/releases";
+                const string feedRelTarget = "https://api.github.com/v2/repos/SokkouSato/HAA/releases";
+                const string pkgStart = "https://github.com/SokkouSato/HAA/releases/download/v3.0.0/HAA-3.0.0-full.zip";
+                const string pkgCdn = "https://objects.githubusercontent.com/github-production-release-asset/HAA-3.0.0-full.zip";
+                const string pkgDowngrade = "https://github.com/SokkouSato/HAA/releases/download/v3.0.0/downgrade.zip";
+                const string pkgFileRedirect = "https://github.com/SokkouSato/HAA/releases/download/v3.0.0/to-file.zip";
+                const string feedDowngrade = "https://mock-feed.example.invalid/downgrade-feed";
+                const string feedLoop = "https://mock-feed.example.invalid/loop";
+
+                var manifestJson = JsonSerializer.Serialize(new UpdateManifest
+                {
+                    Version = "3.0.0",
+                    Channel = "stable",
+                    Notes = "Redirect test",
+                    Assets =
+                    [
+                        new UpdateAsset
+                        {
+                            Name = "HAA-3.0.0-full.zip",
+                            Url = pkgStart,
+                            Sha256 = zipSha,
+                            Size = zipBytes.Length,
+                            Type = "full",
+                        }
+                    ]
+                });
+
+                var redirectHandler = new MockRedirectHttpHandler(req =>
+                {
+                    var u = req.RequestUri!.AbsoluteUri;
+                    if (u == feedStart)
+                    {
+                        var r = new HttpResponseMessage(HttpStatusCode.Found);
+                        r.Headers.Location = new Uri("/v2/repos/SokkouSato/HAA/releases", UriKind.Relative);
+                        return r;
+                    }
+                    if (u == feedRelTarget)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new ByteArrayContent(Encoding.UTF8.GetBytes(manifestJson))
+                        };
+                    }
+                    if (u == pkgStart)
+                    {
+                        var r = new HttpResponseMessage(HttpStatusCode.Found);
+                        r.Headers.Location = new Uri(pkgCdn, UriKind.Absolute);
+                        return r;
+                    }
+                    if (u == pkgCdn)
+                    {
+                        var r = new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new ByteArrayContent(zipBytes)
+                        };
+                        r.Content.Headers.ContentLength = zipBytes.Length;
+                        return r;
+                    }
+                    if (u == pkgDowngrade || u == feedDowngrade)
+                    {
+                        var r = new HttpResponseMessage(HttpStatusCode.Found);
+                        r.Headers.Location = new Uri("http://insecure.example.invalid/payload", UriKind.Absolute);
+                        return r;
+                    }
+                    if (u == pkgFileRedirect)
+                    {
+                        var r = new HttpResponseMessage(HttpStatusCode.Found);
+                        r.Headers.Location = new Uri(new Uri(zipPath).AbsoluteUri, UriKind.Absolute);
+                        return r;
+                    }
+                    if (u == feedLoop)
+                    {
+                        var r = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+                        r.Headers.Location = new Uri(feedLoop, UriKind.Absolute);
+                        return r;
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                });
+
+                using var http = new HttpClient(redirectHandler);
+                var svc = new UpdateService(root, "2.0.0", http);
+
+                // 2. Valid relative HTTPS redirect + cross-host HTTPS redirect (GitHub -> objects.githubusercontent.com) must succeed
+                var check = await svc.CheckForUpdateAsync(feedStart, "stable");
+                Assert.True(check.HasUpdate);
+                var staged = await svc.DownloadAndStageAsync(feedStart, check.SelectedAsset!, check.LatestVersion);
+                Assert.Equal("3.0.0", staged.TargetVersion);
+                Assert.True(File.Exists(staged.PackagePath));
+
+                // 3. https -> http downgrade on feed fetch must throw InvalidOperationException
+                InvalidOperationException? feedDownEx = null;
+                try { await svc.CheckForUpdateAsync(feedDowngrade, "stable"); }
+                catch (InvalidOperationException ex) { feedDownEx = ex; }
+                Assert.NotNull(feedDownEx);
+
+                // 4. https -> http downgrade on package download must throw InvalidOperationException
+                var downAsset = new UpdateAsset { Name = "downgrade.zip", Url = pkgDowngrade, Sha256 = zipSha, Size = zipBytes.Length, Type = "full" };
+                InvalidOperationException? pkgDownEx = null;
+                try { await svc.DownloadAndStageAsync(feedStart, downAsset, "3.0.0"); }
+                catch (InvalidOperationException ex) { pkgDownEx = ex; }
+                Assert.NotNull(pkgDownEx);
+
+                // 5. https -> file:// redirect on package download must throw InvalidOperationException
+                var fileRedirAsset = new UpdateAsset { Name = "to-file.zip", Url = pkgFileRedirect, Sha256 = zipSha, Size = zipBytes.Length, Type = "full" };
+                InvalidOperationException? pkgFileEx = null;
+                try { await svc.DownloadAndStageAsync(feedStart, fileRedirAsset, "3.0.0"); }
+                catch (InvalidOperationException ex) { pkgFileEx = ex; }
+                Assert.NotNull(pkgFileEx);
+
+                // 6. Redirect loop exceeding max hops must throw InvalidOperationException
+                InvalidOperationException? loopEx = null;
+                try { await svc.CheckForUpdateAsync(feedLoop, "stable"); }
+                catch (InvalidOperationException ex) { loopEx = ex; }
+                Assert.NotNull(loopEx);
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
     }
 
     private static string CreateValidResourceInterfaceJson(string version, string resourcePath = "resource/base") =>
@@ -1212,5 +1539,11 @@ public static class UpdateTests
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
+    }
+
+    private sealed class MockRedirectHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
     }
 }
