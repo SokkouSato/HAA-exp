@@ -141,6 +141,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly Action? _onUiPreferencesChanged;
     private readonly IScheduledTaskCommandRunner? _scheduledTaskCommandRunner;
     private readonly Func<string>? _exePathProvider;
+    private readonly Func<bool>? _isRunnerBusy;
     private readonly SemaphoreSlim _scheduleSyncGate = new(1, 1);
     private readonly ResourceHotfixHintStore _hotfixHintStore;
     private int _disposed;
@@ -259,7 +260,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         Action<string>? onAccentColorChanged = null,
         IScheduledTaskCommandRunner? scheduledTaskCommandRunner = null,
         Func<string>? exePathProvider = null,
-        IDebugRetentionPolicyService? retentionPolicy = null)
+        IDebugRetentionPolicyService? retentionPolicy = null,
+        Func<bool>? isRunnerBusy = null)
     {
         _appRoot = Path.GetFullPath(appRoot);
         _hotfixHintStore = new ResourceHotfixHintStore(_appRoot);
@@ -278,6 +280,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _onUiPreferencesChanged = onUiPreferencesChanged;
         _scheduledTaskCommandRunner = scheduledTaskCommandRunner;
         _exePathProvider = exePathProvider;
+        _isRunnerBusy = isRunnerBusy;
         _activeProfile = configStore.Current.GetActiveProfile();
         _showAdvancedSettings = configStore.Current.Ui.ShowAdvancedSettings;
         _accentColorInput = App.NormalizeHexColor(configStore.Current.Ui.AccentColor);
@@ -306,9 +309,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         DownloadUpdateCommand = new AsyncRelayCommand(DownloadUpdateAsync, () => _lastCheckResult?.HasUpdate == true && !IsDownloadingUpdate);
         DownloadResourceUpdateCommand = new AsyncRelayCommand(DownloadResourceUpdateAsync, () => _lastResourceCheckResult?.HasUpdate == true && !IsDownloadingUpdate);
         InstallPendingUpdateCommand = new RelayCommand(InstallPendingUpdate, () => _updateService.Pending is not null);
-        CreateProfileCommand = new RelayCommand(CreateProfile);
-        RenameProfileCommand = new RelayCommand(RenameProfile);
-        DeleteProfileCommand = new RelayCommand(DeleteProfile, () => Profiles.Count > 1);
+        CreateProfileCommand = new RelayCommand(CreateProfile, () => !IsRunnerBusy);
+        RenameProfileCommand = new RelayCommand(RenameProfile, () => !IsRunnerBusy);
+        DeleteProfileCommand = new RelayCommand(DeleteProfile, () => !IsRunnerBusy && Profiles.Count > 1);
         BrowseBackgroundImageCommand = new RelayCommand(BrowseBackgroundImage);
         ClearBackgroundImageCommand = new RelayCommand(ClearBackgroundImage, () => !string.IsNullOrWhiteSpace(BackgroundImagePath));
         OpenDebugFolderCommand = new RelayCommand(OpenDebugFolder);
@@ -1274,12 +1277,32 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsRunnerBusy => _isRunnerBusy?.Invoke() ?? false;
+    public bool CanEditProfiles => !IsRunnerBusy;
+
+    internal void NotifyRunnerBusyChanged()
+    {
+        _dispatcher.Invoke(() =>
+        {
+            OnPropertyChanged(nameof(IsRunnerBusy));
+            OnPropertyChanged(nameof(CanEditProfiles));
+            CreateProfileCommand.RaiseCanExecuteChanged();
+            RenameProfileCommand.RaiseCanExecuteChanged();
+            DeleteProfileCommand.RaiseCanExecuteChanged();
+        });
+    }
+
     public HaaProfile ActiveProfile
     {
         get => _activeProfile;
         set
         {
             if (value is null || ReferenceEquals(_activeProfile, value)) return;
+            if (IsRunnerBusy)
+            {
+                OnPropertyChanged(nameof(ActiveProfile));
+                return;
+            }
             _activeProfile = value;
             _configStore.Current.ActiveProfileId = value.Id;
             OnPropertyChanged(nameof(ActiveProfile));
@@ -1817,6 +1840,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private void CreateProfile()
     {
+        if (IsRunnerBusy) return;
         var name = _dialogs.PromptText("新建配置方案", "请输入方案名称：", $"方案 {Profiles.Count + 1}");
         if (string.IsNullOrWhiteSpace(name)) return;
 
@@ -1831,6 +1855,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private void RenameProfile()
     {
+        if (IsRunnerBusy) return;
         var name = _dialogs.PromptText("重命名当前方案", "请输入新的方案名称：", ActiveProfile.Name);
         if (string.IsNullOrWhiteSpace(name)) return;
         ActiveProfile.Name = name.Trim();
@@ -1845,7 +1870,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private void DeleteProfile()
     {
-        if (Profiles.Count <= 1) return;
+        if (IsRunnerBusy || Profiles.Count <= 1) return;
         if (!_dialogs.Confirm("删除配置方案", $"确定要删除方案「{ActiveProfile.Name}」吗？"))
             return;
 
