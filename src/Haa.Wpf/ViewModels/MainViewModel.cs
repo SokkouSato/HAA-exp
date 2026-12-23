@@ -320,19 +320,41 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool ShowTrayIcon => _configStore.Current.Ui.ShowTrayIcon;
     public bool MinimizeToTray => _configStore.Current.Ui.MinimizeToTray;
 
-    public void RefreshUiPreferences()
+    public void RefreshUiPreferences(UiPreferenceChangeScope scope = UiPreferenceChangeScope.All)
     {
-        TransitionHelper.SetSpeed(_configStore.Current.Ui.TransitionSpeed);
-        OnPropertyChanged(nameof(TitleText));
-        OnPropertyChanged(nameof(BackgroundOpacity));
-        OnPropertyChanged(nameof(BackgroundBlurRadius));
-        OnPropertyChanged(nameof(BackgroundStretchMode));
-        OnPropertyChanged(nameof(ShowTrayIcon));
-        OnPropertyChanged(nameof(MinimizeToTray));
-        ReloadBackgroundImage();
-        TaskQueue.RefreshUiPreferences();
-        UpdateSleepInhibition(_runner.Phase != RunnerPhase.Idle);
-        TrayPreferencesChanged?.Invoke();
+        if (scope == UiPreferenceChangeScope.None)
+            return;
+
+        if ((scope & UiPreferenceChangeScope.Appearance) != 0)
+        {
+            TransitionHelper.SetSpeed(_configStore.Current.Ui.TransitionSpeed);
+            OnPropertyChanged(nameof(BackgroundOpacity));
+            OnPropertyChanged(nameof(BackgroundBlurRadius));
+            OnPropertyChanged(nameof(BackgroundStretchMode));
+            ReloadBackgroundImage();
+        }
+
+        if ((scope & UiPreferenceChangeScope.Title) != 0)
+        {
+            OnPropertyChanged(nameof(TitleText));
+        }
+
+        if ((scope & (UiPreferenceChangeScope.TaskQueueUi | UiPreferenceChangeScope.LogDisplay)) != 0)
+        {
+            TaskQueue.RefreshUiPreferences(scope);
+        }
+
+        if ((scope & UiPreferenceChangeScope.Sleep) != 0)
+        {
+            UpdateSleepInhibition(_runner.Phase != RunnerPhase.Idle);
+        }
+
+        if ((scope & UiPreferenceChangeScope.Tray) != 0)
+        {
+            OnPropertyChanged(nameof(ShowTrayIcon));
+            OnPropertyChanged(nameof(MinimizeToTray));
+            TrayPreferencesChanged?.Invoke();
+        }
     }
 
     public void ShowAnnouncementIfNeeded()

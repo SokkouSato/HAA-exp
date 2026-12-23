@@ -40,17 +40,23 @@ public sealed class TrayIconService : IDisposable
 
     private const uint PersistentIconId = 0x48414110;
 
+    internal const uint NimAdd = NIM_ADD;
+    internal const uint NimModify = NIM_MODIFY;
+    internal const uint NimDelete = NIM_DELETE;
+
     private readonly Window _window;
     private readonly Action _onRestore;
     private readonly Func<bool> _isRunningProvider;
     private readonly Action _onToggleRun;
     private readonly Action _onExit;
+    private readonly Func<uint, string, bool>? _notifyIconInvoker;
 
     private HwndSource? _hwndSource;
     private nint _hwnd;
     private nint _ownedIconHandle;
     private uint _taskbarCreatedMsg;
     private bool _visible;
+    private string? _lastTooltip;
     private bool _disposed;
     private ContextMenu? _contextMenu;
 
@@ -128,6 +134,17 @@ public sealed class TrayIconService : IDisposable
         _taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
     }
 
+    internal TrayIconService(Func<uint, string, bool> notifyIconInvoker, nint hwnd = 1)
+    {
+        _window = null!;
+        _onRestore = static () => { };
+        _isRunningProvider = static () => false;
+        _onToggleRun = static () => { };
+        _onExit = static () => { };
+        _notifyIconInvoker = notifyIconInvoker;
+        _hwnd = hwnd;
+    }
+
     public void Attach()
     {
         if (_disposed || _hwnd != nint.Zero) return;
@@ -148,15 +165,20 @@ public sealed class TrayIconService : IDisposable
         var tip = Truncate(string.IsNullOrWhiteSpace(tooltip) ? "HAA" : tooltip.Trim(), 120);
         if (visible)
         {
-            var data = BuildBaseData(tip);
+            if (_visible && string.Equals(_lastTooltip, tip, StringComparison.Ordinal))
+                return;
+
             if (!_visible)
             {
-                if (Shell_NotifyIconW(NIM_ADD, ref data))
+                if (InvokeNotifyIcon(NIM_ADD, tip))
+                {
                     _visible = true;
+                    _lastTooltip = tip;
+                }
             }
-            else
+            else if (InvokeNotifyIcon(NIM_MODIFY, tip))
             {
-                Shell_NotifyIconW(NIM_MODIFY, ref data);
+                _lastTooltip = tip;
             }
         }
         else if (_visible)
@@ -170,13 +192,33 @@ public sealed class TrayIconService : IDisposable
         if (_disposed || !_visible || _hwnd == nint.Zero)
             return false;
 
-        var data = BuildBaseData("HAA");
+        var data = BuildBaseData(_lastTooltip ?? "HAA");
         data.uFlags |= NIF_INFO;
         data.szInfoTitle = Truncate(string.IsNullOrWhiteSpace(title) ? "HAA" : title.Trim(), 60);
         data.szInfo = Truncate((message ?? "").Trim(), 240);
         data.dwInfoFlags = isError ? NIIF_ERROR : NIIF_INFO;
         data.uTimeoutOrVersion = 6000;
         return Shell_NotifyIconW(NIM_MODIFY, ref data);
+    }
+
+    private bool InvokeNotifyIcon(uint message, string tooltip)
+    {
+        if (_notifyIconInvoker is not null)
+            return _notifyIconInvoker(message, tooltip);
+
+        if (message == NIM_DELETE)
+        {
+            var deleteData = new NOTIFYICONDATA
+            {
+                cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
+                hWnd = _hwnd,
+                uID = PersistentIconId,
+            };
+            return Shell_NotifyIconW(NIM_DELETE, ref deleteData);
+        }
+
+        var data = BuildBaseData(tooltip);
+        return Shell_NotifyIconW(message, ref data);
     }
 
     private NOTIFYICONDATA BuildBaseData(string tooltip)
@@ -242,8 +284,10 @@ public sealed class TrayIconService : IDisposable
         if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg && _visible)
         {
             // Explorer restarted: re-add persistent tray icon automatically.
+            var tip = _lastTooltip;
             _visible = false;
-            SetVisible(true);
+            _lastTooltip = null;
+            SetVisible(true, tip);
             return nint.Zero;
         }
 
@@ -306,13 +350,7 @@ public sealed class TrayIconService : IDisposable
         if (!_visible || _hwnd == nint.Zero) return;
         try
         {
-            var data = new NOTIFYICONDATA
-            {
-                cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
-                hWnd = _hwnd,
-                uID = PersistentIconId,
-            };
-            Shell_NotifyIconW(NIM_DELETE, ref data);
+            InvokeNotifyIcon(NIM_DELETE, "");
         }
         catch
         {
@@ -320,6 +358,7 @@ public sealed class TrayIconService : IDisposable
         finally
         {
             _visible = false;
+            _lastTooltip = null;
         }
     }
 
