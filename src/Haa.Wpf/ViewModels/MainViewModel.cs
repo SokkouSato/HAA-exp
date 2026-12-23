@@ -332,21 +332,47 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool DisableToastAutoDismiss => _configStore.Current.Ui.DisableToastAutoDismiss;
     public double InfoToastDurationSeconds => ToastTimingController.ClampInfoDurationSeconds(_configStore.Current.Ui.InfoToastDurationSeconds);
 
-    public void RefreshUiPreferences()
+    public void RefreshUiPreferences(UiPreferenceChangeScope scope = UiPreferenceChangeScope.All)
     {
-        TransitionHelper.SetSpeed(_configStore.Current.Ui.TransitionSpeed);
-        OnPropertyChanged(nameof(TitleText));
-        OnPropertyChanged(nameof(BackgroundOpacity));
-        OnPropertyChanged(nameof(BackgroundBlurRadius));
-        OnPropertyChanged(nameof(BackgroundStretchMode));
-        OnPropertyChanged(nameof(ShowTrayIcon));
-        OnPropertyChanged(nameof(MinimizeToTray));
-        OnPropertyChanged(nameof(DisableToastAutoDismiss));
-        OnPropertyChanged(nameof(InfoToastDurationSeconds));
-        ReloadBackgroundImage();
-        TaskQueue.RefreshUiPreferences();
-        UpdateSleepInhibition(_runner.Phase != RunnerPhase.Idle);
-        TrayPreferencesChanged?.Invoke();
+        if (scope == UiPreferenceChangeScope.None)
+            return;
+
+        if ((scope & UiPreferenceChangeScope.Appearance) != 0)
+        {
+            TransitionHelper.SetSpeed(_configStore.Current.Ui.TransitionSpeed);
+            OnPropertyChanged(nameof(BackgroundOpacity));
+            OnPropertyChanged(nameof(BackgroundBlurRadius));
+            OnPropertyChanged(nameof(BackgroundStretchMode));
+            ReloadBackgroundImage();
+        }
+
+        if ((scope & UiPreferenceChangeScope.Title) != 0)
+        {
+            OnPropertyChanged(nameof(TitleText));
+        }
+
+        if ((scope & (UiPreferenceChangeScope.TaskQueueUi | UiPreferenceChangeScope.LogDisplay)) != 0)
+        {
+            TaskQueue.RefreshUiPreferences(scope);
+        }
+
+        if ((scope & UiPreferenceChangeScope.Sleep) != 0)
+        {
+            UpdateSleepInhibition(_runner.Phase != RunnerPhase.Idle);
+        }
+
+        if ((scope & UiPreferenceChangeScope.Tray) != 0)
+        {
+            OnPropertyChanged(nameof(ShowTrayIcon));
+            OnPropertyChanged(nameof(MinimizeToTray));
+            TrayPreferencesChanged?.Invoke();
+        }
+
+        if ((scope & UiPreferenceChangeScope.Toast) != 0)
+        {
+            OnPropertyChanged(nameof(DisableToastAutoDismiss));
+            OnPropertyChanged(nameof(InfoToastDurationSeconds));
+        }
     }
 
     public void ShowAnnouncementIfNeeded()

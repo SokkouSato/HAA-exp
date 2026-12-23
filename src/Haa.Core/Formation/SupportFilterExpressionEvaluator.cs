@@ -22,6 +22,8 @@ public static class SupportFilterExpressionEvaluator
 {
     public const int MaxExpressionLength = 4096;
     public const int MaxRecursionDepth = 64;
+    public const int MaxRegexPatternLength = 128;
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
 
     public const string HelpLegend =
         "支持括号与逻辑 &&(且) / ||(或) / !(非)、数值比较 >= > <= < == !=、正则匹配 ~= / !~。"
@@ -335,16 +337,8 @@ public static class SupportFilterExpressionEvaluator
                 var actual = cand.TryGetValue(strField, out var rawVal) ? rawVal?.ToString() ?? "" : "";
                 if (op is "~=" or "!~")
                 {
-                    try
-                    {
-                        var rx = new Regex(pattern, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200));
-                        var ok = rx.IsMatch(actual);
-                        return op == "~=" ? ok : !ok;
-                    }
-                    catch (ArgumentException ex)
-                    {
-                        throw new FormatException($"正则表达式无效 \"{pattern}\": {ex.Message}");
-                    }
+                    var ok = EvaluateRegexMatch(pattern, actual);
+                    return op == "~=" ? ok : !ok;
                 }
                 var eq = string.Equals(actual, pattern, StringComparison.OrdinalIgnoreCase);
                 return op == "==" ? eq : !eq;
@@ -398,5 +392,213 @@ public static class SupportFilterExpressionEvaluator
                 _ => double.TryParse(raw.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0.0,
             };
         }
+    }
+
+    private sealed class GroupFrame
+    {
+        public bool ContainsQuantifier;
+        public bool ContainsAlternation;
+    }
+
+    private static bool EvaluateRegexMatch(string pattern, string actual)
+    {
+        ValidateRegexPattern(pattern);
+        try
+        {
+            var rx = new Regex(
+                pattern,
+                RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+                RegexTimeout);
+            return rx.IsMatch(actual);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new FormatException($"正则表达式无效 \"{pattern}\": {ex.Message}");
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new FormatException($"正则表达式包含不支持的回溯语法 \"{pattern}\": {ex.Message}");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            throw new FormatException($"正则表达式匹配超时 \"{pattern}\"");
+        }
+    }
+
+    private static void ValidateRegexPattern(string pattern)
+    {
+        if (pattern.Length > MaxRegexPatternLength)
+            throw new FormatException($"正则表达式过长（最多 {MaxRegexPatternLength} 字符）");
+
+        var groups = new Stack<GroupFrame>();
+        GroupFrame? lastClosedGroup = null;
+        bool inCharClass = false;
+        int i = 0;
+
+        while (i < pattern.Length)
+        {
+            var ch = pattern[i];
+            if (ch == '\\')
+            {
+                i += (i + 1 < pattern.Length) ? 2 : 1;
+                lastClosedGroup = null;
+                continue;
+            }
+
+            if (inCharClass)
+            {
+                if (ch == ']')
+                {
+                    inCharClass = false;
+                    lastClosedGroup = null;
+                }
+                i++;
+                continue;
+            }
+
+            if (ch == '[')
+            {
+                inCharClass = true;
+                lastClosedGroup = null;
+                i++;
+                if (i < pattern.Length && pattern[i] == '^') i++;
+                if (i < pattern.Length && pattern[i] == ']') i++;
+                continue;
+            }
+
+            if (ch == '(')
+            {
+                groups.Push(new GroupFrame());
+                lastClosedGroup = null;
+                i++;
+                // Skip group header like (?: or (?i: without treating '?' as a quantifier
+                if (i < pattern.Length && pattern[i] == '?')
+                {
+                    i++;
+                    while (i < pattern.Length && pattern[i] is not (':' or ')'))
+                    {
+                        if (pattern[i] is '=' or '!' or '<' or '>' or '(')
+                            break;
+                        i++;
+                    }
+                    if (i < pattern.Length && pattern[i] == ':')
+                        i++;
+                }
+                continue;
+            }
+
+            if (ch == ')')
+            {
+                if (groups.Count > 0)
+                {
+                    lastClosedGroup = groups.Pop();
+                    if (groups.Count > 0)
+                    {
+                        var parent = groups.Peek();
+                        parent.ContainsQuantifier |= lastClosedGroup.ContainsQuantifier;
+                        parent.ContainsAlternation |= lastClosedGroup.ContainsAlternation;
+                    }
+                }
+                else
+                {
+                    lastClosedGroup = null;
+                }
+                i++;
+                continue;
+            }
+
+            if (ch == '|')
+            {
+                if (groups.Count > 0)
+                    groups.Peek().ContainsAlternation = true;
+                lastClosedGroup = null;
+                i++;
+                continue;
+            }
+
+            if (TryReadQuantifier(pattern, i, out int nextIndex, out bool isRepeating, out bool isVariable))
+            {
+                if (isRepeating && lastClosedGroup is not null)
+                {
+                    if (lastClosedGroup.ContainsQuantifier)
+                        throw new FormatException($"正则表达式不支持嵌套量词 \"{pattern}\"");
+                    if (lastClosedGroup.ContainsAlternation)
+                        throw new FormatException($"正则表达式不支持重复量词内的分支结构 \"{pattern}\"");
+                }
+
+                if (isVariable && groups.Count > 0)
+                    groups.Peek().ContainsQuantifier = true;
+
+                lastClosedGroup = null;
+                i = nextIndex;
+                continue;
+            }
+
+            lastClosedGroup = null;
+            i++;
+        }
+    }
+
+    private static bool TryReadQuantifier(
+        string pattern,
+        int index,
+        out int nextIndex,
+        out bool isRepeating,
+        out bool isVariable)
+    {
+        nextIndex = index;
+        isRepeating = false;
+        isVariable = false;
+
+        var ch = pattern[index];
+        if (ch is '*' or '+' or '?')
+        {
+            isRepeating = ch is '*' or '+';
+            isVariable = true;
+            nextIndex = index + 1;
+            if (nextIndex < pattern.Length && pattern[nextIndex] == '?')
+                nextIndex++;
+            return true;
+        }
+
+        if (ch == '{')
+        {
+            int j = index + 1;
+            int minStart = j;
+            while (j < pattern.Length && char.IsDigit(pattern[j])) j++;
+            if (j == minStart || j >= pattern.Length)
+                return false;
+
+            if (!int.TryParse(pattern[minStart..j], NumberStyles.None, CultureInfo.InvariantCulture, out int minVal))
+                minVal = int.MaxValue;
+
+            int maxVal = minVal;
+            if (pattern[j] == ',')
+            {
+                j++;
+                int maxStart = j;
+                while (j < pattern.Length && char.IsDigit(pattern[j])) j++;
+                if (j == maxStart)
+                {
+                    maxVal = int.MaxValue;
+                }
+                else if (!int.TryParse(pattern[maxStart..j], NumberStyles.None, CultureInfo.InvariantCulture, out maxVal))
+                {
+                    maxVal = int.MaxValue;
+                }
+            }
+
+            if (j < pattern.Length && pattern[j] == '}')
+            {
+                nextIndex = j + 1;
+                if (nextIndex < pattern.Length && pattern[nextIndex] == '?')
+                    nextIndex++;
+                isRepeating = maxVal > 1;
+                isVariable = isRepeating || minVal != maxVal;
+                return true;
+            }
+        }
+
+        return false;
     }
 }

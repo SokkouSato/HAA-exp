@@ -58,6 +58,7 @@ public sealed class TrayIconService : IDisposable
     private bool _desiredVisible;
     private bool _nativeAdded;
     private string _tooltip = "HAA";
+    private string? _lastTooltip;
     private bool _disposed;
     private ContextMenu? _contextMenu;
 
@@ -210,18 +211,31 @@ public sealed class TrayIconService : IDisposable
         if (_hwnd == nint.Zero) Attach();
         if (_hwnd == nint.Zero) return false;
 
+        if (_nativeAdded && string.Equals(_lastTooltip, _tooltip, StringComparison.Ordinal))
+            return true;
+
         var data = BuildBaseData(_tooltip);
         if (!_nativeAdded)
         {
             var added = _notifyIcon(NIM_ADD, ref data);
             if (added)
+            {
                 _nativeAdded = true;
+                _lastTooltip = _tooltip;
+            }
             return added;
         }
 
         var modified = _notifyIcon(NIM_MODIFY, ref data);
-        if (!modified)
+        if (modified)
+        {
+            _lastTooltip = _tooltip;
+        }
+        else
+        {
             _nativeAdded = false;
+            _lastTooltip = null;
+        }
         return modified;
     }
 
@@ -306,6 +320,7 @@ public sealed class TrayIconService : IDisposable
         {
             // Explorer restarted or finished logon initialization: re-add persistent tray icon with saved tooltip.
             _nativeAdded = false;
+            _lastTooltip = null;
             SetVisible(true, _tooltip);
             return nint.Zero;
         }
@@ -383,6 +398,7 @@ public sealed class TrayIconService : IDisposable
         finally
         {
             _nativeAdded = false;
+            _lastTooltip = null;
         }
     }
 
