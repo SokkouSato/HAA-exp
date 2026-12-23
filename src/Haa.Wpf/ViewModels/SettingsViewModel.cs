@@ -138,7 +138,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly Action<string> _onThemeChanged;
     private readonly Action<string>? _onAccentColorChanged;
     private readonly Action<string> _onUpdateBannerChanged;
-    private readonly Action? _onUiPreferencesChanged;
+    private readonly Action<UiPreferenceChangeScope>? _onUiPreferencesChanged;
     private readonly IScheduledTaskCommandRunner? _scheduledTaskCommandRunner;
     private readonly Func<string>? _exePathProvider;
     private readonly Func<bool>? _isRunnerBusy;
@@ -256,7 +256,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         Action<HaaProfile> onProfileSwitched,
         Action<string> onThemeChanged,
         Action<string> onUpdateBannerChanged,
-        Action? onUiPreferencesChanged = null,
+        Action<UiPreferenceChangeScope>? onUiPreferencesChanged = null,
         Action<string>? onAccentColorChanged = null,
         IScheduledTaskCommandRunner? scheduledTaskCommandRunner = null,
         Func<string>? exePathProvider = null,
@@ -552,7 +552,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.ShowTrayIcon == value) return;
             _configStore.Current.Ui.ShowTrayIcon = value;
             OnPropertyChanged(nameof(ShowTrayIcon));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Tray);
             _configStore.ScheduleSave();
         }
     }
@@ -565,7 +565,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.MinimizeToTray == value) return;
             _configStore.Current.Ui.MinimizeToTray = value;
             OnPropertyChanged(nameof(MinimizeToTray));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Tray);
             _configStore.ScheduleSave();
         }
     }
@@ -728,7 +728,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.PreventSleepWhileRunning == value) return;
             _configStore.Current.Ui.PreventSleepWhileRunning = value;
             OnPropertyChanged(nameof(PreventSleepWhileRunning));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Sleep);
             _configStore.ScheduleSave();
         }
     }
@@ -908,7 +908,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             _configStore.Current.Ui.TransitionSpeed = v;
             TransitionHelper.SetSpeed(v);
             OnPropertyChanged(nameof(TransitionSpeed));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Appearance);
             _configStore.ScheduleSave();
         }
     }
@@ -921,7 +921,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.ShowTitleVersion == value) return;
             _configStore.Current.Ui.ShowTitleVersion = value;
             OnPropertyChanged(nameof(ShowTitleVersion));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Title | UiPreferenceChangeScope.Tray);
             _configStore.ScheduleSave();
         }
     }
@@ -934,7 +934,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.ShowTitleResource == value) return;
             _configStore.Current.Ui.ShowTitleResource = value;
             OnPropertyChanged(nameof(ShowTitleResource));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Title | UiPreferenceChangeScope.Tray);
             _configStore.ScheduleSave();
         }
     }
@@ -947,7 +947,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.ShowTitleAddress == value) return;
             _configStore.Current.Ui.ShowTitleAddress = value;
             OnPropertyChanged(nameof(ShowTitleAddress));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Title | UiPreferenceChangeScope.Tray);
             _configStore.ScheduleSave();
         }
     }
@@ -960,7 +960,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.ShowTitleConnectionPreset == value) return;
             _configStore.Current.Ui.ShowTitleConnectionPreset = value;
             OnPropertyChanged(nameof(ShowTitleConnectionPreset));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Title | UiPreferenceChangeScope.Tray);
             _configStore.ScheduleSave();
         }
     }
@@ -973,7 +973,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.UseCardLogStyle == value) return;
             _configStore.Current.Ui.UseCardLogStyle = value;
             OnPropertyChanged(nameof(UseCardLogStyle));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.TaskQueueUi);
             _configStore.ScheduleSave();
         }
     }
@@ -986,7 +986,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.CompactLogs == value) return;
             _configStore.Current.Ui.CompactLogs = value;
             OnPropertyChanged(nameof(CompactLogs));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.LogDisplay);
             _configStore.ScheduleSave();
         }
     }
@@ -999,7 +999,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.ShowDetailedLogs == value) return;
             _configStore.Current.Ui.ShowDetailedLogs = value;
             OnPropertyChanged(nameof(ShowDetailedLogs));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.LogDisplay);
             _configStore.ScheduleSave();
         }
     }
@@ -1013,7 +1013,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.MaxLogThumbnails == c) return;
             _configStore.Current.Ui.MaxLogThumbnails = c;
             OnPropertyChanged(nameof(MaxLogThumbnails));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.LogDisplay);
             _configStore.ScheduleSave();
         }
     }
@@ -1027,7 +1027,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.LogDateFormat == v) return;
             _configStore.Current.Ui.LogDateFormat = v;
             OnPropertyChanged(nameof(LogDateFormat));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.LogDisplay);
             _configStore.ScheduleSave();
         }
     }
@@ -1082,7 +1082,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.HideTaskHoverActions == value) return;
             _configStore.Current.Ui.HideTaskHoverActions = value;
             OnPropertyChanged(nameof(HideTaskHoverActions));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.TaskQueueUi);
             _configStore.ScheduleSave();
         }
     }
@@ -1095,7 +1095,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.InvertTaskRightClick == value) return;
             _configStore.Current.Ui.InvertTaskRightClick = value;
             OnPropertyChanged(nameof(InvertTaskRightClick));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.TaskQueueUi);
             _configStore.ScheduleSave();
         }
     }
@@ -1108,7 +1108,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.InverseInsteadOfClear == value) return;
             _configStore.Current.Ui.InverseInsteadOfClear = value;
             OnPropertyChanged(nameof(InverseInsteadOfClear));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.TaskQueueUi);
             _configStore.ScheduleSave();
         }
     }
@@ -1121,7 +1121,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.DisableToastAutoDismiss == value) return;
             _configStore.Current.Ui.DisableToastAutoDismiss = value;
             OnPropertyChanged(nameof(DisableToastAutoDismiss));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Toast);
             _configStore.ScheduleSave();
         }
     }
@@ -1135,7 +1135,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (Math.Abs(_configStore.Current.Ui.InfoToastDurationSeconds - clamped) < 0.001) return;
             _configStore.Current.Ui.InfoToastDurationSeconds = clamped;
             OnPropertyChanged(nameof(InfoToastDurationSeconds));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Toast);
             _configStore.ScheduleSave();
         }
     }
@@ -1151,7 +1151,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             _configStore.Current.Ui.BackgroundImagePath = v;
             OnPropertyChanged(nameof(BackgroundImagePath));
             ClearBackgroundImageCommand.RaiseCanExecuteChanged();
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Appearance);
             _configStore.ScheduleSave();
         }
     }
@@ -1165,7 +1165,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (Math.Abs(_configStore.Current.Ui.BackgroundOpacity - clamped) < 0.005) return;
             _configStore.Current.Ui.BackgroundOpacity = clamped;
             OnPropertyChanged(nameof(BackgroundOpacityPercent));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Appearance);
             _configStore.ScheduleSave();
         }
     }
@@ -1179,7 +1179,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (Math.Abs(_configStore.Current.Ui.BackgroundBlurRadius - clamped) < 0.1) return;
             _configStore.Current.Ui.BackgroundBlurRadius = clamped;
             OnPropertyChanged(nameof(BackgroundBlurRadius));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Appearance);
             _configStore.ScheduleSave();
         }
     }
@@ -1193,7 +1193,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.BackgroundStretch == v) return;
             _configStore.Current.Ui.BackgroundStretch = v;
             OnPropertyChanged(nameof(BackgroundStretch));
-            _onUiPreferencesChanged?.Invoke();
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Appearance);
             _configStore.ScheduleSave();
         }
     }

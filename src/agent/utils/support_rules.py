@@ -8,10 +8,104 @@ import functools
 import math
 import operator
 import re
+from collections.abc import Iterable
 from typing import Any
 
 MAX_EXPRESSION_LENGTH: int = 4096
 MAX_RECURSION_DEPTH: int = 64
+MAX_REGEX_PATTERN_LENGTH: int = 128
+
+try:
+    import re._parser as _re_parser
+except ImportError:  # pragma: no cover - Python < 3.11 fallback
+    import sre_parse as _re_parser  # type: ignore[no-redef]
+
+try:
+    import re2 as _re2  # type: ignore[import-not-found]
+except ImportError:
+    _re2 = None
+
+_RE_REPEAT_OPS = frozenset(
+    op for op in (
+        getattr(_re_parser, "MAX_REPEAT", None),
+        getattr(_re_parser, "MIN_REPEAT", None),
+        getattr(_re_parser, "POSSESSIVE_REPEAT", None),
+    )
+    if op is not None
+)
+
+_RE_UNSAFE_OPS = frozenset(
+    op for op in (
+        getattr(_re_parser, "GROUPREF", None),
+        getattr(_re_parser, "GROUPREF_EXISTS", None),
+        getattr(_re_parser, "GROUPREF_IGNORE", None),
+        getattr(_re_parser, "GROUPREF_LOC_IGNORE", None),
+        getattr(_re_parser, "GROUPREF_UNI_IGNORE", None),
+        getattr(_re_parser, "ASSERT", None),
+        getattr(_re_parser, "ASSERT_NOT", None),
+        getattr(_re_parser, "ATOMIC_GROUP", None),
+    )
+    if op is not None
+)
+
+_RE_SUBPATTERN_OP = getattr(_re_parser, "SUBPATTERN", None)
+_RE_BRANCH_OP = getattr(_re_parser, "BRANCH", None)
+
+
+def _walk_regex_ast(nodes: Any, in_repeat: bool = False) -> None:
+    """Reject backtracking-prone or non-linear regex constructs in a parsed regex AST."""
+    for op, av in nodes:
+        if op in _RE_UNSAFE_OPS:
+            raise ValueError("正则表达式不支持反向引用、环视或原子分组")
+        if op in _RE_REPEAT_OPS:
+            min_count, max_count, subpattern = av
+            is_repeating = max_count == _re_parser.MAXREPEAT or max_count > 1
+            is_variable = is_repeating or min_count != max_count
+            if in_repeat and is_variable:
+                raise ValueError("正则表达式不支持嵌套量词")
+            _walk_regex_ast(subpattern, in_repeat=in_repeat or is_repeating)
+        elif op == _RE_SUBPATTERN_OP:
+            _walk_regex_ast(av[3], in_repeat=in_repeat)
+        elif op == _RE_BRANCH_OP:
+            if in_repeat:
+                raise ValueError("正则表达式不支持重复量词内的分支结构")
+            for branch in av[1]:
+                _walk_regex_ast(branch, in_repeat=in_repeat)
+
+
+def compile_safe_filter_regex(pattern: str) -> Any:
+    """Validate and compile a bounded, linear-time-safe regex pattern (raises ValueError on rejection)."""
+    if not isinstance(pattern, str):
+        pattern = str(pattern)
+    if len(pattern) > MAX_REGEX_PATTERN_LENGTH:
+        raise ValueError(f"正则表达式过长（最多 {MAX_REGEX_PATTERN_LENGTH} 字符）")
+    try:
+        parsed = _re_parser.parse(pattern, re.IGNORECASE)
+    except re.error as exc:
+        raise ValueError(f"正则表达式无效 {pattern!r}: {exc}") from exc
+
+    _walk_regex_ast(parsed)
+
+    if _re2 is not None:
+        try:
+            opts = _re2.Options()
+            opts.case_sensitive = False
+            return _re2.compile(pattern, options=opts)
+        except Exception as exc:
+            raise ValueError(f"正则表达式无效 {pattern!r}: {exc}") from exc
+
+    try:
+        return re.compile(pattern, re.IGNORECASE)
+    except re.error as exc:
+        raise ValueError(f"正则表达式无效 {pattern!r}: {exc}") from exc
+
+
+def match_safe_filter_regex(pattern: str, values: str | Iterable[str]) -> bool:
+    """Compile and evaluate a safe regex pattern against one or more candidate strings."""
+    rx = compile_safe_filter_regex(pattern)
+    if isinstance(values, str):
+        return bool(values and rx.search(values))
+    return any(bool(rx.search(v)) for v in values if v)
 
 ALL_SUPPORT_TABS: tuple[str, ...] = (
     "default",
@@ -520,10 +614,7 @@ def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[
                 raise ValueError(f"字段 {ident} 缺少匹配值")
             val = adv()[1]
             if op in ("~=", "!~"):
-                try:
-                    re.compile(val, re.IGNORECASE)
-                except re.error as exc:
-                    raise ValueError(f"无效正则表达式 {val!r}: {exc}") from exc
+                compile_safe_filter_regex(val)
             str_preds.append((fld, op, val))
             return
         if low in _VAR_ALIASES:
@@ -645,10 +736,7 @@ def _compile_filter_expr(expr: str) -> _FilterNode:
                 raise ValueError(f"字段 {ident} 缺少匹配值")
             pattern = adv()[1]
             if op in ("~=", "!~"):
-                try:
-                    rx = re.compile(pattern, re.IGNORECASE)
-                except re.error as exc:
-                    raise ValueError(f"无效正则表达式 {pattern!r}: {exc}") from exc
+                rx = compile_safe_filter_regex(pattern)
                 return _FilterStrRegex(field=fld, regex=rx, negate=(op == "!~"))
             return _FilterStrEq(field=fld, value_lower=pattern.lower(), negate=(op == "!="))
 
@@ -1043,7 +1131,10 @@ def extract_target_characters(rule: dict[str, Any], char_data: dict[str, Any] | 
             if op in ("==", "!="):
                 _append_char(pat.strip().lower())
             elif op in ("~=", "!~") and isinstance(char_data, dict):
-                rx = re.compile(pat, re.IGNORECASE)
+                try:
+                    rx = compile_safe_filter_regex(pat)
+                except ValueError:
+                    continue
                 for cname in char_data.keys():
                     if rx.search(str(cname)):
                         _append_char(str(cname).strip().lower())
@@ -1079,12 +1170,20 @@ def resolve_ar_filter_names(rule: dict[str, Any], ar_data: dict[str, Any] | None
                     if pat.strip():
                         ar_names.add(pat.strip())
                 elif op in ("~=", "!~"):
-                    rx = re.compile(pat, re.IGNORECASE)
+                    try:
+                        rx = compile_safe_filter_regex(pat)
+                    except ValueError:
+                        continue
                     for ar_id in ar_data.keys():
                         if rx.search(str(ar_id)):
                             ar_names.add(str(ar_id))
             elif fld == "ar_effect":
-                rx = re.compile(pat, re.IGNORECASE) if op in ("~=", "!~") else None
+                rx = None
+                if op in ("~=", "!~"):
+                    try:
+                        rx = compile_safe_filter_regex(pat)
+                    except ValueError:
+                        continue
                 for ar_id, info in ar_data.items():
                     if not isinstance(info, dict):
                         continue

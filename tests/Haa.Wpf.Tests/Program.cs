@@ -3764,7 +3764,9 @@ testRunner.Add("CombatPreset.DuplicateSubfolderNamesUseRelativePathAndClearingNe
 ToolboxArchitectureGuardTests.Register(testRunner, repoRoot, interfaceDoc);
 ToolboxBugRegressionTests.Register(testRunner, interfaceDoc);
 HeartpickViewModelTests.Register(testRunner, repoRoot, interfaceDoc);
+UiPreferenceRoutingTests.Register(testRunner, interfaceDoc);
 StartupAndTrayFallbackTests.Register(testRunner, repoRoot, interfaceDoc);
+RunLogVirtualizationTests.Register(testRunner, repoRoot, interfaceDoc);
 AccessibilityBehaviorTests.Register(testRunner, interfaceDoc);
 
 testRunner.Add("PostAction.IsDoNothing_FalseClickNotifiesAndStaysTrue", () =>
