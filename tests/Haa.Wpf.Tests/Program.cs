@@ -4328,6 +4328,128 @@ testRunner.Add("ModalAccessibility.CardPickerDialog_KeyboardNavigationSelectionA
     });
 });
 
+testRunner.Add("ModalAccessibility.CardPickerDialog_TilesExposeRadioButtonUiaRoleAndSelectionPattern", () =>
+{
+    modalStaRunner.Run(() =>
+    {
+        EnsureModalWpfResources();
+
+        var items = new List<Haa.Wpf.Views.Controls.CardPickerDialog.PickerTileItem>();
+        for (int i = 0; i < 4; i++)
+        {
+            var entry = new Haa.Core.Formation.CharacterCardEntry(
+                Key: $"uia_char_{i:D2}",
+                VariantId: i + 1,
+                LowStarElement: "",
+                IsLowStar: false,
+                Rarity: 5,
+                Element: "fire",
+                Weapon: "slash",
+                DisplayNameZh: $"测试角色{i:D2}",
+                DisplayNameJp: $"テスト{i:D2}",
+                DisplayNameEn: $"TestChar{i:D2}",
+                Aliases: [],
+                IconPath: "");
+            items.Add(new Haa.Wpf.Views.Controls.CardPickerDialog.PickerTileItem(_ => { })
+            {
+                Title = entry.DisplayTitle,
+                Subtitle = entry.Subtitle,
+                FullTooltip = $"{entry.DisplayTitle}\n{entry.Key}\n{entry.Subtitle}",
+                SearchBlob = entry.SearchBlob,
+                Rarity = entry.Rarity,
+                CategoryKey = entry.Element,
+                Payload = entry,
+            });
+        }
+
+        var dlg = new Haa.Wpf.Views.Controls.CardPickerDialog(
+            isCharacterMode: true,
+            title: "选择测试卡片",
+            allowClear: true,
+            items: items,
+            chips: [("all_items", "全部"), ("fire", "火")])
+        {
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false,
+        };
+
+        static void CollectTileButtons(System.Windows.DependencyObject parent, List<System.Windows.Controls.RadioButton> results)
+        {
+            var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+                if (child is System.Windows.Controls.RadioButton rb && rb.Name == "TileButton")
+                    results.Add(rb);
+                CollectTileButtons(child, results);
+            }
+        }
+
+        try
+        {
+            dlg.Show();
+            dlg.UpdateLayout();
+            PumpModalDispatcher();
+
+            var confirmBtn = (System.Windows.Controls.Button)dlg.FindName("ConfirmButton")!;
+            var rowList = (System.Windows.Controls.ListBox)dlg.FindName("CardRowListBox")!;
+            var tileButtons = new List<System.Windows.Controls.RadioButton>();
+            CollectTileButtons(rowList, tileButtons);
+
+            Assert.True(tileButtons.Count >= 2);
+            var rb0 = tileButtons[0];
+            var rb1 = tileButtons[1];
+            Assert.NotNull(rb0.FocusVisualStyle);
+            Assert.True(string.IsNullOrEmpty(rb0.GroupName));
+
+            var peer0 = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(rb0);
+            var peer1 = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(rb1);
+            Assert.NotNull(peer0);
+            Assert.NotNull(peer1);
+
+            Assert.Equal(System.Windows.Automation.Peers.AutomationControlType.RadioButton, peer0!.GetAutomationControlType());
+            Assert.Equal(items[0].AutomationName, peer0.GetName());
+            Assert.Equal(items[0].FullTooltip, peer0.GetHelpText());
+
+            var sel0 = peer0.GetPattern(System.Windows.Automation.Peers.PatternInterface.SelectionItem)
+                as System.Windows.Automation.Provider.ISelectionItemProvider;
+            var sel1 = peer1!.GetPattern(System.Windows.Automation.Peers.PatternInterface.SelectionItem)
+                as System.Windows.Automation.Provider.ISelectionItemProvider;
+            Assert.NotNull(sel0);
+            Assert.NotNull(sel1);
+
+            Assert.False(sel0!.IsSelected);
+            Assert.False(sel1!.IsSelected);
+            Assert.False(confirmBtn.IsEnabled);
+
+            // Programmatic UIA Select() on first tile selects it and enables ConfirmButton
+            sel0.Select();
+            PumpModalDispatcher();
+            Assert.True(sel0.IsSelected);
+            Assert.True(items[0].IsSelected);
+            Assert.False(sel1.IsSelected);
+            Assert.False(items[1].IsSelected);
+            Assert.True(confirmBtn.IsEnabled);
+
+            // Programmatic UIA Select() on second tile switches single selection cleanly
+            sel1.Select();
+            PumpModalDispatcher();
+            Assert.False(sel0.IsSelected);
+            Assert.False(items[0].IsSelected);
+            Assert.True(sel1.IsSelected);
+            Assert.True(items[1].IsSelected);
+            Assert.True(confirmBtn.IsEnabled);
+        }
+        finally
+        {
+            if (dlg.IsVisible)
+                dlg.Close();
+        }
+    });
+});
+
 testRunner.Add("ModalAccessibility.AnnouncementWindow_KeyboardScrollUnlockAndEscapeDismissal", () =>
 {
     modalStaRunner.Run(() =>
