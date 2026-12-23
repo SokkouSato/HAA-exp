@@ -322,6 +322,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public bool ShowTrayIcon => _configStore.Current.Ui.ShowTrayIcon;
     public bool MinimizeToTray => _configStore.Current.Ui.MinimizeToTray;
+    public bool DisableToastAutoDismiss => _configStore.Current.Ui.DisableToastAutoDismiss;
+    public double InfoToastDurationSeconds => ToastTimingController.ClampInfoDurationSeconds(_configStore.Current.Ui.InfoToastDurationSeconds);
 
     public void RefreshUiPreferences()
     {
@@ -332,6 +334,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(BackgroundStretchMode));
         OnPropertyChanged(nameof(ShowTrayIcon));
         OnPropertyChanged(nameof(MinimizeToTray));
+        OnPropertyChanged(nameof(DisableToastAutoDismiss));
+        OnPropertyChanged(nameof(InfoToastDurationSeconds));
         ReloadBackgroundImage();
         TaskQueue.RefreshUiPreferences();
         UpdateSleepInhibition(_runner.Phase != RunnerPhase.Idle);

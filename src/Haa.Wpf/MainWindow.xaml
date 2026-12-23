@@ -2,6 +2,7 @@
            xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
            xmlns:hc="https://handyorg.github.io/handycontrol"
+           xmlns:infra="clr-namespace:Haa.Wpf.Infrastructure"
            xmlns:views="clr-namespace:Haa.Wpf.Views"
            Title="{Binding TitleText}"
            Icon="pack://application:,,,/Assets/haa.ico"
@@ -123,6 +124,7 @@
                             Style="{StaticResource HaaSubtleButtonStyle}"
                             Padding="8,2" />
                     <TextBlock Text="{Binding IntegrityWarning}"
+                               infra:LiveRegionBehavior.Setting="Assertive"
                                Foreground="{DynamicResource HaaWarningBannerTextBrush}"
                                FontSize="{StaticResource HaaFontBody}"
                                TextWrapping="Wrap"
@@ -145,6 +147,7 @@
                             Style="{StaticResource HaaSubtleButtonStyle}"
                             Padding="10,2" />
                     <TextBlock Text="{Binding ConfigSaveErrorMessage}"
+                               infra:LiveRegionBehavior.Setting="Assertive"
                                Foreground="{DynamicResource HaaLogErrorBrush}"
                                FontSize="{StaticResource HaaFontBody}"
                                TextWrapping="Wrap"
@@ -209,6 +212,10 @@
                     CornerRadius="8"
                     Padding="10,7"
                     Cursor="Hand"
+                    MouseEnter="OnToastMouseEnter"
+                    MouseLeave="OnToastMouseLeave"
+                    IsKeyboardFocusWithinChanged="OnToastKeyboardFocusWithinChanged"
+                    PreviewKeyDown="OnToastPreviewKeyDown"
                     MouseLeftButtonUp="OnDismissToastClick">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.14" Color="#000000" />
@@ -235,6 +242,7 @@
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock x:Name="ToastMessageText"
+                                   infra:LiveRegionBehavior.Setting="Polite"
                                    FontSize="{StaticResource HaaFontBody}"
                                    Foreground="{DynamicResource HaaTextPrimaryBrush}"
                                    TextTrimming="CharacterEllipsis" />
@@ -243,12 +251,15 @@
                                    Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                    Margin="0,1,0,0" />
                     </StackPanel>
-                    <Button Grid.Column="2"
+                    <Button x:Name="ToastCloseButton"
+                            Grid.Column="2"
                             Content="×"
                             Click="OnDismissToastClick"
+                            AutomationProperties.Name="关闭通知"
+                            ToolTip="关闭通知 (Esc)"
                             Background="Transparent"
                             BorderThickness="0"
-                            FocusVisualStyle="{x:Null}"
+                            FocusVisualStyle="{StaticResource HaaFocusVisualStyle}"
                             Foreground="{DynamicResource HaaTextSecondaryBrush}"
                             FontSize="{StaticResource HaaFontBody}"
                             Padding="8,0,2,0"

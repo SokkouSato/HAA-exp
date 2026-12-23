@@ -56,6 +56,33 @@ public static class ConfigTests
             }
         });
 
+        runner.Add("Config.UiPreferences_ToastTimingDefaultsAndRoundTrip", () =>
+        {
+            var dir = CreateTempDir();
+            try
+            {
+                using (var store = new ConfigStore(dir, doc, TimeSpan.FromMilliseconds(20)))
+                {
+                    Assert.False(store.Current.Ui.DisableToastAutoDismiss);
+                    Assert.Equal(3.0, store.Current.Ui.InfoToastDurationSeconds);
+
+                    store.Current.Ui.DisableToastAutoDismiss = true;
+                    store.Current.Ui.InfoToastDurationSeconds = 24.0;
+                    store.SaveImmediate();
+                }
+
+                using (var reloaded = new ConfigStore(dir, doc))
+                {
+                    Assert.True(reloaded.Current.Ui.DisableToastAutoDismiss);
+                    Assert.Equal(24.0, reloaded.Current.Ui.InfoToastDurationSeconds);
+                }
+            }
+            finally
+            {
+                CleanupDir(dir);
+            }
+        });
+
         runner.Add("Config.LegacyMigrator_ImportsOldMfwAndUiSettings", () =>
         {
             var dir = CreateTempDir();
