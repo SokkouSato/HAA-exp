@@ -16,6 +16,9 @@ public sealed record OptionCompileResult(
 /// </summary>
 public static class OptionCompiler
 {
+    public const string CombatPresetOptionKey = "haa_combat_preset";
+    public const string CombatScriptOptionKey = "haa_combat_script";
+
     public static readonly JsonSerializerOptions PipelineJsonOptions = new()
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -36,38 +39,41 @@ public static class OptionCompiler
         if (task is null)
             return new OptionCompileResult(merged, errors);
 
+        var capability = document.GetTaskCapabilities(task.Entry);
+        var replacedHidden = capability.EffectiveReplacedHiddenOptions;
+
         var rootValues = savedOptions ?? new Dictionary<string, OptionValue>(StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var optName in task.Options)
         {
-            CompileOption(document, optName, rootValues, merged, errors, visited);
+            CompileOption(document, optName, rootValues, merged, errors, visited, replacedHidden);
+        }
+
+        // Capability-driven preset selection (formation, support, and default combat script).
+        if (capability.SupportsFormation &&
+            rootValues.TryGetValue(CombatPresetOptionKey, out var presetOpt) &&
+            !string.IsNullOrWhiteSpace(presetOpt.Value))
+        {
+            var presetVal = presetOpt.Value.Trim();
+            if (!string.IsNullOrWhiteSpace(capability.SupportTargetNode))
+                DeepMerge(merged, BuildCustomActionParamOverride(capability.SupportTargetNode, presetVal));
+            if (!string.IsNullOrWhiteSpace(capability.FormationTargetNode))
+                DeepMerge(merged, BuildCustomActionParamOverride(capability.FormationTargetNode, presetVal));
+            if (capability.SupportsCombatScript && !string.IsNullOrWhiteSpace(capability.CombatScriptTargetNode))
+                DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, presetVal));
         }
 
         // Optional independent auto-combat script override driven by task capability declarations
-        // ("__official__" -> force game AUTO; "<file>.json" -> Python agent script).
-        var capability = document.GetTaskCapabilities(task.Entry);
+        // ("__official__" -> force game AUTO; "<relativePath>.json" -> Python agent script).
         if (capability.SupportsCombatScript &&
             !string.IsNullOrWhiteSpace(capability.CombatScriptTargetNode) &&
-            rootValues.TryGetValue("haa_combat_script", out var scriptOpt) &&
+            rootValues.TryGetValue(CombatScriptOptionKey, out var scriptOpt) &&
             !string.IsNullOrWhiteSpace(scriptOpt.Value))
         {
             var scriptVal = scriptOpt.Value.Trim();
             var paramVal = string.Equals(scriptVal, "__official__", StringComparison.Ordinal) ? "" : scriptVal;
-            var overrideNode = new JsonObject
-            {
-                [capability.CombatScriptTargetNode] = new JsonObject
-                {
-                    ["action"] = new JsonObject
-                    {
-                        ["param"] = new JsonObject
-                        {
-                            ["custom_action_param"] = paramVal
-                        }
-                    }
-                }
-            };
-            DeepMerge(merged, overrideNode);
+            DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, paramVal));
         }
 
         return new OptionCompileResult(merged, errors);
@@ -87,12 +93,13 @@ public static class OptionCompiler
         if (task is null)
             return active;
 
+        var replacedHidden = document.GetTaskCapabilities(task.Entry).EffectiveReplacedHiddenOptions;
         var rootValues = savedOptions ?? new Dictionary<string, OptionValue>(StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
 
         void Walk(string optName, IReadOnlyDictionary<string, OptionValue> scope)
         {
-            if (!visited.Add(optName) || !document.Options.TryGetValue(optName, out var opt))
+            if (replacedHidden.Contains(optName) || !visited.Add(optName) || !document.Options.TryGetValue(optName, out var opt))
                 return;
 
             active.Add(optName);
@@ -214,15 +221,30 @@ public static class OptionCompiler
         return Regex.IsMatch(raw, field.Verify);
     }
 
+    private static JsonObject BuildCustomActionParamOverride(string targetNode, string paramVal) => new()
+    {
+        [targetNode] = new JsonObject
+        {
+            ["action"] = new JsonObject
+            {
+                ["param"] = new JsonObject
+                {
+                    ["custom_action_param"] = paramVal
+                }
+            }
+        }
+    };
+
     private static void CompileOption(
         InterfaceDocument document,
         string optName,
         IReadOnlyDictionary<string, OptionValue> scope,
         JsonObject target,
         List<string> errors,
-        HashSet<string> visited)
+        HashSet<string> visited,
+        IReadOnlySet<string> replacedHidden)
     {
-        if (!visited.Add(optName) || !document.Options.TryGetValue(optName, out var opt))
+        if (replacedHidden.Contains(optName) || !visited.Add(optName) || !document.Options.TryGetValue(optName, out var opt))
             return;
 
         scope.TryGetValue(optName, out var saved);
@@ -242,7 +264,7 @@ public static class OptionCompiler
                     DeepMerge(target, selectedCase.PipelineOverride);
 
                 foreach (var child in selectedCase.ChildOptions)
-                    CompileOption(document, child, childScope, target, errors, visited);
+                    CompileOption(document, child, childScope, target, errors, visited, replacedHidden);
                 break;
             }
             case "checkbox":
@@ -257,7 +279,7 @@ public static class OptionCompiler
                         DeepMerge(target, c.PipelineOverride);
 
                     foreach (var child in c.ChildOptions)
-                        CompileOption(document, child, childScope, target, errors, visited);
+                        CompileOption(document, child, childScope, target, errors, visited, replacedHidden);
                 }
                 break;
             }

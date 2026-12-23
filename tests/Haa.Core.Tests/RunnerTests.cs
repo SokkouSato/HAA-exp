@@ -18,10 +18,15 @@ public static class RunnerTests
         public string RunId { get; set; } = "";
         public MaaConnectOptions? LastConnectOptions { get; private set; }
         public List<MaaConnectOptions> ConnectAttempts { get; } = [];
-        public Func<MaaConnectOptions, CancellationToken, Task<bool>>? OnConnectController { get; set; }
         public List<(string Entry, string OverrideJson)> ExecutedTasks { get; } = [];
+        public Func<IReadOnlyList<string>, CancellationToken, Task<bool>>? OnLoadResources { get; set; }
+        public Func<MaaConnectOptions, CancellationToken, Task<bool>>? OnConnectController { get; set; }
+        public Func<TimeSpan, CancellationToken, Task<bool>>? OnConnectAgent { get; set; }
         public Func<string, CancellationToken, Task<MaaTaskRunResult>>? OnRunTask { get; set; }
         public bool StopRequested { get; private set; }
+        public bool Disposed { get; private set; }
+        public bool IsDisposed { get; private set; }
+        public int DisconnectAgentCallCount { get; private set; }
         public int CachedFrameCallCount { get; private set; }
         public List<int> CachedFrameMaxWidths { get; } = [];
         public MaaImageFrame? CachedFrameToReturn { get; set; }
@@ -29,11 +34,13 @@ public static class RunnerTests
         public event Action<StageTimingRecord>? StageTimingRecorded;
         public void EmitTaskerEvent(string message, string detailsJson = "{}")
             => TaskerEvent?.Invoke(new MaaEventMessage(message, detailsJson));
+        public void EmitStageTiming(string stage, double durationMs, bool ok, string detail = "")
+            => StageTimingRecorded?.Invoke(new StageTimingRecord(RunId, stage, durationMs, ok, detail));
 
         public void ConfigureGlobal(string logDir, bool saveOnError, bool saveDraw) { }
 
         public Task<bool> LoadResourcesAsync(IReadOnlyList<string> bundlePaths, CancellationToken ct = default)
-            => Task.FromResult(bundlePaths.Count > 0);
+            => OnLoadResources is not null ? OnLoadResources(bundlePaths, ct) : Task.FromResult(bundlePaths.Count > 0);
 
         public async Task<bool> ConnectControllerAsync(MaaConnectOptions options, CancellationToken ct = default)
         {
@@ -52,13 +59,23 @@ public static class RunnerTests
         public string PrepareAgentClient(bool useTcp = true, string? preferredIdentifier = null, int timeoutMs = 20000)
             => "54321";
 
-        public Task<bool> ConnectAgentAsync(TimeSpan timeout, CancellationToken ct = default)
+        public async Task<bool> ConnectAgentAsync(TimeSpan timeout, CancellationToken ct = default)
         {
+            if (OnConnectAgent is not null)
+            {
+                var ok = await OnConnectAgent(timeout, ct).ConfigureAwait(false);
+                IsAgentConnected = ok;
+                return ok;
+            }
             IsAgentConnected = true;
-            return Task.FromResult(true);
+            return true;
         }
 
-        public void DisconnectAgent() => IsAgentConnected = false;
+        public void DisconnectAgent()
+        {
+            DisconnectAgentCallCount++;
+            IsAgentConnected = false;
+        }
 
         public async Task<MaaTaskRunResult> RunTaskAsync(string entry, string pipelineOverrideJson, CancellationToken ct = default)
         {
@@ -84,7 +101,7 @@ public static class RunnerTests
             return frame;
         }
         public (int Width, int Height)? GetResolution() => (1280, 720);
-        public void Dispose() { }
+        public void Dispose() { Disposed = true; IsDisposed = true; }
     }
 
     private sealed class FakeRuntimeFactory(FakeMaaSession session) : IMaaRuntimeFactory
@@ -94,15 +111,18 @@ public static class RunnerTests
 
     private sealed class FakeAgentLauncher : IAgentProcessLauncher
     {
-        private sealed class FakeHandle : IAgentProcessHandle
+        public sealed class FakeHandle(bool waitForExitResult = true) : IAgentProcessHandle
         {
             public bool Killed { get; private set; }
-            public bool HasExited => true;
-            public Task<bool> WaitForExitAsync(TimeSpan timeout) => Task.FromResult(true);
+            public bool Disposed { get; private set; }
+            public bool HasExited => waitForExitResult || Killed;
+            public Task<bool> WaitForExitAsync(TimeSpan timeout) => Task.FromResult(waitForExitResult);
             public void KillTree() => Killed = true;
-            public void Dispose() { }
+            public void Dispose() => Disposed = true;
         }
 
+        public bool WaitForExitResult { get; set; } = true;
+        public FakeHandle? LastHandle { get; private set; }
         public int StartCount { get; private set; }
         public string? LastRunId { get; private set; }
         public Action<string, bool>? LastOutputCallback { get; private set; }
@@ -115,7 +135,9 @@ public static class RunnerTests
             LastRunId = runId;
             LastOutputCallback = onOutputLine;
             onOutputLine("16:00:00.000 | INFO  | AgentServer已启动", false);
-            return new FakeHandle();
+            var handle = new FakeHandle(WaitForExitResult);
+            LastHandle = handle;
+            return handle;
         }
     }
 
@@ -1037,6 +1059,590 @@ public static class RunnerTests
             finally
             {
                 try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+            }
+        });
+
+        runner.AddAsync("Runner.Startup_ParallelizesResourceAgentAndControllerStages", async () =>
+        {
+            var session = new FakeMaaSession();
+            var agent = new FakeAgentLauncher();
+            var taskRunner = new TaskRunner(
+                repoRoot,
+                new FakeRuntimeFactory(session),
+                new EmulatorDiscovery(new EmptyEnv()),
+                agent,
+                new FakePostActionSystem());
+
+            int inFlight = 0;
+            int maxInFlight = 0;
+            var allThreeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            void RecordEnter()
+            {
+                var current = Interlocked.Increment(ref inFlight);
+                int prev;
+                do { prev = Volatile.Read(ref maxInFlight); }
+                while (current > prev && Interlocked.CompareExchange(ref maxInFlight, current, prev) != prev);
+                if (current == 3)
+                    allThreeEntered.TrySetResult();
+            }
+
+            async Task<bool> SimulateStageAsync(string detail, int delayMs, CancellationToken ct)
+            {
+                var sw = Stopwatch.StartNew();
+                RecordEnter();
+                try
+                {
+                    // Wait briefly for all 3 startup stages to be in-flight together; fails if executed sequentially.
+                    var overlap = await Task.WhenAny(allThreeEntered.Task, Task.Delay(1500, ct)).ConfigureAwait(false);
+                    if (overlap != allThreeEntered.Task)
+                        throw new InvalidOperationException($"Startup stage '{detail}' did not overlap with sibling stages (maxInFlight={Volatile.Read(ref maxInFlight)}).");
+
+                    await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                    return true;
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref inFlight);
+                    sw.Stop();
+                    session.EmitStageTiming("startup", sw.Elapsed.TotalMilliseconds, true, detail);
+                }
+            }
+
+            session.OnLoadResources = (bundles, ct) => SimulateStageAsync($"load_resources:bundles={bundles.Count}", 160, ct);
+            session.OnConnectAgent = (_, ct) => SimulateStageAsync("connect_agent", 160, ct);
+            session.OnConnectController = (_, ct) => SimulateStageAsync("connect_controller", 160, ct);
+
+            var profile = HaaProfile.CreateDefault();
+            profile.Connection.AdbPath = @"C:\adb.exe";
+            profile.Connection.Address = "emulator-5554";
+            profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+            var outcome = await taskRunner.RunAsync(profile, doc);
+            Assert.True(outcome.Succeeded, outcome.Summary);
+            Assert.Equal(3, Volatile.Read(ref maxInFlight), $"Expected all 3 startup stages to overlap concurrently, got maxInFlight={maxInFlight}.");
+
+            Assert.NotNull(outcome.StageTimings);
+            var timings = outcome.StageTimings!;
+            var loadRec = timings.FirstOrDefault(t => t.Stage == "startup" && t.Detail.StartsWith("load_resources", StringComparison.Ordinal));
+            var agentRec = timings.FirstOrDefault(t => t.Stage == "startup" && t.Detail == "connect_agent");
+            var ctrlRec = timings.FirstOrDefault(t => t.Stage == "startup" && t.Detail == "connect_controller");
+            var readyRec = timings.FirstOrDefault(t => t.Stage == "startup" && t.Detail == "ready");
+
+            Assert.NotNull(loadRec);
+            Assert.NotNull(agentRec);
+            Assert.NotNull(ctrlRec);
+            Assert.NotNull(readyRec);
+            Assert.True(timings.All(t => t.RunId == outcome.RunId));
+
+            var sumMs = loadRec!.DurationMs + agentRec!.DurationMs + ctrlRec!.DurationMs;
+            Assert.True(readyRec!.DurationMs < sumMs * 0.75,
+                $"Expected parallel startup duration ({readyRec.DurationMs:0.0} ms) to be significantly below sequential sum ({sumMs:0.0} ms).");
+
+            Console.WriteLine($"    [Metric StartupParallel] loadMs={loadRec.DurationMs:0.0} agentMs={agentRec.DurationMs:0.0} ctrlMs={ctrlRec.DurationMs:0.0} sumMs={sumMs:0.0} totalStartupMs={readyRec.DurationMs:0.0} speedup={sumMs / Math.Max(1.0, readyRec.DurationMs):0.00}x maxConcurrency={maxInFlight}");
+        });
+
+        runner.AddAsync("Runner.Startup_SingleStageFailure_CancelsSiblingsAndCleansUpAgentProcess", async () =>
+        {
+            // Case 1: Controller fails while resource & agent stages are running -> cancels siblings & cleans up agent process
+            {
+                var session = new FakeMaaSession();
+                var agent = new FakeAgentLauncher { WaitForExitResult = false };
+                var taskRunner = new TaskRunner(
+                    repoRoot,
+                    new FakeRuntimeFactory(session),
+                    new EmulatorDiscovery(new EmptyEnv()),
+                    agent,
+                    new FakePostActionSystem());
+
+                var resourceCanceled = false;
+                var agentCanceled = false;
+                var resourceStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var agentStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                session.OnLoadResources = async (_, ct) =>
+                {
+                    resourceStarted.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(5000, ct).ConfigureAwait(false);
+                        return true;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        resourceCanceled = true;
+                        throw;
+                    }
+                };
+
+                session.OnConnectAgent = async (_, ct) =>
+                {
+                    agentStarted.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(5000, ct).ConfigureAwait(false);
+                        return true;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        agentCanceled = true;
+                        throw;
+                    }
+                };
+
+                session.OnConnectController = async (_, _) =>
+                {
+                    await Task.WhenAll(resourceStarted.Task, agentStarted.Task).ConfigureAwait(false);
+                    return false;
+                };
+
+                var profile = HaaProfile.CreateDefault();
+                profile.Connection.AdbPath = @"C:\adb.exe";
+                profile.Connection.Address = "emulator-5554";
+                profile.Connection.RestartAdbServerOnFail = false;
+                profile.Connection.LaunchEmulatorOnConnectFail = false;
+                profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var sw = Stopwatch.StartNew();
+                var outcome = await taskRunner.RunAsync(profile, doc);
+                sw.Stop();
+
+                Assert.False(outcome.Succeeded);
+                Assert.False(outcome.PreflightFailed);
+                Assert.Contains("设备连接失败", outcome.Summary);
+                Assert.True(resourceCanceled, "Resource stage must be canceled promptly when controller stage fails.");
+                Assert.True(agentCanceled, "Agent stage must be canceled promptly when controller stage fails.");
+                Assert.True(sw.ElapsedMilliseconds < 3000, $"Expected fast cancellation teardown, took {sw.ElapsedMilliseconds}ms.");
+                Assert.NotNull(agent.LastHandle);
+                Assert.True(agent.LastHandle!.Killed, "Unexited agent process must be force-killed on startup failure.");
+                Assert.True(agent.LastHandle.Disposed, "Agent process handle must be disposed on startup failure.");
+                Assert.True(session.DisconnectAgentCallCount >= 1);
+                Assert.True(session.Disposed, "Session must be disposed on startup failure.");
+                Assert.Equal(RunnerPhase.Idle, taskRunner.Phase);
+            }
+
+            // Case 2: Deterministic failure precedence when all 3 stages fail simultaneously -> resource wins
+            {
+                var session = new FakeMaaSession();
+                var agent = new FakeAgentLauncher();
+                var taskRunner = new TaskRunner(
+                    repoRoot,
+                    new FakeRuntimeFactory(session),
+                    new EmulatorDiscovery(new EmptyEnv()),
+                    agent,
+                    new FakePostActionSystem());
+
+                using var barrier = new Barrier(3);
+                session.OnLoadResources = (_, _) => { barrier.SignalAndWait(TimeSpan.FromSeconds(2)); return Task.FromResult(false); };
+                session.OnConnectAgent = (_, _) => { barrier.SignalAndWait(TimeSpan.FromSeconds(2)); return Task.FromResult(false); };
+                session.OnConnectController = (_, _) => { barrier.SignalAndWait(TimeSpan.FromSeconds(2)); return Task.FromResult(false); };
+
+                var profile = HaaProfile.CreateDefault();
+                profile.Connection.AdbPath = @"C:\adb.exe";
+                profile.Connection.Address = "emulator-5554";
+                profile.Connection.RestartAdbServerOnFail = false;
+                profile.Connection.LaunchEmulatorOnConnectFail = false;
+                profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var outcome = await taskRunner.RunAsync(profile, doc);
+                Assert.False(outcome.Succeeded);
+                Assert.Equal("资源加载失败。", outcome.Summary);
+                Assert.True(session.Disposed);
+            }
+
+            // Case 3: Deterministic failure precedence when agent & controller fail simultaneously -> agent wins
+            {
+                var session = new FakeMaaSession();
+                var agent = new FakeAgentLauncher();
+                var taskRunner = new TaskRunner(
+                    repoRoot,
+                    new FakeRuntimeFactory(session),
+                    new EmulatorDiscovery(new EmptyEnv()),
+                    agent,
+                    new FakePostActionSystem());
+
+                using var barrier = new Barrier(2);
+                session.OnLoadResources = (_, _) => Task.FromResult(true);
+                session.OnConnectAgent = (_, _) => { barrier.SignalAndWait(TimeSpan.FromSeconds(2)); return Task.FromResult(false); };
+                session.OnConnectController = (_, _) => { barrier.SignalAndWait(TimeSpan.FromSeconds(2)); return Task.FromResult(false); };
+
+                var profile = HaaProfile.CreateDefault();
+                profile.Connection.AdbPath = @"C:\adb.exe";
+                profile.Connection.Address = "emulator-5554";
+                profile.Connection.RestartAdbServerOnFail = false;
+                profile.Connection.LaunchEmulatorOnConnectFail = false;
+                profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var outcome = await taskRunner.RunAsync(profile, doc);
+                Assert.False(outcome.Succeeded);
+                Assert.Equal("Agent 握手失败。", outcome.Summary);
+                Assert.True(session.Disposed);
+            }
+        });
+
+        runner.AddAsync("Runner.Startup_ExternalCancellation_CancelsAllStagesAndCleansUp", async () =>
+        {
+            var session = new FakeMaaSession();
+            var agent = new FakeAgentLauncher { WaitForExitResult = false };
+            var taskRunner = new TaskRunner(
+                repoRoot,
+                new FakeRuntimeFactory(session),
+                new EmulatorDiscovery(new EmptyEnv()),
+                agent,
+                new FakePostActionSystem());
+
+            int entered = 0;
+            var allEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int canceledCount = 0;
+
+            async Task<bool> WaitUntilCanceledAsync(CancellationToken ct)
+            {
+                if (Interlocked.Increment(ref entered) == 3)
+                    allEntered.TrySetResult();
+                try
+                {
+                    await Task.Delay(5000, ct).ConfigureAwait(false);
+                    return true;
+                }
+                catch (OperationCanceledException)
+                {
+                    Interlocked.Increment(ref canceledCount);
+                    throw;
+                }
+            }
+
+            session.OnLoadResources = (_, ct) => WaitUntilCanceledAsync(ct);
+            session.OnConnectAgent = (_, ct) => WaitUntilCanceledAsync(ct);
+            session.OnConnectController = (_, ct) => WaitUntilCanceledAsync(ct);
+
+            var profile = HaaProfile.CreateDefault();
+            profile.Connection.AdbPath = @"C:\adb.exe";
+            profile.Connection.Address = "emulator-5554";
+            profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+            var runTask = taskRunner.RunAsync(profile, doc);
+            var reached = await Task.WhenAny(allEntered.Task, Task.Delay(2000)).ConfigureAwait(false);
+            Assert.True(reached == allEntered.Task, "All 3 startup stages should start concurrently.");
+
+            taskRunner.Stop();
+            var outcome = await runTask;
+
+            Assert.False(outcome.Succeeded);
+            Assert.Equal("任务已停止。", outcome.Summary);
+            Assert.Equal(3, Volatile.Read(ref canceledCount));
+            Assert.NotNull(agent.LastHandle);
+            Assert.True(agent.LastHandle!.Killed);
+            Assert.True(agent.LastHandle.Disposed);
+            Assert.True(session.Disposed);
+            Assert.Equal(RunnerPhase.Idle, taskRunner.Phase);
+        });
+
+        runner.Add("Runner.NativeMaaSession_ConcurrentBinding_RegistersControllerSinkExactlyOnceInBothOrders", () =>
+        {
+            const nint taskerHandle = 0x1001;
+            const nint ctrlHandle = 0x2002;
+            const nint agentHandle = 0x3003;
+
+            // Order 1: Agent binds first, then Controller binds
+            {
+                var taskerBinds = new List<(nint Tasker, nint Ctrl)>();
+                var sinkRegs = new List<(nint Agent, nint Ctrl)>();
+                using var s = new NativeMaaSession(
+                    taskerHandle,
+                    (t, c) => taskerBinds.Add((t, c)),
+                    (a, c) => sinkRegs.Add((a, c)));
+
+                Assert.True(s.BindAgentClientAndRegisterSink(agentHandle));
+                Assert.Equal(0, sinkRegs.Count);
+
+                s.RegisterPendingControllerHandle(ctrlHandle);
+                Assert.True(s.BindControllerAndRegisterSink(ctrlHandle));
+                Assert.Equal(1, taskerBinds.Count);
+                Assert.Equal(1, sinkRegs.Count);
+                Assert.Equal((agentHandle, ctrlHandle), sinkRegs[0]);
+            }
+
+            // Order 2: Controller binds first, then Agent binds
+            {
+                var taskerBinds = new List<(nint Tasker, nint Ctrl)>();
+                var sinkRegs = new List<(nint Agent, nint Ctrl)>();
+                using var s = new NativeMaaSession(
+                    taskerHandle,
+                    (t, c) => taskerBinds.Add((t, c)),
+                    (a, c) => sinkRegs.Add((a, c)));
+
+                s.RegisterPendingControllerHandle(ctrlHandle);
+                Assert.True(s.BindControllerAndRegisterSink(ctrlHandle));
+                Assert.Equal(1, taskerBinds.Count);
+                Assert.Equal(0, sinkRegs.Count);
+
+                Assert.True(s.BindAgentClientAndRegisterSink(agentHandle));
+                Assert.Equal(1, sinkRegs.Count);
+                Assert.Equal((agentHandle, ctrlHandle), sinkRegs[0]);
+            }
+
+            // Order 3: Controller handle created (connecting), Agent binds mid-connect, then Controller finishes binding
+            {
+                var sinkRegs = new List<(nint Agent, nint Ctrl)>();
+                using var s = new NativeMaaSession(
+                    taskerHandle,
+                    (_, _) => { },
+                    (a, c) => sinkRegs.Add((a, c)));
+
+                s.RegisterPendingControllerHandle(ctrlHandle);
+                Assert.True(s.BindAgentClientAndRegisterSink(agentHandle));
+                Assert.Equal(0, sinkRegs.Count, "Sink must not be registered before controller finishes connecting and binding.");
+
+                Assert.True(s.BindControllerAndRegisterSink(ctrlHandle));
+                Assert.Equal(1, sinkRegs.Count);
+                Assert.Equal((agentHandle, ctrlHandle), sinkRegs[0]);
+            }
+
+            // Order 4: Concurrent multi-threaded race across 50 iterations
+            for (int iter = 0; iter < 50; iter++)
+            {
+                int regCount = 0;
+                using var s = new NativeMaaSession(
+                    taskerHandle,
+                    (_, _) => { },
+                    (_, _) => Interlocked.Increment(ref regCount));
+
+                s.RegisterPendingControllerHandle(ctrlHandle);
+                using var barrier = new Barrier(2);
+                var t1 = Task.Run(() =>
+                {
+                    barrier.SignalAndWait(TimeSpan.FromSeconds(2));
+                    s.BindControllerAndRegisterSink(ctrlHandle);
+                });
+                var t2 = Task.Run(() =>
+                {
+                    barrier.SignalAndWait(TimeSpan.FromSeconds(2));
+                    s.BindAgentClientAndRegisterSink(agentHandle);
+                });
+                Task.WaitAll(t1, t2);
+
+                Assert.Equal(1, Volatile.Read(ref regCount), $"Iteration {iter}: expected exactly 1 controller sink registration, got {regCount}.");
+            }
+        });
+
+        runner.AddAsync("Runner.PostActionPolicy_NullDefaultCallbacks_DoesNotReportUnexecutedExitModes", async () =>
+        {
+            var defaultSys = new DefaultPostActionSystem();
+
+            var closeCfg = new PostActionConfig { ExitMode = PostActionExitMode.CloseSoftware };
+            var closeExecuted = await PostActionPolicy.ExecuteAsync(closeCfg, null, runSucceeded: true, defaultSys);
+            Assert.Equal(0, closeExecuted.Count);
+
+            var runOtherCfg = new PostActionConfig { ExitMode = PostActionExitMode.RunOther, OtherProfileId = "p2" };
+            var switchExecuted = await PostActionPolicy.ExecuteAsync(runOtherCfg, null, runSucceeded: true, defaultSys);
+            Assert.Equal(0, switchExecuted.Count);
+
+            var closed = false;
+            string? switchedTo = null;
+            var wiredSys = new DefaultPostActionSystem
+            {
+                OnCloseSoftware = () => closed = true,
+                OnSwitchProfile = id => { switchedTo = id; return Task.CompletedTask; }
+            };
+
+            var closeOk = await PostActionPolicy.ExecuteAsync(closeCfg, null, runSucceeded: true, wiredSys);
+            Assert.True(closed);
+            Assert.Equal(1, closeOk.Count);
+            Assert.Equal("close_software", closeOk[0]);
+
+            var switchOk = await PostActionPolicy.ExecuteAsync(runOtherCfg, null, runSucceeded: true, wiredSys);
+            Assert.Equal("p2", switchedTo);
+            Assert.Equal(1, switchOk.Count);
+            Assert.Equal("run_other", switchOk[0]);
+
+            var rejectedSys = new DefaultPostActionSystem
+            {
+                OnSwitchProfileWithResult = _ => Task.FromResult(false)
+            };
+            var rejected = await PostActionPolicy.ExecuteAsync(runOtherCfg, null, runSucceeded: true, rejectedSys);
+            Assert.Equal(0, rejected.Count);
+        });
+
+        runner.AddAsync("Runner.PostIdleExitActions_RunAfterTeardownAndIdleReset_AndSupportChaining", async () =>
+        {
+            var docNoAgent = doc with { Agent = null };
+
+            // 1. CloseSoftware runs only after session teardown and RunnerPhase.Idle reset
+            {
+                var session = new FakeMaaSession();
+                TaskRunner? taskRunner = null;
+                RunnerPhase? phaseAtClose = null;
+                bool? disposedAtClose = null;
+                var postSys = new DefaultPostActionSystem
+                {
+                    OnCloseSoftware = () =>
+                    {
+                        phaseAtClose = taskRunner!.Phase;
+                        disposedAtClose = session.IsDisposed;
+                    }
+                };
+                taskRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(session), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), postSys);
+
+                var profile = HaaProfile.CreateDefault("p-close", "Close Profile");
+                profile.Connection.AdbPath = @"C:\adb.exe";
+                profile.Connection.Address = "emulator-5554";
+                profile.PostAction.ExitMode = PostActionExitMode.CloseSoftware;
+                profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var outcome = await taskRunner.RunAsync(profile, docNoAgent);
+                Assert.True(outcome.Succeeded, outcome.Summary);
+                Assert.Equal(RunnerPhase.Idle, phaseAtClose);
+                Assert.Equal(true, disposedAtClose);
+                Assert.True(outcome.ExecutedPostActions.Contains("close_software"));
+            }
+
+            // 2. RunOther chains profile A -> B after RunnerPhase.Idle without re-entrancy preflight failure
+            {
+                var executedOrder = new List<string>();
+                TaskRunner? taskRunner = null;
+
+                var profileA = HaaProfile.CreateDefault("profile-a", "Profile A");
+                profileA.Connection.AdbPath = @"C:\adb.exe";
+                profileA.Connection.Address = "emulator-5554";
+                profileA.PostAction.ExitMode = PostActionExitMode.RunOther;
+                profileA.PostAction.OtherProfileId = "profile-b";
+                profileA.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var profileB = HaaProfile.CreateDefault("profile-b", "Profile B");
+                profileB.Connection.AdbPath = @"C:\adb.exe";
+                profileB.Connection.Address = "emulator-5554";
+                profileB.PostAction.ExitMode = PostActionExitMode.None;
+                profileB.Tasks.Add(new TaskEntryConfig { Name = "领取奖励", Entry = "Reward.Entry", Enabled = true });
+
+                var profilesById = new Dictionary<string, HaaProfile>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [profileA.Id] = profileA,
+                    [profileB.Id] = profileB
+                };
+
+                TaskRunOutcome? outcomeB = null;
+                RunnerPhase? phaseAtSwitch = null;
+                var postSys = new DefaultPostActionSystem
+                {
+                    OnSwitchProfileWithResult = async targetId =>
+                    {
+                        phaseAtSwitch = taskRunner!.Phase;
+                        if (!profilesById.TryGetValue(targetId, out var next))
+                            return false;
+                        outcomeB = await taskRunner.RunAsync(next, docNoAgent);
+                        return true;
+                    }
+                };
+
+                var session = new FakeMaaSession
+                {
+                    OnRunTask = (entry, _) =>
+                    {
+                        executedOrder.Add(entry);
+                        return Task.FromResult(new MaaTaskRunResult(true, MaaStatus.Succeeded));
+                    }
+                };
+
+                taskRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(session), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), postSys);
+
+                var outcomeA = await taskRunner.RunAsync(profileA, docNoAgent);
+                Assert.True(outcomeA.Succeeded, outcomeA.Summary);
+                Assert.NotNull(outcomeB);
+                Assert.True(outcomeB!.Succeeded, outcomeB.Summary);
+                Assert.False(outcomeB.PreflightFailed);
+                Assert.Equal(RunnerPhase.Idle, phaseAtSwitch);
+                Assert.Equal(2, executedOrder.Count);
+                Assert.Equal("Startup.Entry", executedOrder[0]);
+                Assert.Equal("Reward.Entry", executedOrder[1]);
+                Assert.True(outcomeA.ExecutedPostActions.Contains("run_other"));
+            }
+        });
+
+        runner.AddAsync("Runner.PostIdleProfileChaining_PreventsSelfLoopAndCycleWithWarning", async () =>
+        {
+            var docNoAgent = doc with { Agent = null };
+
+            // 1. Self-loop A -> A aborts with warning and does not invoke switch callback
+            {
+                var switchCalls = 0;
+                var logs = new List<HaaLogEntry>();
+                var postSys = new DefaultPostActionSystem
+                {
+                    OnSwitchProfile = _ => { switchCalls++; return Task.CompletedTask; }
+                };
+                var taskRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(new FakeMaaSession()), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), postSys);
+                taskRunner.LogEmitted += logs.Add;
+
+                var profileA = HaaProfile.CreateDefault("profile-a", "Profile A");
+                profileA.Connection.AdbPath = @"C:\adb.exe";
+                profileA.Connection.Address = "emulator-5554";
+                profileA.PostAction.ExitMode = PostActionExitMode.RunOther;
+                profileA.PostAction.OtherProfileId = "profile-a";
+                profileA.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var outcome = await taskRunner.RunAsync(profileA, docNoAgent);
+                Assert.True(outcome.Succeeded, outcome.Summary);
+                Assert.Equal(0, switchCalls);
+                Assert.False(outcome.ExecutedPostActions.Contains("run_other"));
+                Assert.True(logs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("跳过切换配置")));
+            }
+
+            // 2. Two-profile cycle A -> B -> A visits each profile once, emits warning, and resets chain state afterward
+            {
+                var visitedRuns = new List<string>();
+                var logs = new List<HaaLogEntry>();
+                TaskRunner? taskRunner = null;
+
+                var profileA = HaaProfile.CreateDefault("profile-a", "Profile A");
+                profileA.Connection.AdbPath = @"C:\adb.exe";
+                profileA.Connection.Address = "emulator-5554";
+                profileA.PostAction.ExitMode = PostActionExitMode.RunOther;
+                profileA.PostAction.OtherProfileId = "profile-b";
+                profileA.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var profileB = HaaProfile.CreateDefault("profile-b", "Profile B");
+                profileB.Connection.AdbPath = @"C:\adb.exe";
+                profileB.Connection.Address = "emulator-5554";
+                profileB.PostAction.ExitMode = PostActionExitMode.RunOther;
+                profileB.PostAction.OtherProfileId = "profile-a";
+                profileB.Tasks.Add(new TaskEntryConfig { Name = "领取奖励", Entry = "Reward.Entry", Enabled = true });
+
+                var profilesById = new Dictionary<string, HaaProfile>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [profileA.Id] = profileA,
+                    [profileB.Id] = profileB
+                };
+
+                var postSys = new DefaultPostActionSystem
+                {
+                    OnSwitchProfileWithResult = async targetId =>
+                    {
+                        if (!profilesById.TryGetValue(targetId, out var next))
+                            return false;
+                        visitedRuns.Add(next.Id);
+                        await taskRunner!.RunAsync(next, docNoAgent);
+                        return true;
+                    }
+                };
+
+                taskRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(new FakeMaaSession()), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), postSys);
+                taskRunner.LogEmitted += logs.Add;
+
+                visitedRuns.Add(profileA.Id);
+                var outcome = await taskRunner.RunAsync(profileA, docNoAgent);
+                Assert.True(outcome.Succeeded, outcome.Summary);
+                Assert.Equal(2, visitedRuns.Count);
+                Assert.Equal("profile-a", visitedRuns[0]);
+                Assert.Equal("profile-b", visitedRuns[1]);
+                Assert.True(logs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("循环")));
+
+                // After chain unwinds, a fresh run A -> B (with B stopping) works cleanly
+                visitedRuns.Clear();
+                profileB.PostAction.ExitMode = PostActionExitMode.None;
+                visitedRuns.Add(profileA.Id);
+                var freshOutcome = await taskRunner.RunAsync(profileA, docNoAgent);
+                Assert.True(freshOutcome.Succeeded, freshOutcome.Summary);
+                Assert.Equal(2, visitedRuns.Count);
             }
         });
     }

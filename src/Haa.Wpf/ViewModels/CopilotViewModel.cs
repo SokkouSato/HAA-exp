@@ -567,7 +567,7 @@ public sealed class SupportRuleRowViewModel : ObservableObject
 /// <summary>
 /// Clean MAA-style visual "战斗配队" (2-Row Square Formation + Simple/Custom-Regex Support Rules + Validated Fight Script).
 /// </summary>
-public sealed class CopilotViewModel : ObservableObject
+public sealed class CopilotViewModel : ValidatableObservableObject
 {
     public static readonly IReadOnlyList<NamedOption> TieBreakerOptions =
     [
@@ -800,6 +800,7 @@ public sealed class CopilotViewModel : ObservableObject
             OnPropertyChanged(nameof(IsFilterExpressionValid));
             OnPropertyChanged(nameof(FilterExpressionError));
             OnPropertyChanged(nameof(HasFilterExpressionError));
+            SyncFilterExpressionValidation();
             MarkDirtyAndRefreshPreview();
         }
     }
@@ -815,6 +816,7 @@ public sealed class CopilotViewModel : ObservableObject
             OnPropertyChanged(nameof(IsFilterExpressionValid));
             OnPropertyChanged(nameof(FilterExpressionError));
             OnPropertyChanged(nameof(HasFilterExpressionError));
+            SyncFilterExpressionValidation();
             MarkDirtyAndRefreshPreview();
         }
     }
@@ -844,6 +846,7 @@ public sealed class CopilotViewModel : ObservableObject
             OnPropertyChanged(nameof(IsFormulaValid));
             OnPropertyChanged(nameof(FormulaErrorMessage));
             OnPropertyChanged(nameof(HasFormulaError));
+            SyncSortExpressionValidation();
             MarkDirtyAndRefreshPreview();
         }
     }
@@ -859,6 +862,7 @@ public sealed class CopilotViewModel : ObservableObject
             OnPropertyChanged(nameof(IsFormulaValid));
             OnPropertyChanged(nameof(FormulaErrorMessage));
             OnPropertyChanged(nameof(HasFormulaError));
+            SyncSortExpressionValidation();
             MarkDirtyAndRefreshPreview();
         }
     }
@@ -907,6 +911,7 @@ public sealed class CopilotViewModel : ObservableObject
         {
             if (SetProperty(ref _fightScriptError, value))
                 OnPropertyChanged(nameof(HasFightScriptError));
+            SetError(nameof(FightScriptText), value);
         }
     }
 
@@ -1053,6 +1058,8 @@ public sealed class CopilotViewModel : ObservableObject
 
             _fightScriptText = FightActionValidator.FormatNode(doc.FightNode);
             ValidateFightScript(_fightScriptText);
+            SyncFilterExpressionValidation();
+            SyncSortExpressionValidation();
 
             RuleRows.Clear();
             foreach (var f in rule.Filters)
@@ -1184,6 +1191,12 @@ public sealed class CopilotViewModel : ObservableObject
         if (res.Selected is null) return;
         row.Value = res.Selected.Id;
     }
+
+    private void SyncFilterExpressionValidation()
+        => SetError(nameof(FilterExpression), FilterExpressionError);
+
+    private void SyncSortExpressionValidation()
+        => SetError(nameof(SortExpression), FormulaErrorMessage);
 
     private void ValidateFightScript(string raw)
     {

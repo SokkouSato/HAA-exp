@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using Haa.Core.Config;
 using Haa.Core.Emulator;
 using Haa.Core.Interface;
@@ -172,6 +173,10 @@ public sealed class TaskRunner : IDisposable
     private readonly LogCompactor _logCompactor = new();
 
     private readonly object _stateLock = new();
+    private readonly object _logLock = new();
+    private readonly object _chainLock = new();
+    private readonly HashSet<string> _visitedChainProfileIds = new(StringComparer.OrdinalIgnoreCase);
+    private int _chainDepth;
     private CancellationTokenSource? _runCts;
     private IMaaSession? _activeSession;
     private IAgentProcessHandle? _activeAgentProc;
@@ -289,6 +294,8 @@ public sealed class TaskRunner : IDisposable
         IAgentProcessHandle? agentProc = null;
         IMaaSession? session = null;
         TaskRunOutcome? outcome = null;
+        var shouldExecuteExitAction = false;
+        var exitActionRunSucceeded = false;
 
         try
         {
@@ -325,12 +332,13 @@ public sealed class TaskRunner : IDisposable
                     {
                         try { session.DisconnectAgent(); } catch { }
                     }
-                    if (agentProc is not null)
+                    var activeAgentProc = Volatile.Read(ref agentProc);
+                    if (activeAgentProc is not null)
                     {
-                        var exited = await agentProc.WaitForExitAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(false);
+                        var exited = await activeAgentProc.WaitForExitAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(false);
                         if (!exited)
-                            agentProc.KillTree();
-                        agentProc.Dispose();
+                            activeAgentProc.KillTree();
+                        activeAgentProc.Dispose();
                     }
                     if (session is not null)
                     {
@@ -347,7 +355,7 @@ public sealed class TaskRunner : IDisposable
             if (session is not null)
                 session.StageTimingRecorded -= OnSessionStageTiming;
 
-            var stopDetail = session is null && agentProc is null
+            var stopDetail = session is null && Volatile.Read(ref agentProc) is null
                 ? "no_session"
                 : teardown.IsCompleted ? "clean" : "timeout";
             RecordStage(new StageTimingRecord(runId, "stop", GetElapsedMs(stopStartTs), teardown.IsCompleted, stopDetail));
@@ -370,11 +378,27 @@ public sealed class TaskRunner : IDisposable
             PhaseChanged?.Invoke(RunnerPhase.Idle);
         }
 
-        return (outcome ?? new TaskRunOutcome(false, false, "任务已停止。", states, [])) with
+        var finalOutcome = (outcome ?? new TaskRunOutcome(false, false, "任务已停止。", states, [])) with
         {
             RunId = runId,
             StageTimings = SnapshotTimings()
         };
+
+        if (shouldExecuteExitAction)
+        {
+            var executedExitActions = await ExecutePostIdleExitActionAsync(
+                profile,
+                exitActionRunSucceeded).ConfigureAwait(false);
+            if (executedExitActions.Count > 0)
+            {
+                var combined = new List<string>(finalOutcome.ExecutedPostActions.Count + executedExitActions.Count);
+                combined.AddRange(finalOutcome.ExecutedPostActions);
+                combined.AddRange(executedExitActions);
+                finalOutcome = finalOutcome with { ExecutedPostActions = combined };
+            }
+        }
+
+        return finalOutcome;
 
         async Task<TaskRunOutcome> ExecuteRunBodyAsync()
         {
@@ -485,133 +509,239 @@ public sealed class TaskRunner : IDisposable
                 await RunShellCommandLineAsync(profile.Runtime.PreRunScript, ct).ConfigureAwait(false);
             }
 
-            Emit(LogLevel.Info, $"加载资源包：{resSpec.Label}");
-            if (!await session.LoadResourcesAsync(bundlePaths, ct).ConfigureAwait(false))
+            if (ct.IsCancellationRequested)
             {
-                if (ct.IsCancellationRequested)
-                {
-                    Emit(LogLevel.Warning, "任务已由用户手动停止。");
-                    return new TaskRunOutcome(false, false, "任务已停止。", states, []);
-                }
-                Emit(LogLevel.Error, "MaaResource 加载失败，请检查 assets/resource 目录完整性。");
-                return new TaskRunOutcome(false, false, "资源加载失败。", states, []);
+                Emit(LogLevel.Warning, "任务已由用户手动停止。");
+                return new TaskRunOutcome(false, false, "任务已停止。", states, []);
             }
 
-            // ---- Launch & bind Python Agent (if interface defines one) ----
+            // ---- Parallel Startup: Resource loading, Python Agent boot/handshake, and ADB Controller connection ----
             string? lastAgentError = null;
-            if (interfaceDoc.Agent is not null)
+            using var startupCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var startupCt = startupCts.Token;
+
+            void CancelSiblingStartupStages()
             {
-                var (pyExe, agentScript) = ResolveAgentPaths(interfaceDoc.Agent);
-                if (string.IsNullOrEmpty(pyExe) || string.IsNullOrEmpty(agentScript))
+                try { startupCts.Cancel(); } catch { }
+            }
+
+            async Task<StartupStageResult> LoadResourcesStageAsync()
+            {
+                try
                 {
-                    Emit(LogLevel.Error, $"未找到 Python 运行时或 Agent 脚本（期望 python: {pyExe}, script: {agentScript}）。");
-                    return new TaskRunOutcome(false, true, "缺少 Python Agent 运行环境。", states, []);
-                }
+                    if (startupCt.IsCancellationRequested)
+                        return StartupStageResult.Canceled();
 
-                var agentTimeoutSec = Math.Clamp(profile.Runtime.AgentTimeoutSeconds, 5, 120);
-                var identifier = session.PrepareAgentClient(useTcp: true, timeoutMs: agentTimeoutSec * 1000);
-                Emit(LogLevel.Info, $"启动 Python Agent（端口 {identifier}）");
-
-                agentProc = _agentLauncher.Start(
-                    pyExe,
-                    agentScript,
-                    identifier,
-                    _appRoot,
-                    (line, _) =>
+                    Emit(LogLevel.Info, $"加载资源包：{resSpec.Label}");
+                    if (!await session.LoadResourcesAsync(bundlePaths, startupCt).ConfigureAwait(false))
                     {
-                        var entry = _logCompactor.IngestRawLine(line, "Agent", LogLevel.Info);
-                        if (entry is not null)
+                        CancelSiblingStartupStages();
+                        return StartupStageResult.Failed(
+                            preflightFailed: false,
+                            errorLogMessage: "MaaResource 加载失败，请检查 assets/resource 目录完整性。",
+                            outcomeSummary: "资源加载失败。");
+                    }
+
+                    return StartupStageResult.Success();
+                }
+                catch (OperationCanceledException) when (startupCt.IsCancellationRequested)
+                {
+                    return StartupStageResult.Canceled();
+                }
+                catch (Exception ex)
+                {
+                    CancelSiblingStartupStages();
+                    return StartupStageResult.Faulted(ex);
+                }
+            }
+
+            async Task<StartupStageResult> ConnectAgentStageAsync()
+            {
+                if (interfaceDoc.Agent is null)
+                    return StartupStageResult.Success();
+
+                try
+                {
+                    if (startupCt.IsCancellationRequested)
+                        return StartupStageResult.Canceled();
+
+                    var (pyExe, agentScript) = ResolveAgentPaths(interfaceDoc.Agent);
+                    if (string.IsNullOrEmpty(pyExe) || string.IsNullOrEmpty(agentScript))
+                    {
+                        CancelSiblingStartupStages();
+                        return StartupStageResult.Failed(
+                            preflightFailed: true,
+                            errorLogMessage: $"未找到 Python 运行时或 Agent 脚本（期望 python: {pyExe}, script: {agentScript}）。",
+                            outcomeSummary: "缺少 Python Agent 运行环境。");
+                    }
+
+                    if (startupCt.IsCancellationRequested)
+                        return StartupStageResult.Canceled();
+
+                    var agentTimeoutSec = Math.Clamp(profile.Runtime.AgentTimeoutSeconds, 5, 120);
+                    var identifier = session.PrepareAgentClient(useTcp: true, timeoutMs: agentTimeoutSec * 1000);
+                    if (startupCt.IsCancellationRequested)
+                        return StartupStageResult.Canceled();
+
+                    Emit(LogLevel.Info, $"启动 Python Agent（端口 {identifier}）");
+
+                    var startedProc = _agentLauncher.Start(
+                        pyExe,
+                        agentScript,
+                        identifier,
+                        _appRoot,
+                        (line, _) =>
                         {
-                            if (entry.Level == LogLevel.Error && !string.IsNullOrWhiteSpace(entry.Message))
-                                Volatile.Write(ref lastAgentError, entry.Message);
-                            var thumb = TrySnapStepThumbnail(
-                                entry.Level,
-                                force: entry.Level is LogLevel.Error or LogLevel.Warning or LogLevel.Success);
-                            LogEmitted?.Invoke(thumb is not null ? entry with { Thumbnail = thumb } : entry);
-                        }
-                    },
-                    runId);
+                            var entry = _logCompactor.IngestRawLine(line, "Agent", LogLevel.Info);
+                            if (entry is not null)
+                            {
+                                if (entry.Level == LogLevel.Error && !string.IsNullOrWhiteSpace(entry.Message))
+                                    Volatile.Write(ref lastAgentError, entry.Message);
+                                var thumb = TrySnapStepThumbnail(
+                                    entry.Level,
+                                    force: entry.Level is LogLevel.Error or LogLevel.Warning or LogLevel.Success);
+                                InvokeLogEmitted(thumb is not null ? entry with { Thumbnail = thumb } : entry);
+                            }
+                        },
+                        runId);
 
-                lock (_stateLock)
-                    _activeAgentProc = agentProc;
+                    Volatile.Write(ref agentProc, startedProc);
+                    lock (_stateLock)
+                        _activeAgentProc = startedProc;
 
-                var connected = await session.ConnectAgentAsync(TimeSpan.FromSeconds(agentTimeoutSec), ct).ConfigureAwait(false);
-                if (ct.IsCancellationRequested)
-                {
-                    Emit(LogLevel.Warning, "任务已由用户手动停止。");
-                    return new TaskRunOutcome(false, false, "任务已停止。", states, []);
+                    var connected = await session.ConnectAgentAsync(TimeSpan.FromSeconds(agentTimeoutSec), startupCt).ConfigureAwait(false);
+                    if (!connected)
+                    {
+                        CancelSiblingStartupStages();
+                        return StartupStageResult.Failed(
+                            preflightFailed: false,
+                            errorLogMessage: "Python Agent 握手超时，请检查 debug/backend_*.log。",
+                            outcomeSummary: "Agent 握手失败。");
+                    }
+
+                    Emit(LogLevel.Success, "Python Agent 已连接");
+                    return StartupStageResult.Success();
                 }
-                if (!connected)
+                catch (OperationCanceledException) when (startupCt.IsCancellationRequested)
                 {
-                    Emit(LogLevel.Error, "Python Agent 握手超时，请检查 debug/backend_*.log。");
-                    return new TaskRunOutcome(false, false, "Agent 握手失败。", states, []);
+                    return StartupStageResult.Canceled();
                 }
-                Emit(LogLevel.Success, "Python Agent 已连接");
+                catch (Exception ex)
+                {
+                    CancelSiblingStartupStages();
+                    return StartupStageResult.Faulted(ex);
+                }
             }
 
-            // ---- Connect ADB Controller (explicit timeout, zero lock) ----
-            var conn = profile.Connection;
-            var ctrlSpec = interfaceDoc.Controllers.FirstOrDefault();
-            var connectSnapshot = DeviceConnectionSnapshot.FromConfig(
-                conn,
-                adbPathOverride: adbPath,
-                addressOverride: address,
-                emulatorPathOverride: emuPath,
-                agentBinaryPath: ResolveMaaAgentBinaryDir(),
-                displayShortSide: ctrlSpec?.DisplayShortSide ?? 720,
-                displayRaw: ctrlSpec?.DisplayRaw ?? false);
-
-            if (EmulatorDiscovery.IsTcpAddress(address))
-                Emit(LogLevel.Info, $"连接 ADB：{address}");
-
-            var connectBuild = await _connectOptionsBuilder
-                .BuildDetailedAsync(connectSnapshot, ensureTcpConnected: true, ct)
-                .ConfigureAwait(false);
-            EmitConnectExtrasDiagnostics(connectBuild, isPostLaunchRetry: false);
-
-            var connectOpts = connectBuild.Options;
-            Emit(LogLevel.Info, $"连接设备：{address}");
-
-            var connectOk = await session.ConnectControllerAsync(connectOpts, ct).ConfigureAwait(false);
-
-            if (!connectOk && !ct.IsCancellationRequested && conn.RestartAdbServerOnFail)
+            async Task<StartupStageResult> ConnectControllerStageAsync()
             {
-                Emit(LogLevel.Warning, "首次连接失败，正在重启 ADB Server 重试...");
-                await _discovery.RestartAdbServerAsync(adbPath, ct).ConfigureAwait(false);
-                if (EmulatorDiscovery.IsTcpAddress(address))
-                    await _discovery.EnsureTcpConnectedAsync(adbPath, address, ct).ConfigureAwait(false);
-                connectOk = await session.ConnectControllerAsync(connectOpts, ct).ConfigureAwait(false);
-            }
-
-            if (!connectOk && !ct.IsCancellationRequested && conn.LaunchEmulatorOnConnectFail && !string.IsNullOrWhiteSpace(emuPath))
-            {
-                Emit(LogLevel.Warning, $"ADB 连接失败，正在尝试启动模拟器：{Path.GetFileName(emuPath)}");
-                if (_launchEmulatorFunc(emuPath, conn.EmulatorArgs ?? ""))
+                try
                 {
-                    var waitSec = Math.Clamp(conn.EmulatorLaunchWaitSeconds, 5, 180);
-                    Emit(LogLevel.Info, $"等待模拟器启动（{waitSec} 秒）...");
-                    await Task.Delay(TimeSpan.FromSeconds(waitSec), ct).ConfigureAwait(false);
-                    connectBuild = await _connectOptionsBuilder
-                        .BuildDetailedAsync(connectSnapshot, ensureTcpConnected: true, ct)
+                    if (startupCt.IsCancellationRequested)
+                        return StartupStageResult.Canceled();
+
+                    // ---- Connect ADB Controller (explicit timeout, zero lock) ----
+                    var conn = profile.Connection;
+                    var ctrlSpec = interfaceDoc.Controllers.FirstOrDefault();
+                    var connectSnapshot = DeviceConnectionSnapshot.FromConfig(
+                        conn,
+                        adbPathOverride: adbPath,
+                        addressOverride: address,
+                        emulatorPathOverride: emuPath,
+                        agentBinaryPath: ResolveMaaAgentBinaryDir(),
+                        displayShortSide: ctrlSpec?.DisplayShortSide ?? 720,
+                        displayRaw: ctrlSpec?.DisplayRaw ?? false);
+
+                    if (EmulatorDiscovery.IsTcpAddress(address))
+                        Emit(LogLevel.Info, $"连接 ADB：{address}");
+
+                    var connectBuild = await _connectOptionsBuilder
+                        .BuildDetailedAsync(connectSnapshot, ensureTcpConnected: true, startupCt)
                         .ConfigureAwait(false);
-                    EmitConnectExtrasDiagnostics(connectBuild, isPostLaunchRetry: true);
-                    connectOpts = connectBuild.Options;
-                    connectOk = await session.ConnectControllerAsync(connectOpts, ct).ConfigureAwait(false);
+                    EmitConnectExtrasDiagnostics(connectBuild, isPostLaunchRetry: false);
+
+                    var connectOpts = connectBuild.Options;
+                    Emit(LogLevel.Info, $"连接设备：{address}");
+
+                    var connectOk = await session.ConnectControllerAsync(connectOpts, startupCt).ConfigureAwait(false);
+
+                    if (!connectOk && !startupCt.IsCancellationRequested && conn.RestartAdbServerOnFail)
+                    {
+                        Emit(LogLevel.Warning, "首次连接失败，正在重启 ADB Server 重试...");
+                        await _discovery.RestartAdbServerAsync(adbPath, startupCt).ConfigureAwait(false);
+                        if (EmulatorDiscovery.IsTcpAddress(address))
+                            await _discovery.EnsureTcpConnectedAsync(adbPath, address, startupCt).ConfigureAwait(false);
+                        connectOk = await session.ConnectControllerAsync(connectOpts, startupCt).ConfigureAwait(false);
+                    }
+
+                    if (!connectOk && !startupCt.IsCancellationRequested && conn.LaunchEmulatorOnConnectFail && !string.IsNullOrWhiteSpace(emuPath))
+                    {
+                        Emit(LogLevel.Warning, $"ADB 连接失败，正在尝试启动模拟器：{Path.GetFileName(emuPath)}");
+                        if (_launchEmulatorFunc(emuPath, conn.EmulatorArgs ?? ""))
+                        {
+                            var waitSec = Math.Clamp(conn.EmulatorLaunchWaitSeconds, 5, 180);
+                            Emit(LogLevel.Info, $"等待模拟器启动（{waitSec} 秒）...");
+                            await Task.Delay(TimeSpan.FromSeconds(waitSec), startupCt).ConfigureAwait(false);
+                            connectBuild = await _connectOptionsBuilder
+                                .BuildDetailedAsync(connectSnapshot, ensureTcpConnected: true, startupCt)
+                                .ConfigureAwait(false);
+                            EmitConnectExtrasDiagnostics(connectBuild, isPostLaunchRetry: true);
+                            connectOpts = connectBuild.Options;
+                            connectOk = await session.ConnectControllerAsync(connectOpts, startupCt).ConfigureAwait(false);
+                        }
+                    }
+
+                    if (!connectOk)
+                    {
+                        CancelSiblingStartupStages();
+                        return StartupStageResult.Failed(
+                            preflightFailed: false,
+                            errorLogMessage: $"设备连接失败：{address}（请确认模拟器已开启 ADB 调试）。",
+                            outcomeSummary: $"设备连接失败：{address}");
+                    }
+
+                    Emit(LogLevel.Success, $"设备已连接：{address}");
+                    return StartupStageResult.Success();
+                }
+                catch (OperationCanceledException) when (startupCt.IsCancellationRequested)
+                {
+                    return StartupStageResult.Canceled();
+                }
+                catch (Exception ex)
+                {
+                    CancelSiblingStartupStages();
+                    return StartupStageResult.Faulted(ex);
                 }
             }
+
+            var resourceTask = Task.Run(LoadResourcesStageAsync, CancellationToken.None);
+            var agentTask = Task.Run(ConnectAgentStageAsync, CancellationToken.None);
+            var controllerTask = Task.Run(ConnectControllerStageAsync, CancellationToken.None);
+
+            await Task.WhenAll(resourceTask, agentTask, controllerTask).ConfigureAwait(false);
 
             if (ct.IsCancellationRequested)
             {
                 Emit(LogLevel.Warning, "任务已由用户手动停止。");
                 return new TaskRunOutcome(false, false, "任务已停止。", states, []);
             }
-            if (!connectOk)
+
+            StartupStageResult[] orderedResults = [resourceTask.Result, agentTask.Result, controllerTask.Result];
+            foreach (var stageResult in orderedResults)
             {
-                Emit(LogLevel.Error, $"设备连接失败：{address}（请确认模拟器已开启 ADB 调试）。");
-                return new TaskRunOutcome(false, false, $"设备连接失败：{address}", states, []);
+                if (stageResult.Kind == StartupStageKind.Failed)
+                {
+                    Emit(LogLevel.Error, stageResult.ErrorLogMessage!);
+                    return new TaskRunOutcome(false, stageResult.PreflightFailed, stageResult.OutcomeSummary!, states, []);
+                }
             }
 
-            Emit(LogLevel.Success, $"设备已连接：{address}");
+            foreach (var stageResult in orderedResults)
+            {
+                if (stageResult.Kind == StartupStageKind.Faulted && stageResult.Exception is not null)
+                    ExceptionDispatchInfo.Capture(stageResult.Exception).Throw();
+            }
+
             RecordStage(new StageTimingRecord(runId, "startup", GetElapsedMs(runStartTs), true, "ready"));
             startupRecorded = true;
 
@@ -678,12 +808,15 @@ public sealed class TaskRunner : IDisposable
                 }
             }
 
-            var postActions = await PostActionPolicy.ExecuteAsync(
+            var runSucceeded = allSucceeded && !ct.IsCancellationRequested;
+            var postActions = await PostActionPolicy.ExecuteNonExitActionsAsync(
                 profile.PostAction,
                 emuPath,
-                runSucceeded: allSucceeded && !ct.IsCancellationRequested,
+                runSucceeded: runSucceeded,
                 _postActionSystem,
                 CancellationToken.None).ConfigureAwait(false);
+            shouldExecuteExitAction = true;
+            exitActionRunSucceeded = runSucceeded;
 
             if (!string.IsNullOrWhiteSpace(profile.Runtime.PostRunScript) &&
                 (!ct.IsCancellationRequested || profile.Runtime.RunScriptsOnManualStop))
@@ -702,6 +835,80 @@ public sealed class TaskRunner : IDisposable
             Emit(allSucceeded && !ct.IsCancellationRequested ? LogLevel.Success : LogLevel.Warning, logSummary);
 
             return new TaskRunOutcome(allSucceeded && !ct.IsCancellationRequested, false, outcomeSummary, states, postActions);
+        }
+    }
+
+    private async Task<IReadOnlyList<string>> ExecutePostIdleExitActionAsync(
+        HaaProfile profile,
+        bool runSucceeded)
+    {
+        var cfg = profile.PostAction;
+        if (PostActionPolicy.IsDoNothing(cfg) || (!runSucceeded && cfg.SkipOnError))
+            return [];
+
+        if (cfg.ExitMode == PostActionExitMode.RunOther)
+        {
+            var targetId = cfg.OtherProfileId?.Trim() ?? "";
+            if (string.IsNullOrWhiteSpace(targetId))
+                return [];
+
+            if (string.Equals(targetId, profile.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                Emit(LogLevel.Warning, $"跳过切换配置：目标配置与当前配置相同（{profile.Id}）。");
+                return [];
+            }
+
+            lock (_chainLock)
+            {
+                if (_visitedChainProfileIds.Contains(targetId))
+                {
+                    Emit(LogLevel.Warning, $"检测到配置切换循环，已停止继续切换（目标：{targetId}）。");
+                    return [];
+                }
+                if (!string.IsNullOrWhiteSpace(profile.Id))
+                    _visitedChainProfileIds.Add(profile.Id);
+                _chainDepth++;
+            }
+
+            try
+            {
+                return await PostActionPolicy.ExecuteExitActionAsync(
+                    cfg,
+                    runSucceeded,
+                    _postActionSystem,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Emit(LogLevel.Warning, $"切换配置执行失败：{ex.Message}");
+                return [];
+            }
+            finally
+            {
+                lock (_chainLock)
+                {
+                    _chainDepth--;
+                    if (_chainDepth <= 0)
+                    {
+                        _chainDepth = 0;
+                        _visitedChainProfileIds.Clear();
+                    }
+                }
+            }
+        }
+
+        try
+        {
+            return await PostActionPolicy.ExecuteExitActionAsync(
+                cfg,
+                runSucceeded,
+                _postActionSystem,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Emit(LogLevel.Warning, $"完成后动作执行失败：{ex.Message}");
+            return [];
         }
     }
 
@@ -893,13 +1100,42 @@ public sealed class TaskRunner : IDisposable
 
     private void EmitSection(string header)
     {
-        LogEmitted?.Invoke(new HaaLogEntry(DateTime.Now, LogLevel.Info, "HAA", header, IsSectionDivider: true));
+        InvokeLogEmitted(new HaaLogEntry(DateTime.Now, LogLevel.Info, "HAA", header, IsSectionDivider: true));
     }
 
     private void Emit(LogLevel level, string message, string? durationText = null, MaaImageFrame? thumbnail = null)
     {
         var safeThumbnail = level == LogLevel.Debug ? null : thumbnail;
-        LogEmitted?.Invoke(new HaaLogEntry(DateTime.Now, level, "HAA", message, DurationText: durationText, Thumbnail: safeThumbnail));
+        InvokeLogEmitted(new HaaLogEntry(DateTime.Now, level, "HAA", message, DurationText: durationText, Thumbnail: safeThumbnail));
+    }
+
+    private void InvokeLogEmitted(HaaLogEntry entry)
+    {
+        lock (_logLock)
+            LogEmitted?.Invoke(entry);
+    }
+
+    private enum StartupStageKind
+    {
+        Succeeded,
+        CanceledBySibling,
+        Failed,
+        Faulted
+    }
+
+    private sealed record StartupStageResult(
+        StartupStageKind Kind,
+        bool PreflightFailed = false,
+        string? ErrorLogMessage = null,
+        string? OutcomeSummary = null,
+        Exception? Exception = null)
+    {
+        public static StartupStageResult Success() => new(StartupStageKind.Succeeded);
+        public static StartupStageResult Canceled() => new(StartupStageKind.CanceledBySibling);
+        public static StartupStageResult Failed(bool preflightFailed, string errorLogMessage, string outcomeSummary)
+            => new(StartupStageKind.Failed, preflightFailed, errorLogMessage, outcomeSummary);
+        public static StartupStageResult Faulted(Exception ex)
+            => new(StartupStageKind.Faulted, Exception: ex);
     }
 
     private static bool DefaultLaunchEmulator(string exePath, string args)

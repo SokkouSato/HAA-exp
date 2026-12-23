@@ -10,11 +10,24 @@ public interface IPostActionSystem
     Task SwitchAndRunProfileAsync(string profileId, CancellationToken ct = default);
     Task CloseSoftwareAsync(CancellationToken ct = default);
     Task ShutdownSystemAsync(CancellationToken ct = default);
+
+    async Task<bool> TrySwitchAndRunProfileAsync(string profileId, CancellationToken ct = default)
+    {
+        await SwitchAndRunProfileAsync(profileId, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    async Task<bool> TryCloseSoftwareAsync(CancellationToken ct = default)
+    {
+        await CloseSoftwareAsync(ct).ConfigureAwait(false);
+        return true;
+    }
 }
 
 public sealed class DefaultPostActionSystem : IPostActionSystem
 {
     public Func<string, Task>? OnSwitchProfile { get; init; }
+    public Func<string, Task<bool>>? OnSwitchProfileWithResult { get; init; }
     public Action? OnCloseSoftware { get; init; }
 
     public Task CloseEmulatorAsync(string? emulatorPath, CancellationToken ct = default)
@@ -54,12 +67,34 @@ public sealed class DefaultPostActionSystem : IPostActionSystem
     }
 
     public Task SwitchAndRunProfileAsync(string profileId, CancellationToken ct = default)
-        => OnSwitchProfile is not null ? OnSwitchProfile(profileId) : Task.CompletedTask;
+    {
+        if (OnSwitchProfileWithResult is not null)
+            return OnSwitchProfileWithResult(profileId);
+        return OnSwitchProfile is not null ? OnSwitchProfile(profileId) : Task.CompletedTask;
+    }
+
+    public async Task<bool> TrySwitchAndRunProfileAsync(string profileId, CancellationToken ct = default)
+    {
+        if (OnSwitchProfileWithResult is not null)
+            return await OnSwitchProfileWithResult(profileId).ConfigureAwait(false);
+        if (OnSwitchProfile is null)
+            return false;
+        await OnSwitchProfile(profileId).ConfigureAwait(false);
+        return true;
+    }
 
     public Task CloseSoftwareAsync(CancellationToken ct = default)
     {
         OnCloseSoftware?.Invoke();
         return Task.CompletedTask;
+    }
+
+    public Task<bool> TryCloseSoftwareAsync(CancellationToken ct = default)
+    {
+        if (OnCloseSoftware is null)
+            return Task.FromResult(false);
+        OnCloseSoftware();
+        return Task.FromResult(true);
     }
 
     public Task ShutdownSystemAsync(CancellationToken ct = default)
@@ -99,7 +134,7 @@ public static class PostActionPolicy
         cfg.ExitMode = mode;
     }
 
-    public static async Task<IReadOnlyList<string>> ExecuteAsync(
+    public static async Task<IReadOnlyList<string>> ExecuteNonExitActionsAsync(
         PostActionConfig cfg,
         string? emulatorPath,
         bool runSucceeded,
@@ -115,32 +150,68 @@ public static class PostActionPolicy
 
         if (cfg.CloseController)
         {
-            await system.CloseEmulatorAsync(emulatorPath, ct);
+            await system.CloseEmulatorAsync(emulatorPath, ct).ConfigureAwait(false);
             executed.Add("close_controller");
         }
 
         if (cfg.RunProgram && !string.IsNullOrWhiteSpace(cfg.ProgramPath))
         {
-            await system.LaunchProgramAsync(cfg.ProgramPath, cfg.ProgramArgs, ct);
+            await system.LaunchProgramAsync(cfg.ProgramPath, cfg.ProgramArgs, ct).ConfigureAwait(false);
             executed.Add("run_program");
         }
+
+        return executed;
+    }
+
+    public static async Task<IReadOnlyList<string>> ExecuteExitActionAsync(
+        PostActionConfig cfg,
+        bool runSucceeded,
+        IPostActionSystem system,
+        CancellationToken ct = default)
+    {
+        var executed = new List<string>();
+        if (IsDoNothing(cfg))
+            return executed;
+
+        if (!runSucceeded && cfg.SkipOnError)
+            return executed;
 
         switch (cfg.ExitMode)
         {
             case PostActionExitMode.RunOther when !string.IsNullOrWhiteSpace(cfg.OtherProfileId):
-                await system.SwitchAndRunProfileAsync(cfg.OtherProfileId, ct);
-                executed.Add("run_other");
+                if (await system.TrySwitchAndRunProfileAsync(cfg.OtherProfileId, ct).ConfigureAwait(false))
+                    executed.Add("run_other");
                 break;
             case PostActionExitMode.CloseSoftware:
-                await system.CloseSoftwareAsync(ct);
-                executed.Add("close_software");
+                if (await system.TryCloseSoftwareAsync(ct).ConfigureAwait(false))
+                    executed.Add("close_software");
                 break;
             case PostActionExitMode.Shutdown:
-                await system.ShutdownSystemAsync(ct);
+                await system.ShutdownSystemAsync(ct).ConfigureAwait(false);
                 executed.Add("shutdown");
                 break;
         }
 
         return executed;
+    }
+
+    public static async Task<IReadOnlyList<string>> ExecuteAsync(
+        PostActionConfig cfg,
+        string? emulatorPath,
+        bool runSucceeded,
+        IPostActionSystem system,
+        CancellationToken ct = default)
+    {
+        var nonExit = await ExecuteNonExitActionsAsync(cfg, emulatorPath, runSucceeded, system, ct).ConfigureAwait(false);
+        var exit = await ExecuteExitActionAsync(cfg, runSucceeded, system, ct).ConfigureAwait(false);
+        if (exit.Count == 0)
+            return nonExit;
+        if (nonExit.Count == 0)
+            return exit;
+
+        var combined = new List<string>(nonExit.Count + exit.Count);
+        combined.AddRange(nonExit);
+        combined.AddRange(exit);
+        return combined;
     }
 }
