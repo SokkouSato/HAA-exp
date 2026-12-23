@@ -2599,6 +2599,159 @@ testRunner.Add("P1_1.PendingDispatchQueue_BackpressureDropsExcessImagesWhilePres
     finally { Cleanup(tempDir); }
 });
 
+testRunner.Add("P1_1.PinnedLogAppend_AvoidsPerAppendThumbnailScansAndPreservesEviction", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        const int thumbCap = 20;
+        const int totalLogs = 2000;
+        const int thumbInterval = 20; // 100 thumbnail logs + 1,900 plain-text logs
+        vm.Settings.MaxLogThumbnails = thumbCap;
+        vm.TaskQueue.ShowDetailedLogs = false;
+        vm.TaskQueue.CompactLogs = false;
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        Assert.True(vm.TaskQueue.IsLogViewPinnedToBottom);
+
+        var thumbFrame = CreateModule12PatternFrame(16, 9, 40, 120, 200);
+        var mixedSw = Stopwatch.StartNew();
+        for (int i = 0; i < totalLogs; i++)
+        {
+            bool withThumb = (i % thumbInterval) == 0;
+            vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+                DateTime.Now,
+                LogLevel.Success,
+                "HAA",
+                $"固定底部日志 #{i}",
+                Thumbnail: withThumb ? thumbFrame : null));
+
+            Assert.True(
+                vm.TaskQueue.PreviewCacheCount <= thumbCap,
+                $"PreviewCacheCount exceeded cap ({thumbCap}) at #{i}: {vm.TaskQueue.PreviewCacheCount}");
+            Assert.True(
+                vm.TaskQueue.IndexedVisiblePreviewCount <= thumbCap,
+                $"IndexedVisiblePreviewCount exceeded cap ({thumbCap}) at #{i}: {vm.TaskQueue.IndexedVisiblePreviewCount}");
+        }
+        mixedSw.Stop();
+
+        Assert.Equal(totalLogs, vm.TaskQueue.VisibleLogs.Count);
+        Assert.Equal(thumbCap, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(thumbCap, vm.TaskQueue.IndexedVisiblePreviewCount);
+        Assert.Equal(thumbCap, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+
+        int evictedCount = 0;
+        int activeCount = 0;
+        for (int i = 0; i < totalLogs; i++)
+        {
+            var row = vm.TaskQueue.VisibleLogs[i];
+            bool hadThumb = (i % thumbInterval) == 0;
+            if (!hadThumb)
+            {
+                Assert.False(row.HasThumbnail);
+                Assert.False(row.HadThumbnail);
+                Assert.False(row.HasEvictedThumbnail);
+                Assert.True(row.PreviewId is null);
+            }
+            else if (i < totalLogs - thumbCap * thumbInterval)
+            {
+                evictedCount++;
+                Assert.False(row.HasThumbnail, $"Expected evicted row #{i} to have HasThumbnail=false");
+                Assert.True(row.HadThumbnail, $"Expected evicted row #{i} to preserve HadThumbnail=true");
+                Assert.True(row.HasEvictedThumbnail, $"Expected evicted row #{i} to report HasEvictedThumbnail=true");
+                Assert.True(row.PreviewId is null, $"Expected evicted row #{i} to clear PreviewId");
+            }
+            else
+            {
+                activeCount++;
+                Assert.True(row.HasThumbnail, $"Expected surviving row #{i} to keep HasThumbnail=true");
+                Assert.True(row.HadThumbnail);
+                Assert.False(row.HasEvictedThumbnail);
+                Assert.NotNull(row.PreviewId);
+            }
+        }
+        Assert.Equal((totalLogs / thumbInterval) - thumbCap, evictedCount);
+        Assert.Equal(thumbCap, activeCount);
+
+        // Edge case 1: Filtered-out Info entry with thumbnail (ShowDetailedLogs == false) still evicts oldest visible thumbnail in O(1)
+        var oldestSurviving = vm.TaskQueue.VisibleLogs[totalLogs - thumbCap * thumbInterval];
+        Assert.True(oldestSurviving.HasThumbnail);
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+            DateTime.Now,
+            LogLevel.Info,
+            "Agent",
+            "隐藏详细截图日志",
+            Thumbnail: thumbFrame));
+        Assert.Equal(totalLogs, vm.TaskQueue.VisibleLogs.Count);
+        Assert.Equal(thumbCap, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(thumbCap - 1, vm.TaskQueue.IndexedVisiblePreviewCount);
+        Assert.Equal(thumbCap - 1, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+        Assert.False(oldestSurviving.HasThumbnail);
+        Assert.True(oldestSurviving.HasEvictedThumbnail);
+        Assert.True(oldestSurviving.PreviewId is null);
+
+        // Edge case 2: Compacted row replacing an older PreviewId with a newer thumbnail keeps _visibleLogByPreviewId synchronized
+        vm.TaskQueue.CompactLogs = true;
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(DateTime.Now, LogLevel.Success, "HAA", "合并缩略图步骤", Thumbnail: thumbFrame));
+        var compactedRow = vm.TaskQueue.VisibleLogs[^1];
+        var firstPreviewId = compactedRow.PreviewId;
+        Assert.NotNull(firstPreviewId);
+        Assert.True(compactedRow.HasThumbnail);
+
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(DateTime.Now, LogLevel.Success, "HAA", "合并缩略图步骤", Thumbnail: thumbFrame));
+        Assert.Equal(2, compactedRow.RepeatCount);
+        Assert.NotNull(compactedRow.PreviewId);
+        Assert.True(compactedRow.PreviewId != firstPreviewId, "Compacted row should update PreviewId to the newer thumbnail");
+        var visibleThumbCount = vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail);
+        Assert.True(visibleThumbCount <= thumbCap);
+        Assert.Equal(visibleThumbCount, vm.TaskQueue.IndexedVisiblePreviewCount);
+
+        // Performance regression check: at full 2,000-row cap with active thumbnails, pinned plain-text appends
+        // must not perform per-append O(N) VisibleLogs scans or List<int> allocations.
+        const int benchCount = 950;
+        var plainRepeatEntry = new HaaLogEntry(DateTime.Now, LogLevel.Success, "HAA", "合并缩略图步骤");
+        vm.TaskQueue.IsLogViewPinnedToBottom = false;
+        vm.TaskQueue.AppendLogOnUiThread(plainRepeatEntry);
+        vm.TaskQueue.IsLogViewPinnedToBottom = true;
+        vm.TaskQueue.AppendLogOnUiThread(plainRepeatEntry);
+
+        vm.TaskQueue.IsLogViewPinnedToBottom = false;
+        long unpinnedAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        var unpinnedSw = Stopwatch.StartNew();
+        for (int i = 0; i < benchCount; i++)
+            vm.TaskQueue.AppendLogOnUiThread(plainRepeatEntry);
+        unpinnedSw.Stop();
+        long unpinnedAlloc = GC.GetAllocatedBytesForCurrentThread() - unpinnedAllocBefore;
+
+        vm.TaskQueue.IsLogViewPinnedToBottom = true;
+        long pinnedAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        var pinnedSw = Stopwatch.StartNew();
+        for (int i = 0; i < benchCount; i++)
+            vm.TaskQueue.AppendLogOnUiThread(plainRepeatEntry);
+        pinnedSw.Stop();
+        long pinnedAlloc = GC.GetAllocatedBytesForCurrentThread() - pinnedAllocBefore;
+
+        long pinnedExtraAlloc = pinnedAlloc - unpinnedAlloc;
+        Assert.True(
+            pinnedExtraAlloc < 64 * 1024,
+            $"Pinned plain-text appends allocated {pinnedExtraAlloc} more bytes than unpinned (pinned={pinnedAlloc}, unpinned={unpinnedAlloc}); suspected per-append TrimOldThumbnails scan.");
+        Assert.True(
+            pinnedSw.ElapsedMilliseconds < 250,
+            $"Pinned plain-text appends ({benchCount}) took {pinnedSw.ElapsedMilliseconds} ms (unpinned={unpinnedSw.ElapsedMilliseconds} ms); suspected per-append O(N) scan.");
+
+        // Edge case 3: MaxLogThumbnails == 0 clears all cached and visible thumbnails and keeps them at 0
+        vm.Settings.MaxLogThumbnails = 0;
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(DateTime.Now, LogLevel.Success, "HAA", "零上限固定日志", Thumbnail: thumbFrame));
+        Assert.Equal(0, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(0, vm.TaskQueue.IndexedVisiblePreviewCount);
+        Assert.Equal(0, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+        var zeroCapCompactedRow = vm.TaskQueue.VisibleLogs.Last(l => l.Message == "合并缩略图步骤");
+        Assert.True(zeroCapCompactedRow.HasEvictedThumbnail);
+
+        Console.WriteLine($"    [Metric P1-1/PinnedAppend] mixed2000Ms={mixedSw.ElapsedMilliseconds}ms pinned{benchCount}Ms={pinnedSw.ElapsedMilliseconds}ms unpinned{benchCount}Ms={unpinnedSw.ElapsedMilliseconds}ms pinnedAlloc={pinnedAlloc}B unpinnedAlloc={unpinnedAlloc}B");
+    }
+    finally { Cleanup(dir); }
+});
+
 testRunner.AddAsync("P1_4.MainViewModel_SaveFailedShowsUnsavedWarning_AndRetrySaveConfigCommandRecovers", async () =>
 {
     var tempDir = Path.Combine(Path.GetTempPath(), $"haa-p14-configsnap-{Guid.NewGuid():N}");

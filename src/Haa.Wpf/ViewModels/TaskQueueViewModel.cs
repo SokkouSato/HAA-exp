@@ -1915,7 +1915,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
 
         var cachedPreview = StorePreviewInCache(entry.Thumbnail);
         var maxThumbs = GetMaxPreviewCacheCount();
-        if (_previewCache.Count > maxThumbs)
+        if (_previewCache.Count > maxThumbs || (maxThumbs == 0 && _visibleLogByPreviewId.Count > 0))
             TrimPreviewCacheToCap(maxThumbs);
 
         var record = new StoredLogRecord(
@@ -1942,11 +1942,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         }
 
         if (!ShouldDisplayLog(record))
-        {
-            if (_isLogViewPinnedToBottom && cachedPreview is not null)
-                TrimOldThumbnails();
             return;
-        }
 
         var fmt = _configStore.Current.Ui.LogDateFormat;
         if (CanCompactWithLastVisible(record))
@@ -1959,8 +1955,6 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
                 UnregisterVisiblePreview(prevPreviewId, last);
                 RegisterVisiblePreview(last);
             }
-            if (_isLogViewPinnedToBottom)
-                TrimOldThumbnails();
             return;
         }
 
@@ -1974,8 +1968,6 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         var activeCap = _isLogViewPinnedToBottom ? DefaultVisibleLogCap : UnpinnedVisibleLogCeiling;
         while (VisibleLogs.Count > activeCap)
             RemoveOldestVisibleLog();
-        if (_isLogViewPinnedToBottom)
-            TrimOldThumbnails();
     }
 
     private void RebuildVisibleLogs()
