@@ -697,6 +697,99 @@ class SupportRuleEngineTests(unittest.TestCase):
         print(f"[GoldenSupportRuleContract] cases={total} passed={passed} mismatches={mismatches}")
         self.assertEqual(mismatches, 0, "\n".join(failures))
 
+    def test_expression_length_and_recursion_depth_limits(self):
+        self.assertEqual(sr.MAX_EXPRESSION_LENGTH, 4096)
+        self.assertEqual(sr.MAX_RECURSION_DEPTH, 64)
+
+        cand = {"ATK": 8000, "HP": 9000, "is_friend": True}
+
+        # 1. All four parsers must raise ValueError (never RecursionError) on deep unary/paren/abs/binop inputs
+        deep_filters = [
+            "!" * 2000 + "FRD",
+            "!" * 20000 + "FRD",
+            "(" * 2000 + "FRD" + ")" * 2000,
+            "(" * 100 + "FRD" + ")" * 100,
+            "not " * 100 + "FRD",
+        ]
+        for expr in deep_filters:
+            with self.assertRaises(ValueError):
+                sr.parse_filter_expression_meta(expr)
+            with self.assertRaises(ValueError):
+                sr.eval_filter_expression(expr, cand)
+
+        deep_formulas = [
+            "-" * 2000 + "1",
+            "-" * 20000 + "1",
+            "+" * 2000 + "1",
+            "(" * 2000 + "1" + ")" * 2000,
+            "(" * 100 + "1" + ")" * 100,
+            "abs(" * 100 + "1" + ")" * 100,
+            "1+" * 1500 + "1",
+        ]
+        for expr in deep_formulas:
+            with self.assertRaises(ValueError):
+                sr.extract_expression_variables(expr)
+            with self.assertRaises(ValueError):
+                sr.eval_score_expression(expr, cand)
+
+        # 2. Length cap (> 4096) rejected even for flat expressions
+        long_filter = "FRD" + " || FRD" * 1000
+        self.assertGreater(len(long_filter), sr.MAX_EXPRESSION_LENGTH)
+        with self.assertRaises(ValueError):
+            sr.parse_filter_expression_meta(long_filter)
+        with self.assertRaises(ValueError):
+            sr.eval_filter_expression(long_filter, cand)
+
+        long_formula = "1" + " + 1" * 1500
+        self.assertGreater(len(long_formula), sr.MAX_EXPRESSION_LENGTH)
+        with self.assertRaises(ValueError):
+            sr.extract_expression_variables(long_formula)
+        with self.assertRaises(ValueError):
+            sr.eval_score_expression(long_formula, cand)
+
+        # 3. Boundary parity with C# (depth 64 valid, depth 65 rejected)
+        ok_filter_parens = "(" * 63 + "FRD" + ")" * 63
+        self.assertTrue(sr.eval_filter_expression(ok_filter_parens, cand))
+        self.assertEqual(sr.parse_filter_expression_meta(ok_filter_parens)[0], {"is_friend"})
+        with self.assertRaises(ValueError):
+            sr.eval_filter_expression("(" * 64 + "FRD" + ")" * 64, cand)
+
+        ok_filter_not = "!" * 62 + "FRD"
+        self.assertTrue(sr.eval_filter_expression(ok_filter_not, cand))
+        with self.assertRaises(ValueError):
+            sr.eval_filter_expression("!" * 64 + "FRD", cand)
+
+        ok_formula_parens = "(" * 63 + "1" + ")" * 63
+        self.assertAlmostEqual(sr.eval_score_expression(ok_formula_parens, cand), 1.0)
+        with self.assertRaises(ValueError):
+            sr.eval_score_expression("(" * 64 + "1" + ")" * 64, cand)
+
+        ok_formula_abs = "abs(" * 63 + "1" + ")" * 63
+        self.assertAlmostEqual(sr.eval_score_expression(ok_formula_abs, cand), 1.0)
+        ok_formula_abs_neg = "abs(" * 62 + "-1" + ")" * 62
+        self.assertAlmostEqual(sr.eval_score_expression(ok_formula_abs_neg, cand), 1.0)
+        with self.assertRaises(ValueError):
+            sr.eval_score_expression("abs(" * 64 + "1" + ")" * 64, cand)
+
+        ok_formula_unary = "-" * 63 + "1"
+        self.assertAlmostEqual(sr.eval_score_expression(ok_formula_unary, cand), -1.0)
+        with self.assertRaises(ValueError):
+            sr.eval_score_expression("-" * 64 + "1", cand)
+
+        # 4. High-level callers handle deeply nested expressions cleanly without crashing
+        deep_rule = sr.normalize_support_rule({
+            "rule": {
+                "custom_filter": True,
+                "filter_expression": "!" * 2000 + "FRD",
+                "sort": {"mode": "expression", "expression": "-" * 2000 + "1"},
+                "fallback": "highest_atk",
+            }
+        })
+        self.assertEqual(sr.extract_referenced_fields(deep_rule), {"ATK"})
+        self.assertAlmostEqual(sr.score_candidate(cand, deep_rule), 8000.0)
+        best, _ = sr.select_best_by_rule([cand], deep_rule)
+        self.assertEqual(best, cand)
+
 
 if __name__ == "__main__":
     unittest.main()
