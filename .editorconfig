@@ -1,0 +1,21 @@
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+# Line endings are intentionally left to Git/.gitattributes rather than hardcoded here
+# so `dotnet format whitespace HAA.sln --verify-no-changes` passes on both Linux (LF)
+# and Windows CI (`windows-latest` default CRLF checkout).
+
+[*.cs]
+charset = utf-8
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{csproj,props,targets,xaml,xml}]
+indent_size = 2

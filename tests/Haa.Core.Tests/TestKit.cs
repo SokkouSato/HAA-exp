@@ -66,7 +66,8 @@ public sealed class TestRunner
     private readonly List<(string Name, Func<Task> Body)> _tests = [];
 
     public void Add(string name, Action body) =>
-        _tests.Add((name, () => { body(); return Task.CompletedTask; }));
+        _tests.Add((name, () => { body(); return Task.CompletedTask; }
+    ));
 
     public void AddAsync(string name, Func<Task> body) =>
         _tests.Add((name, body));

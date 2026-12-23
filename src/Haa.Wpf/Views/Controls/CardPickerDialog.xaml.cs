@@ -482,13 +482,13 @@ public partial class CardPickerDialog : Window
             case Key.Right:
             case Key.Up:
             case Key.Down:
-            {
-                var currentIndex = FindTileFlatIndex(tile);
-                var targetIndex = ComputeGridNavigationIndex(currentIndex, _filteredItemCount, ColumnsPerRow, key);
-                if (targetIndex >= 0 && targetIndex != currentIndex)
-                    FocusTileByFlatIndex(targetIndex);
-                return true;
-            }
+                {
+                    var currentIndex = FindTileFlatIndex(tile);
+                    var targetIndex = ComputeGridNavigationIndex(currentIndex, _filteredItemCount, ColumnsPerRow, key);
+                    if (targetIndex >= 0 && targetIndex != currentIndex)
+                        FocusTileByFlatIndex(targetIndex);
+                    return true;
+                }
 
             default:
                 return false;
