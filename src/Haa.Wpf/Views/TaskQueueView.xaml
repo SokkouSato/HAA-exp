@@ -882,197 +882,283 @@
                     </StackPanel>
                 </DockPanel>
 
-                <!-- Scrollable Log Cards / Plain Log Area -->
-                <ScrollViewer Grid.Row="1"
-                              x:Name="LogScrollViewer"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              PreviewMouseWheel="OnLogPreviewMouseWheel"
-                              ScrollChanged="OnLogScrollChanged">
-                    <Grid Margin="0,0,6,0">
-                        <!-- Empty Placeholder -->
-                        <Border Visibility="{Binding HasLogs, Converter={StaticResource InvBoolToVis}}"
+                <!-- Virtualized Log Cards / Plain Log Area -->
+                <Grid Grid.Row="1">
+                    <!-- Empty Placeholder -->
+                    <Border Visibility="{Binding HasLogs, Converter={StaticResource InvBoolToVis}}"
+                            IsHitTestVisible="False"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            BorderBrush="{DynamicResource HaaBorderBrush}"
+                            Background="{DynamicResource HaaSurfaceBrush}"
+                            Margin="0,0,6,0"
+                            Padding="12,18"
+                            VerticalAlignment="Top">
+                        <TextBlock Text="暂无运行日志"
+                                   FontSize="{StaticResource HaaFontBody}"
+                                   Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                   HorizontalAlignment="Center" />
+                    </Border>
+
+                    <!-- Card Mode: Flattened Virtualized ListBox (Headers + Entries with seamless rounded card borders) -->
+                    <ListBox x:Name="LogCardsListBox"
+                             ItemsSource="{Binding FlatLogCardRows}"
+                             Visibility="{Binding UseCardLogStyle, Converter={StaticResource BoolToVis}}"
+                             Style="{StaticResource HaaWellListBoxStyle}"
+                             Padding="0,0,6,0"
+                             Focusable="False"
+                             IsTabStop="False"
+                             ScrollViewer.CanContentScroll="True"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingStackPanel.IsVirtualizing="True"
+                             VirtualizingStackPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel"
+                             PreviewMouseWheel="OnLogPreviewMouseWheel"
+                             ScrollViewer.ScrollChanged="OnLogScrollChanged">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel />
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                <Setter Property="Focusable" Value="False" />
+                                <Setter Property="IsTabStop" Value="False" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <ContentPresenter />
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.Resources>
+                            <!-- Flattened Card Header Row -->
+                            <DataTemplate DataType="{x:Type vm:LogCardHeaderRowViewModel}">
+                                <Border x:Name="CardHeaderBorder"
+                                        SnapsToDevicePixels="True"
+                                        CornerRadius="8,8,0,0"
+                                        BorderThickness="1,1,1,0"
+                                        BorderBrush="{DynamicResource HaaBorderBrush}"
+                                        Background="{DynamicResource HaaSurfaceBrush}"
+                                        Margin="0"
+                                        Padding="10,8,10,6">
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Card.DurationText}"
+                                                       Visibility="{Binding Card.HasDuration, Converter={StaticResource BoolToVis}}"
+                                                       FontSize="{StaticResource HaaFontCaption}"
+                                                       Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,6,0" />
+                                            <Border x:Name="CardStatusBadge"
+                                                    CornerRadius="4"
+                                                    Padding="6,1"
+                                                    VerticalAlignment="Center"
+                                                    Background="{DynamicResource HaaAccentSoftBrush}">
+                                                <TextBlock x:Name="CardStatusText"
+                                                           Text="{Binding Card.StatusText}"
+                                                           FontSize="{StaticResource HaaFontCaption}"
+                                                           FontWeight="Medium"
+                                                           Foreground="{DynamicResource HaaAccentBrush}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Card.HeaderTitle}"
+                                                   FontSize="{StaticResource HaaFontBody}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0" />
+                                    </DockPanel>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Position}" Value="{x:Static vm:LogCardRowPosition.Standalone}">
+                                        <Setter TargetName="CardHeaderBorder" Property="CornerRadius" Value="8" />
+                                        <Setter TargetName="CardHeaderBorder" Property="BorderThickness" Value="1" />
+                                        <Setter TargetName="CardHeaderBorder" Property="Margin" Value="0,0,0,10" />
+                                        <Setter TargetName="CardHeaderBorder" Property="Padding" Value="10,8" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Card.Status}" Value="{x:Static vm:LogRunCardStatus.Succeeded}">
+                                        <Setter TargetName="CardStatusBadge" Property="Background" Value="{DynamicResource HaaBannerSuccessBgBrush}" />
+                                        <Setter TargetName="CardStatusText" Property="Foreground" Value="{DynamicResource HaaLogSuccessBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Card.Status}" Value="{x:Static vm:LogRunCardStatus.Failed}">
+                                        <Setter TargetName="CardStatusBadge" Property="Background" Value="{DynamicResource HaaBannerErrorBgBrush}" />
+                                        <Setter TargetName="CardStatusText" Property="Foreground" Value="{DynamicResource HaaLogErrorBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Card.Status}" Value="{x:Static vm:LogRunCardStatus.Stopped}">
+                                        <Setter TargetName="CardStatusBadge" Property="Background" Value="{DynamicResource HaaWarningBannerBgBrush}" />
+                                        <Setter TargetName="CardStatusText" Property="Foreground" Value="{DynamicResource HaaLogWarningBrush}" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+
+                            <!-- Flattened Card Log Entry Row -->
+                            <DataTemplate DataType="{x:Type vm:LogCardEntryRowViewModel}">
+                                <Border x:Name="CardEntryBorder"
+                                        SnapsToDevicePixels="True"
+                                        CornerRadius="0"
+                                        BorderThickness="1,0,1,0"
+                                        BorderBrush="{DynamicResource HaaBorderBrush}"
+                                        Background="{DynamicResource HaaSurfaceBrush}"
+                                        Margin="0"
+                                        Padding="10,4,10,2">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Left Time & Clickable Step Thumbnail -->
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Top">
+                                            <TextBlock Text="{Binding Entry.TimeText}"
+                                                       FontSize="{StaticResource HaaFontCaption}"
+                                                       Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                                       HorizontalAlignment="Center" />
+                                            <Grid Visibility="{Binding Entry.HadThumbnail, Converter={StaticResource BoolToVis}}"
+                                                  Width="70"
+                                                  Height="40"
+                                                  HorizontalAlignment="Center"
+                                                  Margin="0,4,0,2">
+                                                <Button Visibility="{Binding Entry.HasThumbnail, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding DataContext.PreviewLogScreenshotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding Entry}"
+                                                        Background="Transparent"
+                                                        BorderThickness="0"
+                                                        Padding="0"
+                                                        HorizontalAlignment="Stretch"
+                                                        VerticalAlignment="Stretch"
+                                                        Cursor="Hand"
+                                                        ToolTipService.InitialShowDelay="180">
+                                                    <Button.ToolTip>
+                                                        <ToolTip Padding="6">
+                                                            <Image Source="{Binding Entry.Thumbnail}" MaxWidth="320" MaxHeight="180" Stretch="Uniform"
+                                                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                                                        </ToolTip>
+                                                    </Button.ToolTip>
+                                                    <Border CornerRadius="3"
+                                                            ClipToBounds="True"
+                                                            BorderBrush="{DynamicResource HaaBorderBrush}"
+                                                            BorderThickness="1">
+                                                        <Image Source="{Binding Entry.Thumbnail}"
+                                                               Width="68"
+                                                               Height="38"
+                                                               Stretch="UniformToFill"
+                                                               RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    </Border>
+                                                </Button>
+                                                <Border Visibility="{Binding Entry.HasEvictedThumbnail, Converter={StaticResource BoolToVis}}"
+                                                        CornerRadius="3"
+                                                        Background="{DynamicResource HaaSubtleSurfaceBrush}"
+                                                        BorderBrush="{DynamicResource HaaBorderBrush}"
+                                                        BorderThickness="1"
+                                                        ToolTip="历史缩略图已释放以节省内存">
+                                                    <TextBlock Text="已释放"
+                                                               FontSize="{StaticResource HaaFontCaption}"
+                                                               Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"
+                                                               Opacity="0.72" />
+                                                </Border>
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <!-- Right Message Body -->
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Entry.Message}"
+                                                       Foreground="{Binding Entry.Level, Converter={StaticResource LogLevelToBrush}}"
+                                                       FontSize="{StaticResource HaaFontBody}"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Entry.RepeatText}"
+                                                       Visibility="{Binding Entry.HasRepeat, Converter={StaticResource BoolToVis}}"
+                                                       FontSize="{StaticResource HaaFontCaption}"
+                                                       Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                                       Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Position}" Value="{x:Static vm:LogCardRowPosition.Last}">
+                                        <Setter TargetName="CardEntryBorder" Property="CornerRadius" Value="0,0,8,8" />
+                                        <Setter TargetName="CardEntryBorder" Property="BorderThickness" Value="1,0,1,1" />
+                                        <Setter TargetName="CardEntryBorder" Property="Margin" Value="0,0,0,10" />
+                                        <Setter TargetName="CardEntryBorder" Property="Padding" Value="10,4,10,10" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.Resources>
+                    </ListBox>
+
+                    <!-- Plain Text Mode (when UseCardLogStyle is disabled in Settings) -->
+                    <Grid Visibility="{Binding UseCardLogStyle, Converter={StaticResource InvBoolToVis}}">
+                        <Border Visibility="{Binding HasLogs, Converter={StaticResource BoolToVis}}"
                                 CornerRadius="8"
                                 BorderThickness="1"
                                 BorderBrush="{DynamicResource HaaBorderBrush}"
                                 Background="{DynamicResource HaaSurfaceBrush}"
-                                Padding="12,18"
-                                VerticalAlignment="Top">
-                            <TextBlock Text="暂无运行日志"
-                                       FontSize="{StaticResource HaaFontBody}"
-                                       Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                       HorizontalAlignment="Center" />
+                                Margin="0,0,6,0"
+                                Padding="10,8">
+                            <ListBox x:Name="PlainLogsListBox"
+                                     ItemsSource="{Binding VisibleLogs}"
+                                     Style="{StaticResource HaaWellListBoxStyle}"
+                                     Focusable="False"
+                                     IsTabStop="False"
+                                     ScrollViewer.CanContentScroll="True"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     VirtualizingStackPanel.IsVirtualizing="True"
+                                     VirtualizingStackPanel.VirtualizationMode="Recycling"
+                                     VirtualizingPanel.ScrollUnit="Pixel"
+                                     PreviewMouseWheel="OnLogPreviewMouseWheel"
+                                     ScrollViewer.ScrollChanged="OnLogScrollChanged">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <VirtualizingStackPanel />
+                                    </ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                        <Setter Property="Focusable" Value="False" />
+                                        <Setter Property="IsTabStop" Value="False" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0" />
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Setter Property="BorderThickness" Value="0" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <ContentPresenter />
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:LogItemViewModel}">
+                                        <TextBlock Text="{Binding FormattedLine}"
+                                                   Foreground="{Binding Level, Converter={StaticResource LogLevelToBrush}}"
+                                                   FontFamily="Consolas, Microsoft YaHei UI"
+                                                   FontSize="{StaticResource HaaFontBody}"
+                                                   Padding="0,2"
+                                                   TextWrapping="Wrap" />
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                         </Border>
-
-                        <!-- Card Mode: One Standalone Rounded Wireframe Card per Complete Task Execution -->
-                        <ItemsControl x:Name="LogCardsControl"
-                                      ItemsSource="{Binding LogCards}"
-                                      Visibility="{Binding UseCardLogStyle, Converter={StaticResource BoolToVis}}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="{x:Type vm:LogRunCard}">
-                                    <Border CornerRadius="8"
-                                            BorderThickness="1"
-                                            BorderBrush="{DynamicResource HaaBorderBrush}"
-                                            Background="{DynamicResource HaaSurfaceBrush}"
-                                            Margin="0,0,0,10"
-                                            Padding="10,8">
-                                        <StackPanel>
-                                            <!-- Card Header: Task Title + Duration + Status Badge -->
-                                            <DockPanel Margin="0,0,0,6">
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding DurationText}"
-                                                               Visibility="{Binding HasDuration, Converter={StaticResource BoolToVis}}"
-                                                               FontSize="{StaticResource HaaFontCaption}"
-                                                               Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                                               VerticalAlignment="Center"
-                                                               Margin="0,0,6,0" />
-                                                    <Border x:Name="CardStatusBadge"
-                                                            CornerRadius="4"
-                                                            Padding="6,1"
-                                                            VerticalAlignment="Center"
-                                                            Background="{DynamicResource HaaAccentSoftBrush}">
-                                                        <TextBlock x:Name="CardStatusText"
-                                                                   Text="{Binding StatusText}"
-                                                                   FontSize="{StaticResource HaaFontCaption}"
-                                                                   FontWeight="Medium"
-                                                                   Foreground="{DynamicResource HaaAccentBrush}" />
-                                                    </Border>
-                                                </StackPanel>
-                                                <TextBlock Text="{Binding HeaderTitle}"
-                                                           FontSize="{StaticResource HaaFontBody}"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center"
-                                                           Margin="0,0,8,0" />
-                                            </DockPanel>
-
-                                            <!-- Task Entries (clean spacing, zero per-row divider lines) -->
-                                            <ItemsControl ItemsSource="{Binding Entries}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate DataType="{x:Type vm:LogItemViewModel}">
-                                                        <Grid Margin="0,4,0,2">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="76" />
-                                                                <ColumnDefinition Width="8" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-
-                                                            <!-- Left Time & Clickable Step Thumbnail -->
-                                                            <StackPanel Grid.Column="0" VerticalAlignment="Top">
-                                                                <TextBlock Text="{Binding TimeText}"
-                                                                           FontSize="{StaticResource HaaFontCaption}"
-                                                                           Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                                                           HorizontalAlignment="Center" />
-                                                                <Grid Visibility="{Binding HadThumbnail, Converter={StaticResource BoolToVis}}"
-                                                                      Width="70"
-                                                                      Height="40"
-                                                                      HorizontalAlignment="Center"
-                                                                      Margin="0,4,0,2">
-                                                                    <Button Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVis}}"
-                                                                            Command="{Binding DataContext.PreviewLogScreenshotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                            CommandParameter="{Binding}"
-                                                                            Background="Transparent"
-                                                                            BorderThickness="0"
-                                                                            Padding="0"
-                                                                            HorizontalAlignment="Stretch"
-                                                                            VerticalAlignment="Stretch"
-                                                                            Cursor="Hand"
-                                                                            ToolTipService.InitialShowDelay="180">
-                                                                        <Button.ToolTip>
-                                                                            <ToolTip Padding="6">
-                                                                                <Image Source="{Binding Thumbnail}" MaxWidth="320" MaxHeight="180" Stretch="Uniform"
-                                                                                       RenderOptions.BitmapScalingMode="HighQuality" />
-                                                                            </ToolTip>
-                                                                        </Button.ToolTip>
-                                                                        <Border CornerRadius="3"
-                                                                                ClipToBounds="True"
-                                                                                BorderBrush="{DynamicResource HaaBorderBrush}"
-                                                                                BorderThickness="1">
-                                                                            <Image Source="{Binding Thumbnail}"
-                                                                                   Width="68"
-                                                                                   Height="38"
-                                                                                   Stretch="UniformToFill"
-                                                                                   RenderOptions.BitmapScalingMode="HighQuality" />
-                                                                        </Border>
-                                                                    </Button>
-                                                                    <Border Visibility="{Binding HasEvictedThumbnail, Converter={StaticResource BoolToVis}}"
-                                                                            CornerRadius="3"
-                                                                            Background="{DynamicResource HaaSubtleSurfaceBrush}"
-                                                                            BorderBrush="{DynamicResource HaaBorderBrush}"
-                                                                            BorderThickness="1"
-                                                                            ToolTip="历史缩略图已释放以节省内存">
-                                                                        <TextBlock Text="已释放"
-                                                                                   FontSize="{StaticResource HaaFontCaption}"
-                                                                                   Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                                                                   HorizontalAlignment="Center"
-                                                                                   VerticalAlignment="Center"
-                                                                                   Opacity="0.72" />
-                                                                    </Border>
-                                                                </Grid>
-                                                            </StackPanel>
-
-                                                            <!-- Right Message Body -->
-                                                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding Message}"
-                                                                           Foreground="{Binding Level, Converter={StaticResource LogLevelToBrush}}"
-                                                                           FontSize="{StaticResource HaaFontBody}"
-                                                                           TextWrapping="Wrap" />
-                                                                <TextBlock Text="{Binding RepeatText}"
-                                                                           Visibility="{Binding HasRepeat, Converter={StaticResource BoolToVis}}"
-                                                                           FontSize="{StaticResource HaaFontCaption}"
-                                                                           Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                                                           Margin="0,2,0,0" />
-                                                            </StackPanel>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </StackPanel>
-                                    </Border>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Status}" Value="{x:Static vm:LogRunCardStatus.Succeeded}">
-                                            <Setter TargetName="CardStatusBadge" Property="Background" Value="{DynamicResource HaaBannerSuccessBgBrush}" />
-                                            <Setter TargetName="CardStatusText" Property="Foreground" Value="{DynamicResource HaaLogSuccessBrush}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Status}" Value="{x:Static vm:LogRunCardStatus.Failed}">
-                                            <Setter TargetName="CardStatusBadge" Property="Background" Value="{DynamicResource HaaBannerErrorBgBrush}" />
-                                            <Setter TargetName="CardStatusText" Property="Foreground" Value="{DynamicResource HaaLogErrorBrush}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Status}" Value="{x:Static vm:LogRunCardStatus.Stopped}">
-                                            <Setter TargetName="CardStatusBadge" Property="Background" Value="{DynamicResource HaaWarningBannerBgBrush}" />
-                                            <Setter TargetName="CardStatusText" Property="Foreground" Value="{DynamicResource HaaLogWarningBrush}" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <!-- Plain Text Mode (when UseCardLogStyle is disabled in Settings) -->
-                        <Grid Visibility="{Binding UseCardLogStyle, Converter={StaticResource InvBoolToVis}}">
-                            <Border Visibility="{Binding HasLogs, Converter={StaticResource BoolToVis}}"
-                                    CornerRadius="8"
-                                    BorderThickness="1"
-                                    BorderBrush="{DynamicResource HaaBorderBrush}"
-                                    Background="{DynamicResource HaaSurfaceBrush}"
-                                    Padding="10,8"
-                                    VerticalAlignment="Top">
-                                <ItemsControl ItemsSource="{Binding VisibleLogs}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate DataType="{x:Type vm:LogItemViewModel}">
-                                            <TextBlock Text="{Binding FormattedLine}"
-                                                       Foreground="{Binding Level, Converter={StaticResource LogLevelToBrush}}"
-                                                       FontFamily="Consolas, Microsoft YaHei UI"
-                                                       FontSize="{StaticResource HaaFontBody}"
-                                                       Padding="0,2"
-                                                       TextWrapping="Wrap" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </Border>
-                        </Grid>
                     </Grid>
-                </ScrollViewer>
+                </Grid>
             </Grid>
         </Border>
     </Grid>

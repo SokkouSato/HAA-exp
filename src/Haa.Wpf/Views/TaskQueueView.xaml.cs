@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Haa.Wpf.Infrastructure;
 using Haa.Wpf.ViewModels;
 
@@ -20,6 +21,31 @@ public partial class TaskQueueView : UserControl
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
     }
+
+    private ListBox GetActiveLogListBox()
+        => _boundVm?.UseCardLogStyle == false ? PlainLogsListBox : LogCardsListBox;
+
+    private static T? FindVisualChild<T>(DependencyObject? parent) where T : DependencyObject
+    {
+        if (parent is null)
+            return null;
+
+        var count = VisualTreeHelper.GetChildrenCount(parent);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T matched)
+                return matched;
+
+            var descendant = FindVisualChild<T>(child);
+            if (descendant is not null)
+                return descendant;
+        }
+        return null;
+    }
+
+    private ScrollViewer? GetActiveLogScrollViewer()
+        => FindVisualChild<ScrollViewer>(GetActiveLogListBox());
 
     private void SetPinnedToBottom(bool pinned)
     {
@@ -41,7 +67,19 @@ public partial class TaskQueueView : UserControl
 
     private void OnLogScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (_isProgrammaticScroll || sender is not ScrollViewer sv)
+        if (_isProgrammaticScroll)
+            return;
+
+        var activeListBox = GetActiveLogListBox();
+        if (sender is ListBox lb && !ReferenceEquals(lb, activeListBox))
+            return;
+
+        var sv = e.OriginalSource as ScrollViewer ?? sender as ScrollViewer;
+        if (sv is null)
+            return;
+
+        var activeSv = FindVisualChild<ScrollViewer>(activeListBox);
+        if (activeSv is not null && !ReferenceEquals(sv, activeSv))
             return;
 
         // If user explicitly scrolled up, unpin even if new logs arrived in the same frame
@@ -82,6 +120,10 @@ public partial class TaskQueueView : UserControl
         {
             TransitionHelper.AnimateEntrance(MiddleScrollHost, offsetY: 6);
         }
+        else if (e.PropertyName == nameof(TaskQueueViewModel.UseCardLogStyle) && _isPinnedToBottom)
+        {
+            ScheduleScrollToEnd();
+        }
     }
 
     private void OnLogsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -101,16 +143,29 @@ public partial class TaskQueueView : UserControl
         if (!_isPinnedToBottom)
             return;
 
+        ScheduleScrollToEnd();
+    }
+
+    private void ScheduleScrollToEnd()
+    {
+        if (_scrollPending)
+            return;
+
         _scrollPending = true;
         Dispatcher.BeginInvoke(() =>
         {
             _scrollPending = false;
             if (!_isPinnedToBottom)
                 return;
+
+            var sv = GetActiveLogScrollViewer();
+            if (sv is null)
+                return;
+
             _isProgrammaticScroll = true;
             try
             {
-                LogScrollViewer.ScrollToEnd();
+                sv.ScrollToEnd();
             }
             finally
             {
