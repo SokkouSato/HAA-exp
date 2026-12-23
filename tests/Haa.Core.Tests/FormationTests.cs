@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using Haa.Core.Formation;
 
@@ -12,6 +14,7 @@ internal static class FormationTests
         runner.Add("Formation.FormulaEvaluatorValidAndInvalid", FormulaEvaluatorValidAndInvalid);
         runner.Add("Formation.TeamPresetLegacyRoundTripAndSupportSwap", () => TeamPresetLegacyRoundTripAndSupportSwap(repoRoot));
         runner.Add("Formation.ShareCodecEncodeDecodeRoundTrip", ShareCodecEncodeDecodeRoundTrip);
+        runner.Add("Formation.ShareCodecRejectsOversizedAndGzipBombPayloads", ShareCodecRejectsOversizedAndGzipBombPayloads);
         runner.Add("Formation.FightActionValidatorAcceptsValidAndRejectsInvalid", FightActionValidatorAcceptsValidAndRejectsInvalid);
         runner.Add("Formation.IndentedRuleTreeEvaluatorMatchesPythonSemantics", IndentedRuleTreeEvaluatorMatchesPythonSemantics);
         runner.Add("Formation.CustomRegexFilterExpressionEvaluator", CustomRegexFilterExpressionEvaluator);
@@ -254,6 +257,62 @@ internal static class FormationTests
         Assert.Equal("sanzo", decoded.Slots[0].CharacterKey);
         Assert.Equal("ar_andvari_alberich", decoded.Slots[0].ArId);
         Assert.Equal("masakado", decoded.SupportRule.Filters[0].Value);
+    }
+
+    private static string EncodeRawGzipShareCode(byte[] utf8Bytes)
+    {
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
+            gz.Write(utf8Bytes, 0, utf8Bytes.Length);
+        var b64 = Convert.ToBase64String(ms.ToArray())
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+        return TeamShareCodec.Prefix + b64;
+    }
+
+    private static void ShareCodecRejectsOversizedAndGzipBombPayloads()
+    {
+        // 1. Gzip decompression bomb: compact HAA-TEAM-v1 share code expanding to >2 MiB
+        const int paddingBytes = 2 * 1024 * 1024;
+        var bombJson = "{\"meta\":{\"name\":\"canary-test\"}}" + new string(' ', paddingBytes);
+        var bombCode = EncodeRawGzipShareCode(Encoding.UTF8.GetBytes(bombJson));
+        Assert.True(bombCode.Length < TeamShareCodec.MaxRawInputChars, $"Expected compact bomb share code, got len={bombCode.Length}");
+
+        var allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(bombCode), "Expected 2 MiB gzip bomb to throw FormatException");
+        var allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        Assert.True(allocDelta < 4 * 1024 * 1024, $"Expected bounded allocation on gzip bomb rejection, got {allocDelta} bytes");
+
+        // 2. Exact boundary: MaxDecompressedBytes + 1 must fail, while valid payload within limit succeeds
+        const string baseJson = "{\"meta\":{\"name\":\"boundary-ok\"}}";
+        var baseBytes = Encoding.UTF8.GetBytes(baseJson);
+        var overLimitBytes = new byte[TeamShareCodec.MaxDecompressedBytes + 1];
+        Buffer.BlockCopy(baseBytes, 0, overLimitBytes, 0, baseBytes.Length);
+        Array.Fill(overLimitBytes, (byte)' ', baseBytes.Length, overLimitBytes.Length - baseBytes.Length);
+        var overLimitCode = EncodeRawGzipShareCode(overLimitBytes);
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(overLimitCode), "Expected payload of MaxDecompressedBytes + 1 to throw FormatException");
+
+        var atLimitBytes = new byte[TeamShareCodec.MaxDecompressedBytes];
+        Buffer.BlockCopy(baseBytes, 0, atLimitBytes, 0, baseBytes.Length);
+        Array.Fill(atLimitBytes, (byte)' ', baseBytes.Length, atLimitBytes.Length - baseBytes.Length);
+        var atLimitCode = EncodeRawGzipShareCode(atLimitBytes);
+        var atLimitDecoded = TeamShareCodec.Decode(atLimitCode);
+        Assert.Equal("boundary-ok", atLimitDecoded.Name);
+
+        // 3. Oversized raw JSON string exceeding MaxRawInputChars
+        var oversizedRawJson = "{\"meta\":{\"name\":\"too-large\"}" + new string(' ', TeamShareCodec.MaxRawInputChars) + "}";
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(oversizedRawJson), "Expected oversized raw JSON to throw FormatException");
+
+        // 4. Oversized share code string exceeding MaxRawInputChars
+        var oversizedShareCode = TeamShareCodec.Prefix + new string('A', TeamShareCodec.MaxRawInputChars);
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(oversizedShareCode), "Expected oversized share code to throw FormatException");
+
+        // 5. Compressed byte payload exceeding MaxCompressedBytes while raw char length stays within MaxRawInputChars
+        var largeCompressed = new byte[TeamShareCodec.MaxCompressedBytes + 1];
+        var largeCompressedCode = TeamShareCodec.Prefix + Convert.ToBase64String(largeCompressed).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Assert.True(largeCompressedCode.Length <= TeamShareCodec.MaxRawInputChars);
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(largeCompressedCode), "Expected compressed payload > MaxCompressedBytes to throw FormatException");
     }
 
     private static void FightActionValidatorAcceptsValidAndRejectsInvalid()
