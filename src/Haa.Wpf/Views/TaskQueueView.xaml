@@ -982,14 +982,17 @@
                              Visibility="{Binding UseCardLogStyle, Converter={StaticResource BoolToVis}}"
                              Style="{StaticResource HaaWellListBoxStyle}"
                              Padding="0,0,6,0"
-                             Focusable="False"
-                             IsTabStop="False"
+                             Focusable="True"
+                             IsTabStop="{Binding HasLogs}"
+                             KeyboardNavigation.TabNavigation="Continue"
+                             AutomationProperties.Name="运行日志"
                              ScrollViewer.CanContentScroll="True"
                              ScrollViewer.VerticalScrollBarVisibility="Auto"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              VirtualizingStackPanel.IsVirtualizing="True"
                              VirtualizingStackPanel.VirtualizationMode="Recycling"
                              VirtualizingPanel.ScrollUnit="Pixel"
+                             PreviewKeyDown="OnLogPreviewKeyDown"
                              PreviewMouseWheel="OnLogPreviewMouseWheel"
                              ScrollViewer.ScrollChanged="OnLogScrollChanged">
                         <ListBox.ItemsPanel>
@@ -999,7 +1002,6 @@
                         </ListBox.ItemsPanel>
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
-                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                                 <Setter Property="Focusable" Value="False" />
                                 <Setter Property="IsTabStop" Value="False" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -1211,14 +1213,16 @@
                             <ListBox x:Name="PlainLogsListBox"
                                      ItemsSource="{Binding VisibleLogs}"
                                      Style="{StaticResource HaaWellListBoxStyle}"
-                                     Focusable="False"
-                                     IsTabStop="False"
+                                     Focusable="True"
+                                     IsTabStop="{Binding HasLogs}"
+                                     AutomationProperties.Name="运行日志"
                                      ScrollViewer.CanContentScroll="True"
                                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      VirtualizingStackPanel.IsVirtualizing="True"
                                      VirtualizingStackPanel.VirtualizationMode="Recycling"
                                      VirtualizingPanel.ScrollUnit="Pixel"
+                                     PreviewKeyDown="OnLogPreviewKeyDown"
                                      PreviewMouseWheel="OnLogPreviewMouseWheel"
                                      ScrollViewer.ScrollChanged="OnLogScrollChanged">
                                 <ListBox.ItemsPanel>
@@ -1228,7 +1232,6 @@
                                 </ListBox.ItemsPanel>
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
-                                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                                         <Setter Property="Focusable" Value="False" />
                                         <Setter Property="IsTabStop" Value="False" />
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />

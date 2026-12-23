@@ -65,6 +65,49 @@ public partial class TaskQueueView : UserControl
         }
     }
 
+    private void OnLogPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (HandleLogPreviewKey(e.Key))
+            e.Handled = true;
+    }
+
+    internal bool HandleLogPreviewKey(Key key)
+        => HandleLogPreviewKey(key, GetActiveLogScrollViewer(), SetPinnedToBottom);
+
+    internal static bool HandleLogPreviewKey(Key key, ScrollViewer? scrollViewer, Action<bool> setPinnedToBottom)
+    {
+        if (scrollViewer is null)
+            return false;
+
+        switch (key)
+        {
+            case Key.Up:
+                setPinnedToBottom(false);
+                scrollViewer.LineUp();
+                return true;
+            case Key.Down:
+                scrollViewer.LineDown();
+                return true;
+            case Key.PageUp:
+                setPinnedToBottom(false);
+                scrollViewer.PageUp();
+                return true;
+            case Key.PageDown:
+                scrollViewer.PageDown();
+                return true;
+            case Key.Home:
+                setPinnedToBottom(false);
+                scrollViewer.ScrollToTop();
+                return true;
+            case Key.End:
+                setPinnedToBottom(true);
+                scrollViewer.ScrollToBottom();
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private void OnLogScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         if (_isProgrammaticScroll)
