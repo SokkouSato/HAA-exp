@@ -1,0 +1,443 @@
+{
+  "schemaVersion": 1,
+  "description": "Shared cross-language golden contract for C# (Haa.Core.Formation) and Python (src/agent/utils/support_rules.py) covering search_level modes, search_elements, sort.weights, Info1/Info2 view detection, and filter expressions.",
+  "tolerance": 1e-9,
+  "expectedNumericAliases": {
+    "hp": "HP",
+    "atk": "ATK",
+    "lv": "Level",
+    "level": "Level",
+    "skl": "Skill",
+    "skill": "Skill",
+    "sa": "S.A.Lv",
+    "sal": "S.A.Lv",
+    "salv": "S.A.Lv",
+    "sa_lv": "S.A.Lv",
+    "s_a_lv": "S.A.Lv",
+    "arlv": "AR_Lv",
+    "ar_lv": "AR_Lv",
+    "slv": "SLevel",
+    "slevel": "SLevel",
+    "sskl": "SSkill",
+    "sskill": "SSkill",
+    "shp": "SHP",
+    "satk": "SATK",
+    "frd": "is_friend",
+    "friend": "is_friend",
+    "isfriend": "is_friend",
+    "is_friend": "is_friend"
+  },
+  "expectedStringAliases": {
+    "char": "character",
+    "character": "character",
+    "ar": "ar",
+    "areff": "ar_effect",
+    "elem": "element",
+    "element": "element"
+  },
+  "charData": {
+    "masakado": {
+      "02": { "element": "world", "rarity": 5, "weapon": "slash" }
+    },
+    "horkeukamui": {
+      "01": { "element": "water", "rarity": 5, "weapon": "blow" }
+    },
+    "moritaka": {
+      "04": { "element": "dark", "rarity": 5, "weapon": "slash" }
+    }
+  },
+  "searchLevelCases": [
+    {
+      "id": "named_preferred_world_target",
+      "rule": {
+        "search_level": "preferred",
+        "filters": [
+          { "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }
+        ]
+      },
+      "expectedSearchLevel": "preferred",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 2,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default", "world"]
+    },
+    {
+      "id": "named_preferred_dark_element_filter",
+      "rule": {
+        "search_level": "preferred",
+        "filters": [
+          { "field": "element", "op": "eq", "value": "dark" }
+        ]
+      },
+      "expectedSearchLevel": "preferred",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 2,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default", "dark"]
+    },
+    {
+      "id": "named_preferred_fallback_preferred_element",
+      "rule": {
+        "search_level": "preferred",
+        "filters": [
+          { "field": "ATK", "op": "gte", "value": 8000 }
+        ]
+      },
+      "preferredElement": "wood",
+      "expectedSearchLevel": "preferred",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 2,
+      "expectedSearchElements": [],
+      "expectedTabs": ["wood", "default"]
+    },
+    {
+      "id": "named_free",
+      "rule": {
+        "search_level": "free",
+        "filters": [
+          { "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }
+        ]
+      },
+      "expectedSearchLevel": "free",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 1,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default"]
+    },
+    {
+      "id": "named_custom_dark_world",
+      "rule": {
+        "search_level": "custom",
+        "search_elements": ["dark", "world"],
+        "filters": [
+          { "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }
+        ]
+      },
+      "expectedSearchLevel": "custom",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 1,
+      "expectedSearchElements": ["dark", "world"],
+      "expectedTabs": ["dark", "world"]
+    },
+    {
+      "id": "named_custom_empty_fallback_default",
+      "rule": {
+        "search_level": "custom",
+        "search_elements": []
+      },
+      "expectedSearchLevel": "custom",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 1,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default"]
+    },
+    {
+      "id": "named_major_world_first",
+      "rule": {
+        "search_level": "major",
+        "filters": [
+          { "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }
+        ]
+      },
+      "expectedSearchLevel": "major",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 10,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default", "world", "fire", "water", "wood", "light", "dark", "all", "hero", "evil"]
+    },
+    {
+      "id": "named_all_world_first",
+      "rule": {
+        "search_level": "all",
+        "filters": [
+          { "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }
+        ]
+      },
+      "expectedSearchLevel": "all",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 12,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default", "world", "fire", "water", "wood", "light", "dark", "evil", "hero", "all", "zero", "infinity"]
+    },
+    {
+      "id": "numeric_int_3_prefix_preserved",
+      "rule": {
+        "search_level": 3,
+        "search_elements": ["dark", "world"],
+        "filters": [
+          { "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }
+        ]
+      },
+      "preferredElement": "wood",
+      "expectedSearchLevel": "3",
+      "expectedIsNumeric": true,
+      "expectedSearchLevelCount": 3,
+      "expectedSearchElements": ["dark", "world"],
+      "expectedTabs": ["default", "fire", "water"]
+    },
+    {
+      "id": "numeric_string_5_prefix",
+      "rule": {
+        "search_level": "5"
+      },
+      "expectedSearchLevel": "5",
+      "expectedIsNumeric": true,
+      "expectedSearchLevelCount": 5,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default", "fire", "water", "wood", "light"]
+    },
+    {
+      "id": "numeric_clamp_high_99_to_12",
+      "rule": {
+        "search_level": 99
+      },
+      "expectedSearchLevel": "12",
+      "expectedIsNumeric": true,
+      "expectedSearchLevelCount": 12,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default", "fire", "water", "wood", "light", "dark", "evil", "hero", "world", "all", "zero", "infinity"]
+    },
+    {
+      "id": "omitted_search_level_defaults_preferred",
+      "rule": {
+        "filters": [
+          { "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }
+        ]
+      },
+      "expectedSearchLevel": "preferred",
+      "expectedIsNumeric": false,
+      "expectedSearchLevelCount": 2,
+      "expectedSearchElements": [],
+      "expectedTabs": ["default", "world"]
+    }
+  ],
+  "sortWeightsAndInfoViewCases": [
+    {
+      "id": "weighted_ar_lv_only_fail_fallback",
+      "rule": {
+        "search_level": "preferred",
+        "sort": {
+          "mode": "weighted",
+          "weights": { "ar_lv": 100, "Level": 1 },
+          "descending": true
+        },
+        "fallback": "fail"
+      },
+      "expectedSortMode": "weighted",
+      "expectedDescending": true,
+      "expectedWeights": { "AR_Lv": 100.0, "Level": 1.0 },
+      "expectedNeedsInfo1": true,
+      "expectedNeedsInfo2": false,
+      "scoreCandidate": { "AR_Lv": 50, "Level": 80, "ATK": 8000, "HP": 9000 },
+      "expectedScore": 5080.0
+    },
+    {
+      "id": "weighted_ar_lv_and_atk_both_views",
+      "rule": {
+        "search_level": "preferred",
+        "sort": {
+          "mode": "weighted",
+          "weights": { "AR_Lv": 50, "ATK": 0.6, "HP": 0.4 },
+          "descending": true
+        },
+        "fallback": "fail"
+      },
+      "expectedSortMode": "weighted",
+      "expectedDescending": true,
+      "expectedWeights": { "AR_Lv": 50.0, "ATK": 0.6, "HP": 0.4 },
+      "expectedNeedsInfo1": true,
+      "expectedNeedsInfo2": true,
+      "scoreCandidate": { "AR_Lv": 50, "ATK": 8000, "HP": 9000 },
+      "expectedScore": 10900.0
+    },
+    {
+      "id": "weighted_zero_ar_lv_ignored_info2_only",
+      "rule": {
+        "search_level": "preferred",
+        "sort": {
+          "mode": "weighted",
+          "weights": { "AR_Lv": 0, "HP": 1.0 },
+          "descending": false
+        },
+        "fallback": "fail"
+      },
+      "expectedSortMode": "weighted",
+      "expectedDescending": false,
+      "expectedWeights": { "AR_Lv": 0.0, "HP": 1.0 },
+      "expectedNeedsInfo1": false,
+      "expectedNeedsInfo2": true,
+      "scoreCandidate": { "AR_Lv": 50, "HP": 9000 },
+      "expectedScore": -9000.0
+    },
+    {
+      "id": "weighted_ar_lv_with_highest_atk_fallback_needs_both",
+      "rule": {
+        "search_level": "preferred",
+        "sort": {
+          "mode": "weighted",
+          "weights": { "AR_Lv": 10 },
+          "descending": true
+        },
+        "fallback": "highest_atk"
+      },
+      "expectedSortMode": "weighted",
+      "expectedDescending": true,
+      "expectedWeights": { "AR_Lv": 10.0 },
+      "expectedNeedsInfo1": true,
+      "expectedNeedsInfo2": true
+    },
+    {
+      "id": "custom_filter_underscore_ar_lv_only_info1",
+      "rule": {
+        "search_level": "preferred",
+        "custom_filter": true,
+        "filter_expression": "AR_Lv >= 50 && SA_Lv >= 20 && S_A_Lv >= 20 && is_friend == 1",
+        "sort": {
+          "mode": "level",
+          "descending": true
+        },
+        "fallback": "fail"
+      },
+      "expectedSortMode": "level",
+      "expectedDescending": true,
+      "expectedWeights": {},
+      "expectedNeedsInfo1": true,
+      "expectedNeedsInfo2": false
+    },
+    {
+      "id": "custom_filter_underscore_ar_lv_and_atk_both_views",
+      "rule": {
+        "search_level": "preferred",
+        "custom_filter": true,
+        "filter_expression": "AR_Lv >= 50 && ATK >= 7000 && is_friend == 1",
+        "sort": {
+          "mode": "atk",
+          "descending": true
+        },
+        "fallback": "fail"
+      },
+      "expectedSortMode": "atk",
+      "expectedDescending": true,
+      "expectedWeights": {},
+      "expectedNeedsInfo1": true,
+      "expectedNeedsInfo2": true
+    }
+  ],
+  "defaultFilterCandidate": {
+    "character": "masakado",
+    "character_name": "masakado",
+    "ar": "ar_andvari_alberich",
+    "ar_name": "ar_andvari_alberich",
+    "ar_effect": "coin",
+    "element": "world",
+    "Level": 80,
+    "Skill": 100,
+    "S.A.Lv": 21,
+    "HP": 9000,
+    "ATK": 8000,
+    "AR_Lv": 50,
+    "SLevel": 10,
+    "SSkill": 10,
+    "SHP": 1000,
+    "SATK": 1000,
+    "is_friend": 1
+  },
+  "defaultArData": {
+    "ar_andvari_alberich": { "effect": { "coin": "self" }, "rarity": 4 }
+  },
+  "filterExpressionCases": [
+    {
+      "id": "underscore_all_four_aliases_true",
+      "expr": "AR_Lv >= 50 && SA_Lv >= 20 && S_A_Lv >= 20 && is_friend == 1",
+      "valid": true,
+      "matched": true,
+      "usedVariables": ["AR_Lv", "S.A.Lv", "is_friend"]
+    },
+    {
+      "id": "underscore_lowercase_aliases_and_bare_is_friend",
+      "expr": "ar_lv >= 50 && sa_lv >= 20 && s_a_lv <= 25 && is_friend",
+      "valid": true,
+      "matched": true,
+      "usedVariables": ["AR_Lv", "S.A.Lv", "is_friend"]
+    },
+    {
+      "id": "underscore_threshold_false",
+      "expr": "AR_Lv > 50 && is_friend == 1",
+      "valid": true,
+      "matched": false,
+      "usedVariables": ["AR_Lv", "is_friend"]
+    },
+    {
+      "id": "non_friend_bare_is_friend_false",
+      "expr": "is_friend && AR_Lv >= 50",
+      "candidateOverrides": { "is_friend": 0 },
+      "valid": true,
+      "matched": false,
+      "usedVariables": ["is_friend", "AR_Lv"]
+    },
+    {
+      "id": "negated_bare_is_friend_true",
+      "expr": "!is_friend && SA_Lv >= 20",
+      "candidateOverrides": { "is_friend": 0 },
+      "valid": true,
+      "matched": true,
+      "usedVariables": ["is_friend", "S.A.Lv"]
+    },
+    {
+      "id": "all_remaining_numeric_aliases",
+      "expr": "HP >= 9000 && ATK >= 8000 && LV >= 80 && Level >= 80 && SKL >= 100 && Skill >= 100 && SA >= 21 && SAL >= 21 && SALV >= 21 && ARLV >= 50 && SLV >= 10 && SLevel >= 10 && SSKL >= 10 && SSkill >= 10 && SHP >= 1000 && SATK >= 1000 && FRD == 1 && friend == 1 && isfriend == 1",
+      "valid": true,
+      "matched": true,
+      "usedVariables": ["HP", "ATK", "Level", "Skill", "S.A.Lv", "AR_Lv", "SLevel", "SSkill", "SHP", "SATK", "is_friend"]
+    },
+    {
+      "id": "string_regex_and_underscore_numeric",
+      "expr": "CHAR ~= \"masakado|horkeukamui\" && AREFF ~= \"coin|flower\" && ELEM == \"world\" && AR_Lv >= 50",
+      "valid": true,
+      "matched": true,
+      "usedVariables": ["character", "ar_effect", "element", "AR_Lv"]
+    },
+    {
+      "id": "boolean_keywords_and_parens",
+      "expr": "(ATK >= 8000 and not (HP < 7000)) or LV >= 99",
+      "valid": true,
+      "matched": true,
+      "usedVariables": ["ATK", "HP", "Level"]
+    },
+    {
+      "id": "reject_dotted_s_a_lv",
+      "expr": "S.A.Lv >= 20",
+      "valid": false
+    },
+    {
+      "id": "reject_dotted_ar_lv",
+      "expr": "AR.Lv >= 10",
+      "valid": false
+    },
+    {
+      "id": "reject_unknown_ar_level",
+      "expr": "AR_Level >= 10",
+      "valid": false
+    },
+    {
+      "id": "reject_unknown_leading_underscore",
+      "expr": "_ATK >= 1000",
+      "valid": false
+    },
+    {
+      "id": "reject_invalid_regex",
+      "expr": "CHAR ~= \"[unclosed\"",
+      "valid": false
+    },
+    {
+      "id": "reject_missing_rhs_number",
+      "expr": "AR_Lv >=",
+      "valid": false
+    },
+    {
+      "id": "reject_invalid_string_op",
+      "expr": "CHAR >= \"masakado\"",
+      "valid": false
+    }
+  ]
+}

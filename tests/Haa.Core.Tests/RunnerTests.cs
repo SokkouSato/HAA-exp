@@ -23,6 +23,7 @@ public static class RunnerTests
         public Func<MaaConnectOptions, CancellationToken, Task<bool>>? OnConnectController { get; set; }
         public Func<TimeSpan, CancellationToken, Task<bool>>? OnConnectAgent { get; set; }
         public Func<string, CancellationToken, Task<MaaTaskRunResult>>? OnRunTask { get; set; }
+        public Action? OnDispose { get; set; }
         public bool StopRequested { get; private set; }
         public bool Disposed { get; private set; }
         public bool IsDisposed { get; private set; }
@@ -101,7 +102,12 @@ public static class RunnerTests
             return frame;
         }
         public (int Width, int Height)? GetResolution() => (1280, 720);
-        public void Dispose() { Disposed = true; IsDisposed = true; }
+        public void Dispose()
+        {
+            Disposed = true;
+            IsDisposed = true;
+            OnDispose?.Invoke();
+        }
     }
 
     private sealed class FakeRuntimeFactory(FakeMaaSession session) : IMaaRuntimeFactory
@@ -1062,6 +1068,172 @@ public static class RunnerTests
             }
         });
 
+        runner.AddAsync("Runner.SerializedTeardown_KeepsStoppingAndBlocksNextSessionUntilCleanupFinishes", async () =>
+        {
+            var events = new List<string>();
+            var eventsLock = new object();
+            void Record(string ev) { lock (eventsLock) events.Add(ev); }
+
+            var allowTeardownFinish = new ManualResetEventSlim(false);
+            var teardownStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var sessionCreateCount = 0;
+
+            var session1 = new FakeMaaSession
+            {
+                OnDispose = () =>
+                {
+                    Record("session1:dispose_start");
+                    teardownStarted.TrySetResult();
+                    allowTeardownFinish.Wait(TimeSpan.FromSeconds(10));
+                    Record("session1:dispose_end");
+                }
+            };
+            var session2 = new FakeMaaSession
+            {
+                OnDispose = () => Record("session2:dispose")
+            };
+
+            var factory = new DelegateRuntimeFactory(() =>
+            {
+                var n = Interlocked.Increment(ref sessionCreateCount);
+                Record($"session{n}:create");
+                return n == 1 ? session1 : session2;
+            });
+
+            var agentLauncher = new BlockingAgentLauncher(
+                onDispose: () =>
+                {
+                    Record("agent1:dispose");
+                });
+
+            var taskRunner = new TaskRunner(
+                repoRoot,
+                factory,
+                new EmulatorDiscovery(new EmptyEnv()),
+                agentLauncher,
+                new FakePostActionSystem());
+
+            var profile = HaaProfile.CreateDefault();
+            profile.Connection.AdbPath = @"C:\adb.exe";
+            profile.Connection.Address = "emulator-5554";
+            profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+            var run1Task = taskRunner.RunAsync(profile, doc);
+            var entered = await Task.WhenAny(teardownStarted.Task, Task.Delay(5000));
+            Assert.True(ReferenceEquals(entered, teardownStarted.Task), "Run 1 did not enter session Dispose teardown.");
+
+            // Wait past the old 2.5s premature Idle timeout to confirm Phase stays Stopping and no overlap is possible.
+            await Task.Delay(2700);
+            Assert.Equal(RunnerPhase.Stopping, taskRunner.Phase);
+            Assert.True(taskRunner.IsBusy);
+
+            // A concurrent RunAsync attempt while teardown is active must not create a second native session.
+            var overlappedAttempt = await taskRunner.RunAsync(profile, doc);
+            Assert.False(overlappedAttempt.Succeeded);
+            Assert.True(overlappedAttempt.PreflightFailed);
+            Assert.Equal(1, Volatile.Read(ref sessionCreateCount));
+
+            // Allow teardown to finish, then immediately run session 2.
+            allowTeardownFinish.Set();
+            var outcome1 = await run1Task;
+            Assert.True(outcome1.Succeeded, outcome1.Summary);
+            Assert.Equal(RunnerPhase.Idle, taskRunner.Phase);
+
+            var outcome2 = await taskRunner.RunAsync(profile, doc);
+            Assert.True(outcome2.Succeeded, outcome2.Summary);
+            Assert.Equal(RunnerPhase.Idle, taskRunner.Phase);
+            Assert.Equal(2, Volatile.Read(ref sessionCreateCount));
+
+            List<string> snapshot;
+            lock (eventsLock) snapshot = events.ToList();
+            var idxAgent1Dispose = snapshot.IndexOf("agent1:dispose");
+            var idxSession1DisposeEnd = snapshot.IndexOf("session1:dispose_end");
+            var idxSession2Create = snapshot.IndexOf("session2:create");
+            Assert.True(idxAgent1Dispose >= 0 && idxSession1DisposeEnd > idxAgent1Dispose, $"Unexpected teardown order: {string.Join(" -> ", snapshot)}");
+            Assert.True(idxSession2Create > idxSession1DisposeEnd, $"Session 2 created before Session 1 Dispose completed: {string.Join(" -> ", snapshot)}");
+        });
+
+        runner.AddAsync("Runner.NativeMaaSession_ConnectAgentTimeout_DisconnectsAndWaitsForWorkerBeforeDestroy", async () =>
+        {
+            // 1. Timeout path: Disconnect is called and ConnectAgentCoreAsync waits for worker exit before returning false.
+            {
+                var session = NativeMaaSession.CreateForAgentSyncTest(new nint(0x1111));
+                var connectEntered = new ManualResetEventSlim(false);
+                var disconnectCalled = new ManualResetEventSlim(false);
+                var workerExited = 0;
+
+                var ok = await session.ConnectAgentCoreAsync(
+                    timeout: TimeSpan.FromMilliseconds(40),
+                    ct: CancellationToken.None,
+                    setTimeout: (_, _) => { },
+                    connect: _ =>
+                    {
+                        connectEntered.Set();
+                        disconnectCalled.Wait(TimeSpan.FromSeconds(5));
+                        Thread.Sleep(60);
+                        Volatile.Write(ref workerExited, 1);
+                        return false;
+                    },
+                    disconnect: _ => disconnectCalled.Set(),
+                    timeoutBuffer: TimeSpan.FromMilliseconds(10));
+
+                Assert.False(ok);
+                Assert.True(connectEntered.IsSet);
+                Assert.True(disconnectCalled.IsSet);
+                Assert.Equal(1, Volatile.Read(ref workerExited), "ConnectAgentCoreAsync returned before native connect worker exited.");
+            }
+
+            // 2. Concurrent Destroy path: DestroyAgentClientCore calls Disconnect and waits for worker exit before Destroy.
+            {
+                var session = NativeMaaSession.CreateForAgentSyncTest(new nint(0x2222));
+                var order = new List<string>();
+                var orderLock = new object();
+                void Record(string s) { lock (orderLock) order.Add(s); }
+
+                var connectEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var disconnectCalled = new ManualResetEventSlim(false);
+
+                var connectTask = session.ConnectAgentCoreAsync(
+                    timeout: TimeSpan.FromSeconds(5),
+                    ct: CancellationToken.None,
+                    setTimeout: (_, _) => { },
+                    connect: _ =>
+                    {
+                        Record("connect_enter");
+                        connectEntered.TrySetResult();
+                        disconnectCalled.Wait(TimeSpan.FromSeconds(5));
+                        Thread.Sleep(60);
+                        Record("connect_exit");
+                        return false;
+                    },
+                    disconnect: _ =>
+                    {
+                        Record("disconnect");
+                        disconnectCalled.Set();
+                    },
+                    timeoutBuffer: TimeSpan.FromMilliseconds(10));
+
+                await connectEntered.Task;
+
+                session.DestroyAgentClientCore(
+                    disconnect: _ =>
+                    {
+                        Record("destroy_disconnect");
+                        disconnectCalled.Set();
+                    },
+                    destroy: _ => Record("destroy"));
+
+                var connectResult = await connectTask;
+                Assert.False(connectResult);
+
+                List<string> snapshot;
+                lock (orderLock) snapshot = order.ToList();
+                var idxExit = snapshot.IndexOf("connect_exit");
+                var idxDestroy = snapshot.IndexOf("destroy");
+                Assert.True(idxExit >= 0 && idxDestroy > idxExit, $"Destroy ran before connect worker exited: {string.Join(" -> ", snapshot)}");
+            }
+        });
+
         runner.AddAsync("Runner.Startup_ParallelizesResourceAgentAndControllerStages", async () =>
         {
             var session = new FakeMaaSession();
@@ -1645,6 +1817,31 @@ public static class RunnerTests
                 Assert.Equal(2, visitedRuns.Count);
             }
         });
+    }
+
+    private sealed class DelegateRuntimeFactory(Func<IMaaSession> factory) : IMaaRuntimeFactory
+    {
+        public IMaaSession CreateSession() => factory();
+    }
+
+    private sealed class BlockingAgentLauncher(Action? onDispose = null) : IAgentProcessLauncher
+    {
+        private int _disposedOnce;
+
+        private sealed class Handle(Action? onDispose, Func<bool> markFirst) : IAgentProcessHandle
+        {
+            public bool HasExited => true;
+            public Task<bool> WaitForExitAsync(TimeSpan timeout) => Task.FromResult(true);
+            public void KillTree() { }
+            public void Dispose()
+            {
+                if (markFirst())
+                    onDispose?.Invoke();
+            }
+        }
+
+        public IAgentProcessHandle Start(string pythonExe, string agentScriptPath, string identifier, string workingDirectory, Action<string, bool> onOutputLine)
+            => new Handle(onDispose, () => Interlocked.Exchange(ref _disposedOnce, 1) == 0);
     }
 
     private sealed class FakeScheduledTaskCommandRunner(Func<string, IReadOnlyList<string>, ScheduledTaskCommandResult> handler)

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Windows.Media;
 using Haa.Core.Formation;
 using Haa.Core.Interface;
@@ -578,6 +579,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         new("sa_lv", "最高神器"),
         new("ar_lv", "最高 AR 等级"),
         new("hp_plus_atk", "最高 HP + ATK"),
+        new("weighted", "加权评分"),
         new("expression", "自定义"),
     ];
 
@@ -607,12 +609,18 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     private bool _isLoadingDoc;
     private string _rawJsonPreview = "";
     private string _selectedCommunityId = "";
-    private int _searchLevelCount = 3;
+    private string _searchLevel = "preferred";
+    private bool _isNumericSearchLevel;
+    private int _searchLevelCount = 2;
+    private List<string> _searchElements = [];
     private int _maxPagesPerTab = 5;
+    private string _friendMode = "prefer_friend";
     private bool _useCustomFilterExpression;
     private string _filterExpression = "";
     private string _tieBreakerMode = "atk";
     private string _sortExpression = "0.4 * HP + 0.6 * ATK";
+    private bool _sortDescending = true;
+    private Dictionary<string, double> _sortWeights = new(StringComparer.OrdinalIgnoreCase);
     private string _noMatchFallbackMode = "highest_atk";
     private string _fightScriptText = "";
     private string _fightScriptError = "";
@@ -759,6 +767,25 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         }
     }
 
+    /// <summary>Lossless search_level mode (free | preferred | major | all | custom | "1".."12").</summary>
+    public string SearchLevel
+    {
+        get => _isNumericSearchLevel ? _searchLevelCount.ToString(CultureInfo.InvariantCulture) : _searchLevel;
+        set
+        {
+            var norm = SupportRuleConfig.NormalizeSearchLevel(value, out var numeric);
+            var nextCount = numeric ?? SupportRuleConfig.ParseSearchLevel(norm);
+            if (_searchLevel == norm && _isNumericSearchLevel == numeric.HasValue && _searchLevelCount == nextCount)
+                return;
+            _searchLevel = norm;
+            _isNumericSearchLevel = numeric.HasValue;
+            _searchLevelCount = nextCount;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SearchLevelCount));
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
     /// <summary>Numeric search level 1..12 (1 = FREE only, N = first N tabs, 12 = all 12 attribute tabs).</summary>
     public int SearchLevelCount
     {
@@ -766,7 +793,12 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         set
         {
             var clamped = Math.Clamp(value, 1, 12);
-            if (!SetProperty(ref _searchLevelCount, clamped)) return;
+            if (_isNumericSearchLevel && _searchLevelCount == clamped) return;
+            _searchLevelCount = clamped;
+            _isNumericSearchLevel = true;
+            _searchLevel = clamped.ToString(CultureInfo.InvariantCulture);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SearchLevel));
             MarkDirtyAndRefreshPreview();
         }
     }
@@ -840,7 +872,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         get => _tieBreakerMode;
         set
         {
-            var next = string.IsNullOrWhiteSpace(value) ? "atk" : value;
+            var next = NormalizeTieBreakerMode(value);
             if (!SetProperty(ref _tieBreakerMode, next)) return;
             OnPropertyChanged(nameof(IsCustomTieBreaker));
             OnPropertyChanged(nameof(IsFormulaValid));
@@ -1048,12 +1080,18 @@ public sealed class CopilotViewModel : ValidatableObservableObject
 
             _selectedCommunityId = doc.Community ?? "";
             var rule = doc.SupportRule ?? new SupportRuleConfig();
+            _searchLevel = rule.SearchLevel;
+            _isNumericSearchLevel = rule.IsNumericSearchLevel;
             _searchLevelCount = Math.Clamp(rule.SearchLevelCount, 1, 12);
+            _searchElements = [.. rule.SearchElements];
             _maxPagesPerTab = Math.Clamp(rule.MaxPagesPerTab, 1, 11);
+            _friendMode = NormalizeFriendMode(rule.FriendMode);
             _useCustomFilterExpression = rule.UseCustomFilterExpression;
             _filterExpression = rule.FilterExpression ?? "";
             _tieBreakerMode = NormalizeTieBreakerMode(rule.SortMode);
             _sortExpression = string.IsNullOrWhiteSpace(rule.SortExpression) ? "0.4 * HP + 0.6 * ATK" : rule.SortExpression;
+            _sortDescending = rule.SortDescending;
+            _sortWeights = new Dictionary<string, double>(rule.SortWeights, StringComparer.OrdinalIgnoreCase);
             _noMatchFallbackMode = TeamPresetDocument.NormalizeFallbackMode(rule.FallbackMode);
 
             _fightScriptText = FightActionValidator.FormatNode(doc.FightNode);
@@ -1074,6 +1112,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             OnPropertyChanged(nameof(PresetName));
             OnPropertyChanged(nameof(PresetDescription));
             OnPropertyChanged(nameof(SelectedCommunityId));
+            OnPropertyChanged(nameof(SearchLevel));
             OnPropertyChanged(nameof(SearchLevelCount));
             OnPropertyChanged(nameof(MaxPagesPerTab));
             OnPropertyChanged(nameof(SwipesPerTab));
@@ -1103,7 +1142,14 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     private static string NormalizeTieBreakerMode(string? mode)
     {
         var m = (mode ?? "atk").Trim().ToLowerInvariant();
+        if (m is "weighted" or "composite") return m;
         return TieBreakerOptions.Any(o => o.Key == m) ? m : "atk";
+    }
+
+    private static string NormalizeFriendMode(string? mode)
+    {
+        var m = (mode ?? "prefer_friend").Trim().ToLowerInvariant();
+        return m is "prefer_friend" or "only_friend" or "any" ? m : "prefer_friend";
     }
 
     public TeamPresetDocument BuildDocumentFromUi()
@@ -1125,20 +1171,26 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             .Cast<SupportFilterBlock>()
             .ToList();
 
-        return new SupportRuleConfig
+        var rule = new SupportRuleConfig
         {
-            SearchLevelCount = Math.Clamp(SearchLevelCount, 1, 12),
+            SearchElements = [.. _searchElements],
             MaxPagesPerTab = Math.Clamp(MaxPagesPerTab, 1, 11),
-            FriendMode = "prefer_friend",
+            FriendMode = _friendMode,
             MatchLogic = UseCustomFilterExpression ? "OR" : "AND",
             UseCustomFilterExpression = UseCustomFilterExpression,
             FilterExpression = (FilterExpression ?? "").Trim(),
             Filters = filters,
             SortMode = TieBreakerMode,
             SortExpression = SortExpression,
-            SortDescending = true,
+            SortWeights = new Dictionary<string, double>(_sortWeights, StringComparer.OrdinalIgnoreCase),
+            SortDescending = _sortDescending,
             FallbackMode = TeamPresetDocument.NormalizeFallbackMode(NoMatchFallbackMode),
         };
+        if (_isNumericSearchLevel)
+            rule.SearchLevelCount = Math.Clamp(_searchLevelCount, 1, 12);
+        else
+            rule.SearchLevel = _searchLevel;
+        return rule;
     }
 
     /// <summary>Adds a plain AND condition row (defaults to ATK ≥ 7000).</summary>

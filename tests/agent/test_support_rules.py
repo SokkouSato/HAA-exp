@@ -579,6 +579,124 @@ class SupportRuleEngineTests(unittest.TestCase):
         })
         self.assertEqual(sr.extract_referenced_fields(r_frd_score), {"ATK", "is_friend"})
 
+    def test_golden_support_rule_contract_matches_csharp_semantics(self):
+        import json
+
+        golden_path = ROOT / "tests" / "shared" / "support_rule_contract_golden.json"
+        self.assertTrue(golden_path.exists(), f"Golden contract missing: {golden_path}")
+        data = json.loads(golden_path.read_text(encoding="utf-8"))
+        tolerance = float(data["tolerance"])
+
+        # 1. Verify exact numeric & string alias table parity.
+        self.assertEqual(sr._VAR_ALIASES, dict(data["expectedNumericAliases"]))
+        self.assertEqual(sr._STR_EXPR_VARS, dict(data["expectedStringAliases"]))
+
+        char_data = dict(data["charData"])
+        total = 0
+        passed = 0
+        failures: list[str] = []
+
+        # 2. Verify searchLevelCases tab planning and normalization parity.
+        for case in data["searchLevelCases"]:
+            total += 1
+            cid = case["id"]
+            norm = sr.normalize_support_rule({"rule": case["rule"]})
+            expected_sl = int(case["expectedSearchLevel"]) if case["expectedIsNumeric"] else case["expectedSearchLevel"]
+            expected_elems = list(case["expectedSearchElements"])
+            expected_tabs = list(case["expectedTabs"])
+            actual_tabs = sr.plan_search_tabs(norm, char_data, preferred_element=case.get("preferredElement"))
+
+            if norm["search_level"] != expected_sl or norm["search_elements"] != expected_elems or actual_tabs != expected_tabs:
+                failures.append(
+                    f"{cid}: expected sl={expected_sl!r} elems={expected_elems} tabs={expected_tabs}, "
+                    f"got sl={norm['search_level']!r} elems={norm['search_elements']} tabs={actual_tabs}"
+                )
+                continue
+            passed += 1
+
+        # 3. Verify sortWeightsAndInfoViewCases normalization, Info1/Info2, and scoring parity.
+        for case in data["sortWeightsAndInfoViewCases"]:
+            total += 1
+            cid = case["id"]
+            norm = sr.normalize_support_rule({"rule": case["rule"]})
+            info1, info2, _ = sr.required_info_views(norm)
+            expected_weights = {k: float(v) for k, v in case["expectedWeights"].items()}
+            actual_weights = {k: float(v) for k, v in norm["sort"]["weights"].items()}
+
+            if (
+                norm["sort"]["mode"] != case["expectedSortMode"]
+                or norm["sort"]["descending"] != bool(case["expectedDescending"])
+                or actual_weights != expected_weights
+                or info1 != bool(case["expectedNeedsInfo1"])
+                or info2 != bool(case["expectedNeedsInfo2"])
+            ):
+                failures.append(
+                    f"{cid}: expected mode={case['expectedSortMode']} desc={case['expectedDescending']} "
+                    f"weights={expected_weights} info=({case['expectedNeedsInfo1']},{case['expectedNeedsInfo2']}), "
+                    f"got mode={norm['sort']['mode']} desc={norm['sort']['descending']} "
+                    f"weights={actual_weights} info=({info1},{info2})"
+                )
+                continue
+
+            if "scoreCandidate" in case:
+                actual_score = sr.score_candidate(case["scoreCandidate"], norm)
+                expected_score = float(case["expectedScore"])
+                if abs(actual_score - expected_score) > tolerance:
+                    failures.append(f"{cid}: expected score={expected_score}, got {actual_score}")
+                    continue
+            passed += 1
+
+        # 4. Verify filterExpressionCases parity.
+        default_cand = dict(data["defaultFilterCandidate"])
+        ar_data = dict(data["defaultArData"])
+        for case in data["filterExpressionCases"]:
+            total += 1
+            cid = case["id"]
+            expr = case["expr"]
+            expect_valid = bool(case["valid"])
+            cand = dict(default_cand)
+            if "candidateOverrides" in case:
+                cand.update(case["candidateOverrides"])
+
+            try:
+                used_vars, _ = sr.parse_filter_expression_meta(expr)
+                matched = sr.eval_filter_expression(expr, cand, ar_data)
+                actual_valid = True
+                err = ""
+            except ValueError as exc:
+                used_vars = set()
+                matched = False
+                actual_valid = False
+                err = str(exc)
+            except Exception as exc:
+                failures.append(f"{cid}: expr={expr!r} raised {type(exc).__name__}: {exc}")
+                continue
+
+            if actual_valid != expect_valid:
+                failures.append(f"{cid}: expr={expr!r} expected valid={expect_valid}, got {actual_valid} (err={err!r})")
+                continue
+
+            if expect_valid:
+                expect_matched = bool(case["matched"])
+                if matched != expect_matched:
+                    failures.append(f"{cid}: expr={expr!r} expected matched={expect_matched}, got {matched}")
+                    continue
+                if "usedVariables" in case:
+                    expected_used = {v.lower() for v in case["usedVariables"]}
+                    actual_used = {v.lower() for v in used_vars}
+                    if actual_used != expected_used:
+                        failures.append(f"{cid}: expr={expr!r} expected used={sorted(expected_used)}, got {sorted(actual_used)}")
+                        continue
+            elif not err.strip():
+                failures.append(f"{cid}: expr={expr!r} invalid result missing error message")
+                continue
+
+            passed += 1
+
+        mismatches = total - passed
+        print(f"[GoldenSupportRuleContract] cases={total} passed={passed} mismatches={mismatches}")
+        self.assertEqual(mismatches, 0, "\n".join(failures))
+
     def test_regex_filter_rejects_redos_and_malformed_patterns_safely(self):
         import json
         import time

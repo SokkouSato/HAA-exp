@@ -574,10 +574,14 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         Assert.Contains("信息1", vm.Copilot.InfoViewHint);
         Assert.Contains("信息2", vm.Copilot.InfoViewHint);
 
-        // Custom regex filter mode validation
+        // Custom regex filter mode validation (including Python underscore aliases)
         vm.Copilot.UseCustomFilterExpression = true;
         vm.Copilot.FilterExpression = "CHAR ~= \"[bad";
         Assert.False(vm.Copilot.IsFilterExpressionValid);
+        vm.Copilot.FilterExpression = "S.A.Lv >= 20";
+        Assert.False(vm.Copilot.IsFilterExpressionValid);
+        vm.Copilot.FilterExpression = "AR_Lv >= 50 && SA_Lv >= 20 && S_A_Lv >= 20 && is_friend == 1";
+        Assert.True(vm.Copilot.IsFilterExpressionValid);
         vm.Copilot.FilterExpression = "(ATK >= 8000 && !(HP < 7000)) || LV >= 60";
         Assert.True(vm.Copilot.IsFilterExpressionValid);
         vm.Copilot.UseCustomFilterExpression = false;
@@ -736,14 +740,49 @@ testRunner.Add("Stage13.CopilotCollapsibleDefaultsAndSettingsScheduleAndEmulator
     using var vm = CreateMainVm(out var dir, out _, out _, out _);
     try
     {
-        // New preset defaults: SearchLevel=3, SwipesPerTab=4 (MaxPagesPerTab=5), Team expanded, Support/Advanced collapsed
+        // New preset defaults: SearchLevel="preferred" (count=2), SwipesPerTab=4 (MaxPagesPerTab=5), Team expanded, Support/Advanced collapsed
         vm.Copilot.NewPresetCommand.Execute(null);
-        Assert.Equal(3, vm.Copilot.SearchLevelCount);
+        Assert.Equal("preferred", vm.Copilot.SearchLevel);
+        Assert.Equal(2, vm.Copilot.SearchLevelCount);
         Assert.Equal(4, vm.Copilot.SwipesPerTab);
         Assert.Equal(5, vm.Copilot.MaxPagesPerTab);
         Assert.True(vm.Copilot.IsTeamSectionExpanded);
         Assert.False(vm.Copilot.IsSupportRuleExpanded);
         Assert.False(vm.Copilot.IsAdvancedSectionExpanded);
+
+        // Round-trip preservation of custom search_level, search_elements, friend_mode, sort.weights, and sort.descending
+        var weightedCustomJson = """
+        {
+          "meta": { "name": "加权世界队", "schema_version": 2 },
+          "team": {
+            "SUPPORT": {
+              "position": 4,
+              "rule": {
+                "search_level": "custom",
+                "search_elements": ["dark", "world"],
+                "max_pages_per_tab": 5,
+                "friend_mode": "only_friend",
+                "filters": [{ "indent": 0, "or": false, "not": false, "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }],
+                "sort": { "mode": "weighted", "weights": { "AR_Lv": 100, "ATK": 0.5 }, "descending": false },
+                "fallback": "fail"
+              }
+            }
+          }
+        }
+        """;
+        vm.Copilot.LoadDocument(Haa.Core.Formation.TeamPresetDocument.FromJson(weightedCustomJson), "weighted_world.json");
+        vm.Copilot.PresetName = "加权世界队_已编辑";
+        var rebuilt = vm.Copilot.BuildDocumentFromUi();
+        Assert.Equal("custom", rebuilt.SupportRule.SearchLevel);
+        Assert.False(rebuilt.SupportRule.IsNumericSearchLevel);
+        Assert.True(rebuilt.SupportRule.SearchElements.SequenceEqual(["dark", "world"]));
+        Assert.Equal("only_friend", rebuilt.SupportRule.FriendMode);
+        Assert.Equal("weighted", rebuilt.SupportRule.SortMode);
+        Assert.False(rebuilt.SupportRule.SortDescending);
+        Assert.Equal(100.0, rebuilt.SupportRule.SortWeights["AR_Lv"]);
+        Assert.Equal(0.5, rebuilt.SupportRule.SortWeights["ATK"]);
+        Assert.Contains("信息1", vm.Copilot.InfoViewHint);
+        Assert.Contains("信息2", vm.Copilot.InfoViewHint);
 
         // Settings schedule has 8 slots + expanded emulator presets + touch modes + inference backends
         Assert.Equal(8, vm.Settings.ScheduleSlots.Count);
@@ -4228,7 +4267,360 @@ testRunner.Add("ModalAccessibility.ImagePreviewDialog_CloseButtonFocusAndEscapeE
     });
 });
 
+testRunner.AddAsync("Schedule.ForceStart_InterruptsSlowTeardown_SwitchesProfileAfterIdle_AndStartsQueuedRun", async () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"haa-wpf-sched-force-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var adbFile = Path.Combine(tempDir, "adb.exe");
+        File.WriteAllText(adbFile, "fake");
+
+        var run1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowTeardownFinish = new ManualResetEventSlim(false);
+        var teardownEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run2Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runCount = 0;
+
+        var session1 = new DisposableFakeSession(
+            runTaskHandler: async (_, ct) =>
+            {
+                run1Started.TrySetResult();
+                try { await Task.Delay(30000, ct); } catch (OperationCanceledException) { }
+                return new MaaTaskRunResult(false, MaaStatus.Cancelled);
+            },
+            onDispose: () =>
+            {
+                teardownEntered.TrySetResult();
+                allowTeardownFinish.Wait(TimeSpan.FromSeconds(10));
+            });
+
+        var session2 = new DisposableFakeSession(
+            runTaskHandler: (_, _) =>
+            {
+                run2Started.TrySetResult();
+                return Task.FromResult(new MaaTaskRunResult(true, MaaStatus.Succeeded));
+            });
+
+        var runtimeFactory = new FakeRuntimeFactory(() =>
+        {
+            var n = Interlocked.Increment(ref runCount);
+            return n == 1 ? session1 : session2;
+        });
+
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var configStore = new ConfigStore(tempDir, interfaceDoc, TimeSpan.FromMilliseconds(20));
+        configStore.Current.Update.AutoCheck = false;
+        configStore.Current.Ui.AutoStartTasksOnLaunch = false;
+
+        var profileA = configStore.Current.GetActiveProfile();
+        profileA.Connection.AdbPath = adbFile;
+        profileA.Connection.Address = "emulator-5554";
+        foreach (var t in profileA.Tasks)
+            t.Enabled = t.Entry == "Startup.Entry";
+
+        var profileB = HaaProfile.CreateDefault("p_sched_target", "定时目标方案");
+        LegacyConfigMigrator.EnsureProfileTasksMatchInterface(profileB, interfaceDoc);
+        profileB.Connection.AdbPath = adbFile;
+        profileB.Connection.Address = "emulator-5554";
+        foreach (var t in profileB.Tasks)
+            t.Enabled = t.Entry == "Startup.Entry";
+        configStore.Current.Profiles.Add(profileB);
+
+        configStore.Current.Schedule.EnsureSlotCount();
+        configStore.Current.Schedule.ForceStart = true;
+        configStore.Current.Schedule.UseCustomProfilePerSlot = true;
+        configStore.Current.Schedule.Slots[0].Enabled = true;
+        configStore.Current.Schedule.Slots[0].Hour = 8;
+        configStore.Current.Schedule.Slots[0].Minute = 30;
+        configStore.Current.Schedule.Slots[0].ProfileId = profileB.Id;
+
+        var discovery = new EmulatorDiscovery(env);
+        var runner = new TaskRunner(
+            repoRoot,
+            runtimeFactory,
+            discovery,
+            agentLauncher: new FakeAgentLauncher(),
+            postActionSystem: new NoopPostActionSystem());
+        var updateSvc = new UpdateService(tempDir, "2.0.0");
+
+        var clock = new DateTime(2026, 12, 23, 8, 30, 0, DateTimeKind.Local);
+        using var vm = new MainViewModel(
+            tempDir,
+            configStore,
+            interfaceDoc,
+            discovery,
+            runtimeFactory,
+            runner,
+            updateSvc,
+            new ImmediateDispatcher(),
+            dialogs,
+            schedulerClock: () => clock);
+
+        var run1UiTask = vm.TaskQueue.LinkStartOrStopAsync();
+        Assert.True(ReferenceEquals(await Task.WhenAny(run1Started.Task, Task.Delay(5000)), run1Started.Task), "Run 1 did not start.");
+
+        // Trigger ForceStart while Run 1 is active.
+        var triggered = vm.Scheduler.EvaluateOnce();
+        Assert.Equal(1, triggered.Count);
+
+        // Wait until Run 1 enters teardown; profile must NOT have switched yet while Stopping.
+        Assert.True(ReferenceEquals(await Task.WhenAny(teardownEntered.Task, Task.Delay(5000)), teardownEntered.Task), "Run 1 did not enter teardown.");
+        Assert.Equal(RunnerPhase.Stopping, runner.Phase);
+        Assert.Equal(profileA.Id, vm.Settings.ActiveProfile.Id);
+
+        // Release teardown -> Run 1 finishes -> Idle -> switches to Profile B -> starts Run 2 automatically.
+        allowTeardownFinish.Set();
+        await run1UiTask;
+
+        Assert.True(ReferenceEquals(await Task.WhenAny(run2Started.Task, Task.Delay(5000)), run2Started.Task), "Queued ForceStart run did not start after Idle.");
+        Assert.Equal(profileB.Id, vm.Settings.ActiveProfile.Id);
+        Assert.Equal(2, Volatile.Read(ref runCount));
+    }
+    finally { Cleanup(tempDir); }
+});
+
+testRunner.AddAsync("Schedule.ForceStart_CoalescesRapidTriggers_AndNonForceStartSkipsWhenBusy", async () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"haa-wpf-sched-coalesce-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var adbFile = Path.Combine(tempDir, "adb.exe");
+        File.WriteAllText(adbFile, "fake");
+
+        var run1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowRun1Exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run2Done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runCount = 0;
+
+        var session = new FakeSession
+        {
+            RunTaskHandler = async (_, ct) =>
+            {
+                var n = Interlocked.Increment(ref runCount);
+                if (n == 1)
+                {
+                    run1Started.TrySetResult();
+                    await Task.WhenAny(allowRun1Exit.Task, Task.Delay(30000, ct));
+                    return new MaaTaskRunResult(false, MaaStatus.Cancelled);
+                }
+                run2Done.TrySetResult();
+                return new MaaTaskRunResult(true, MaaStatus.Succeeded);
+            }
+        };
+
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var configStore = new ConfigStore(tempDir, interfaceDoc, TimeSpan.FromMilliseconds(20));
+        configStore.Current.Update.AutoCheck = false;
+        configStore.Current.Ui.AutoStartTasksOnLaunch = false;
+
+        var profileA = configStore.Current.GetActiveProfile();
+        profileA.Connection.AdbPath = adbFile;
+        profileA.Connection.Address = "emulator-5554";
+        foreach (var t in profileA.Tasks) t.Enabled = t.Entry == "Startup.Entry";
+
+        var profileB = HaaProfile.CreateDefault("p_rapid_b", "方案B");
+        LegacyConfigMigrator.EnsureProfileTasksMatchInterface(profileB, interfaceDoc);
+        profileB.Connection.AdbPath = adbFile;
+        profileB.Connection.Address = "emulator-5554";
+        foreach (var t in profileB.Tasks) t.Enabled = t.Entry == "Startup.Entry";
+        configStore.Current.Profiles.Add(profileB);
+
+        var profileC = HaaProfile.CreateDefault("p_rapid_c", "方案C");
+        LegacyConfigMigrator.EnsureProfileTasksMatchInterface(profileC, interfaceDoc);
+        profileC.Connection.AdbPath = adbFile;
+        profileC.Connection.Address = "emulator-5554";
+        foreach (var t in profileC.Tasks) t.Enabled = t.Entry == "Startup.Entry";
+        configStore.Current.Profiles.Add(profileC);
+
+        configStore.Current.Schedule.EnsureSlotCount();
+        configStore.Current.Schedule.UseCustomProfilePerSlot = true;
+
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+        var runner = new TaskRunner(repoRoot, runtimeFactory, discovery, agentLauncher: new FakeAgentLauncher(), postActionSystem: new NoopPostActionSystem());
+        var updateSvc = new UpdateService(tempDir, "2.0.0");
+
+        using var vm = new MainViewModel(tempDir, configStore, interfaceDoc, discovery, runtimeFactory, runner, updateSvc, new ImmediateDispatcher(), dialogs);
+
+        var run1Task = vm.TaskQueue.LinkStartOrStopAsync();
+        Assert.True(ReferenceEquals(await Task.WhenAny(run1Started.Task, Task.Delay(5000)), run1Started.Task));
+
+        // 1. Non-ForceStart while busy -> skips cleanly without stopping Run 1
+        configStore.Current.Schedule.ForceStart = false;
+        await vm.DispatchScheduledRunOnUiThreadAsync(0, new ScheduleSlotConfig { Enabled = true, ProfileId = profileB.Id }, null);
+        Assert.Equal(RunnerPhase.Running, runner.Phase);
+
+        // 2. Rapid ForceStart triggers -> coalesce to single latest (Profile C)
+        configStore.Current.Schedule.ForceStart = true;
+        await vm.DispatchScheduledRunOnUiThreadAsync(0, new ScheduleSlotConfig { Enabled = true, ProfileId = profileB.Id }, null);
+        await vm.DispatchScheduledRunOnUiThreadAsync(1, new ScheduleSlotConfig { Enabled = true, ProfileId = profileC.Id }, null);
+
+        allowRun1Exit.TrySetResult();
+        await run1Task;
+
+        Assert.True(ReferenceEquals(await Task.WhenAny(run2Done.Task, Task.Delay(5000)), run2Done.Task));
+        await Task.Delay(120);
+        Assert.Equal(profileC.Id, vm.Settings.ActiveProfile.Id);
+        Assert.Equal(2, Volatile.Read(ref runCount));
+    }
+    finally { Cleanup(tempDir); }
+});
+
+testRunner.AddAsync("Schedule.DispatchScheduledRun_IsolatesExceptionsAndLogsErrorWithoutThrowing", async () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        vm.Settings.ScheduleForceStart = true;
+        vm.Settings.ScheduleShowWindowBeforeForceStart = true;
+        vm.BringToFrontRequested += () => throw new InvalidOperationException("Simulated dispatch failure");
+
+        // Must NOT throw (would otherwise hit App.OnDispatcherUnhandledException -> MessageBox.Show)
+        await vm.DispatchScheduledRunOnUiThreadAsync(0, new ScheduleSlotConfig { Enabled = true, Hour = 9, Minute = 0 }, null);
+
+        Assert.True(
+            vm.TaskQueue.VisibleLogs.Any(l => l.Level == LogLevel.Error && l.Message.Contains("Simulated dispatch failure")),
+            "Expected fault-isolated scheduled dispatch to log an error entry.");
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.AddAsync("ActiveRunLocks.TaskQueueCommandsAndSettingsProfileGuards_DisableDuringRunAndReenableOnIdle", async () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"haa-wpf-active-locks-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var adbFile = Path.Combine(tempDir, "adb.exe");
+        File.WriteAllText(adbFile, "fake");
+
+        var runStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new FakeSession
+        {
+            RunTaskHandler = async (_, _) =>
+            {
+                runStarted.TrySetResult();
+                await allowFinish.Task;
+                return new MaaTaskRunResult(true, MaaStatus.Succeeded);
+            }
+        };
+
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var configStore = new ConfigStore(tempDir, interfaceDoc, TimeSpan.FromMilliseconds(20));
+        configStore.Current.Update.AutoCheck = false;
+        configStore.Current.Ui.AutoStartTasksOnLaunch = false;
+
+        var profileA = configStore.Current.GetActiveProfile();
+        profileA.Connection.AdbPath = adbFile;
+        profileA.Connection.Address = "emulator-5554";
+        foreach (var t in profileA.Tasks) t.Enabled = t.Entry == "Startup.Entry";
+
+        var profileB = HaaProfile.CreateDefault("p_lock_b", "锁定测试方案B");
+        LegacyConfigMigrator.EnsureProfileTasksMatchInterface(profileB, interfaceDoc);
+        configStore.Current.Profiles.Add(profileB);
+
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+        var runner = new TaskRunner(repoRoot, runtimeFactory, discovery, agentLauncher: new FakeAgentLauncher(), postActionSystem: new NoopPostActionSystem());
+        var updateSvc = new UpdateService(tempDir, "2.0.0");
+
+        using var vm = new MainViewModel(tempDir, configStore, interfaceDoc, discovery, runtimeFactory, runner, updateSvc, new ImmediateDispatcher(), dialogs);
+
+        var firstTask = vm.TaskQueue.Tasks[0];
+        var firstTemplate = interfaceDoc.Tasks[0];
+
+        // Idle state: all queue mutation commands & profile commands are enabled
+        Assert.True(vm.TaskQueue.AddTaskCommand.CanExecute(firstTemplate));
+        Assert.True(vm.TaskQueue.DuplicateTaskCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.RenameTaskCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.DeleteTaskCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.MoveTaskUpCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.MoveTaskDownCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.SelectAllCommand.CanExecute(null));
+        Assert.True(vm.TaskQueue.ClearSelectionCommand.CanExecute(null));
+        Assert.True(vm.Settings.DeleteProfileCommand.CanExecute(null));
+        Assert.True(vm.Settings.CreateProfileCommand.CanExecute(null));
+        Assert.True(vm.Settings.RenameProfileCommand.CanExecute(null));
+
+        // Start active run
+        var runTask = vm.TaskQueue.LinkStartOrStopAsync();
+        Assert.True(ReferenceEquals(await Task.WhenAny(runStarted.Task, Task.Delay(5000)), runStarted.Task));
+        Assert.True(vm.TaskQueue.IsRunning);
+
+        // Active run: all 8 queue mutation commands must return false from CanExecute
+        Assert.False(vm.TaskQueue.AddTaskCommand.CanExecute(firstTemplate));
+        Assert.False(vm.TaskQueue.DuplicateTaskCommand.CanExecute(firstTask));
+        Assert.False(vm.TaskQueue.RenameTaskCommand.CanExecute(firstTask));
+        Assert.False(vm.TaskQueue.DeleteTaskCommand.CanExecute(firstTask));
+        Assert.False(vm.TaskQueue.MoveTaskUpCommand.CanExecute(firstTask));
+        Assert.False(vm.TaskQueue.MoveTaskDownCommand.CanExecute(firstTask));
+        Assert.False(vm.TaskQueue.SelectAllCommand.CanExecute(null));
+        Assert.False(vm.TaskQueue.ClearSelectionCommand.CanExecute(null));
+
+        // Active run: SettingsViewModel rejects ActiveProfile switch and disables profile commands
+        Assert.True(vm.Settings.IsRunnerBusy);
+        Assert.False(vm.Settings.CanEditProfiles);
+        Assert.False(vm.Settings.CreateProfileCommand.CanExecute(null));
+        Assert.False(vm.Settings.RenameProfileCommand.CanExecute(null));
+        Assert.False(vm.Settings.DeleteProfileCommand.CanExecute(null));
+
+        vm.Settings.ActiveProfile = profileB;
+        Assert.Equal(profileA.Id, vm.Settings.ActiveProfile.Id);
+
+        // Complete run -> Idle: commands and profile switching re-enable
+        allowFinish.TrySetResult();
+        await runTask;
+        Assert.False(vm.TaskQueue.IsRunning);
+
+        Assert.True(vm.TaskQueue.AddTaskCommand.CanExecute(firstTemplate));
+        Assert.True(vm.TaskQueue.DuplicateTaskCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.RenameTaskCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.DeleteTaskCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.MoveTaskUpCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.MoveTaskDownCommand.CanExecute(firstTask));
+        Assert.True(vm.TaskQueue.SelectAllCommand.CanExecute(null));
+        Assert.True(vm.TaskQueue.ClearSelectionCommand.CanExecute(null));
+
+        Assert.False(vm.Settings.IsRunnerBusy);
+        Assert.True(vm.Settings.CanEditProfiles);
+        Assert.True(vm.Settings.DeleteProfileCommand.CanExecute(null));
+        vm.Settings.ActiveProfile = profileB;
+        Assert.Equal(profileB.Id, vm.Settings.ActiveProfile.Id);
+    }
+    finally { Cleanup(tempDir); }
+});
+
 return await testRunner.RunAsync();
+
+sealed class DisposableFakeSession(
+    Func<string, CancellationToken, Task<MaaTaskRunResult>> runTaskHandler,
+    Action? onDispose = null) : IMaaSession
+{
+    public string FrameworkVersion => "6.0.0-wpf-test";
+    public bool IsConnected { get; private set; }
+    public bool IsAgentConnected { get; private set; }
+    public event Action<MaaEventMessage>? TaskerEvent { add { } remove { } }
+    public void ConfigureGlobal(string logDir, bool saveOnError, bool saveDraw) { }
+    public Task<bool> LoadResourcesAsync(IReadOnlyList<string> bundlePaths, CancellationToken ct = default) => Task.FromResult(true);
+    public Task<bool> ConnectControllerAsync(MaaConnectOptions options, CancellationToken ct = default) { IsConnected = true; return Task.FromResult(true); }
+    public string PrepareAgentClient(bool useTcp = true, string? preferredIdentifier = null, int timeoutMs = 20000) => "45678";
+    public Task<bool> ConnectAgentAsync(TimeSpan timeout, CancellationToken ct = default) { IsAgentConnected = true; return Task.FromResult(true); }
+    public void DisconnectAgent() => IsAgentConnected = false;
+    public Task<MaaTaskRunResult> RunTaskAsync(string entry, string pipelineOverrideJson, CancellationToken ct = default)
+        => runTaskHandler(entry, ct);
+    public void PostStop() { }
+    public Task<MaaImageFrame?> CaptureScreenAsync(CancellationToken ct = default) => Task.FromResult<MaaImageFrame?>(null);
+    public MaaImageFrame? TryGetCachedFrame(int maxWidth = 320) => null;
+    public (int Width, int Height)? GetResolution() => (1280, 720);
+    public void Dispose() => onDispose?.Invoke();
+}
 
 sealed class InlineScheduledTaskRunner(Func<string, IReadOnlyList<string>, ScheduledTaskCommandResult> handler)
     : IScheduledTaskCommandRunner
