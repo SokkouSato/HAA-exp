@@ -231,8 +231,7 @@ public sealed class InterfaceLoader
         if (string.IsNullOrWhiteSpace(relPath))
             return map;
 
-        var fullPath = Path.Combine(assetsDir, relPath.Replace('/', Path.DirectorySeparatorChar));
-        if (!File.Exists(fullPath))
+        if (!TryResolveContainedFilePath(assetsDir, relPath, out var fullPath))
             return map;
 
         try
@@ -253,6 +252,110 @@ public sealed class InterfaceLoader
         }
 
         return map;
+    }
+
+    private static bool TryResolveContainedFilePath(string baseDirectory, string rawRelativePath, out string fullPath)
+    {
+        fullPath = string.Empty;
+
+        var trimmed = rawRelativePath.Trim();
+        var norm = trimmed.Replace('\\', '/');
+        while (norm.StartsWith("./", StringComparison.Ordinal))
+            norm = norm[2..];
+        norm = norm.TrimEnd('/');
+
+        if (string.IsNullOrWhiteSpace(norm) ||
+            norm.StartsWith('/') ||
+            norm.Contains(':') ||
+            Path.IsPathRooted(trimmed) ||
+            Path.IsPathRooted(norm) ||
+            norm.Split('/').Any(seg => seg is "" or "." or ".."))
+        {
+            return false;
+        }
+
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        var fullBase = Path.GetFullPath(baseDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var prefix = fullBase + Path.DirectorySeparatorChar;
+        var candidate = Path.GetFullPath(Path.Combine(fullBase, norm.Replace('/', Path.DirectorySeparatorChar)));
+
+        if (!candidate.StartsWith(prefix, comparison))
+            return false;
+
+        if (!File.Exists(candidate))
+            return false;
+
+        if (!IsPathContainedAfterResolvingLinks(fullBase, prefix, candidate, comparison))
+            return false;
+
+        fullPath = candidate;
+        return true;
+    }
+
+    private static bool IsPathContainedAfterResolvingLinks(
+        string fullBase,
+        string basePrefix,
+        string candidatePath,
+        StringComparison comparison)
+    {
+        try
+        {
+            string? resolvedBase = null;
+            string? resolvedBasePrefix = null;
+            var baseLinkTarget = Directory.ResolveLinkTarget(fullBase, returnFinalTarget: true);
+            if (baseLinkTarget is not null)
+            {
+                resolvedBase = Path.GetFullPath(baseLinkTarget.FullName)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                resolvedBasePrefix = resolvedBase + Path.DirectorySeparatorChar;
+            }
+
+            bool IsInsideBase(string targetPath, bool allowEqualToBase)
+            {
+                var fullTarget = Path.GetFullPath(targetPath)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (fullTarget.StartsWith(basePrefix, comparison) ||
+                    (allowEqualToBase && string.Equals(fullTarget, fullBase, comparison)))
+                {
+                    return true;
+                }
+
+                if (resolvedBase is not null && resolvedBasePrefix is not null)
+                {
+                    return fullTarget.StartsWith(resolvedBasePrefix, comparison) ||
+                           (allowEqualToBase && string.Equals(fullTarget, resolvedBase, comparison));
+                }
+
+                return false;
+            }
+
+            var fileLinkTarget = File.ResolveLinkTarget(candidatePath, returnFinalTarget: true);
+            if (fileLinkTarget is not null && !IsInsideBase(fileLinkTarget.FullName, allowEqualToBase: false))
+                return false;
+
+            var dir = Path.GetDirectoryName(candidatePath);
+            while (!string.IsNullOrEmpty(dir) && dir.Length > fullBase.Length)
+            {
+                var dirLinkTarget = Directory.ResolveLinkTarget(dir, returnFinalTarget: true);
+                if (dirLinkTarget is not null && !IsInsideBase(dirLinkTarget.FullName, allowEqualToBase: true))
+                    return false;
+
+                var parent = Path.GetDirectoryName(dir);
+                if (string.Equals(parent, dir, comparison))
+                    break;
+                dir = parent;
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static Dictionary<string, string> ParseStringDictionary(JsonObject? obj)

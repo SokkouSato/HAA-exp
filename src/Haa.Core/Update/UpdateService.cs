@@ -1171,6 +1171,18 @@ public sealed class UpdateService
                     }
                 }
             }
+
+            if (root.TryGetProperty("languages", out var languagesEl) &&
+                languagesEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var langProp in languagesEl.EnumerateObject())
+                {
+                    if (langProp.Value.ValueKind == JsonValueKind.String)
+                    {
+                        NormalizeInterfaceResourcePath(langProp.Value.GetString()!, "languages");
+                    }
+                }
+            }
         }
 
         using (var pipelineDoc = JsonDocument.Parse(interfaceJsonText, StrictJsonDocumentOptions))
@@ -1226,7 +1238,7 @@ public sealed class UpdateService
             expected.Trim().TrimStart('v', 'V'),
             StringComparison.OrdinalIgnoreCase);
 
-    private static string NormalizeInterfaceResourcePath(string rawPath)
+    private static string NormalizeInterfaceResourcePath(string rawPath, string fieldName = "resource.path")
     {
         var norm = rawPath.Trim().Replace('\\', '/');
         if (norm.StartsWith("{PROJECT_DIR}/", StringComparison.OrdinalIgnoreCase))
@@ -1241,7 +1253,7 @@ public sealed class UpdateService
             Path.IsPathRooted(norm) ||
             norm.Split('/').Any(seg => seg is "" or "." or ".."))
         {
-            throw new InvalidDataException($"资源更新包 interface.json 包含不安全的 resource.path：{rawPath}");
+            throw new InvalidDataException($"资源更新包 interface.json 包含不安全的 {fieldName}：{rawPath}");
         }
 
         return norm;

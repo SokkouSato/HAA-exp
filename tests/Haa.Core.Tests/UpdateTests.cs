@@ -1055,6 +1055,86 @@ public static class UpdateTests
                 try { Directory.Delete(root, true); } catch { }
             }
         });
+
+        runner.Add("Update.ValidatePackage_ResourceLanguages_EnforcesPathContainment", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), $"haa-res-lang-test-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string BuildResourceZipWithLanguages(string fileName, string languagesJson)
+                {
+                    var zipPath = Path.Combine(dir, fileName);
+                    var ifaceJson = $$"""
+                    {
+                      "interface_version": 2,
+                      "name": "HAA",
+                      "version": "v1.0.6",
+                      "languages": {{languagesJson}},
+                      "resource": [
+                        {
+                          "name": "Official_CN",
+                          "path": ["resource/base"]
+                        }
+                      ],
+                      "task": [
+                        {
+                          "name": "启动游戏",
+                          "entry": "Startup.Entry",
+                          "default_check": true
+                        }
+                      ]
+                    }
+                    """;
+                    using var z = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+                    using (var sw = new StreamWriter(z.CreateEntry("assets/interface.json").Open()))
+                        sw.Write(ifaceJson);
+                    using (var sw = new StreamWriter(z.CreateEntry("assets/resource/base/pipeline.json").Open()))
+                        sw.Write("""{"Startup.Entry":{"next":[]}}""");
+                    return zipPath;
+                }
+
+                // 1. Valid relative language paths pass
+                var validZip = BuildResourceZipWithLanguages(
+                    "valid-langs.zip",
+                    """{"zh_cn": "resource/base/interface_zh.json", "en_us": "i18n/en_us.json"}""");
+                UpdateService.ValidatePackage(validZip, "resource", "v1.0.6");
+
+                // 2. Relative traversal ../outside_canary.json throws InvalidDataException
+                var relTraversalZip = BuildResourceZipWithLanguages(
+                    "bad-rel.zip",
+                    """{"zh_cn": "../outside_canary.json"}""");
+                Assert.Throws<InvalidDataException>(() => UpdateService.ValidatePackage(relTraversalZip, "resource", "v1.0.6"));
+
+                // 3. Nested traversal i18n/../../outside_canary.json throws InvalidDataException
+                var nestedTraversalZip = BuildResourceZipWithLanguages(
+                    "bad-nested-rel.zip",
+                    """{"zh_cn": "i18n/../../outside_canary.json"}""");
+                Assert.Throws<InvalidDataException>(() => UpdateService.ValidatePackage(nestedTraversalZip, "resource", "v1.0.6"));
+
+                // 4. POSIX absolute path throws InvalidDataException
+                var posixAbsZip = BuildResourceZipWithLanguages(
+                    "bad-posix-abs.zip",
+                    """{"zh_cn": "/etc/passwd"}""");
+                Assert.Throws<InvalidDataException>(() => UpdateService.ValidatePackage(posixAbsZip, "resource", "v1.0.6"));
+
+                // 5. Windows rooted/drive path throws InvalidDataException
+                var winAbsZip = BuildResourceZipWithLanguages(
+                    "bad-win-abs.zip",
+                    """{"zh_cn": "C:\\outside_canary.json"}""");
+                Assert.Throws<InvalidDataException>(() => UpdateService.ValidatePackage(winAbsZip, "resource", "v1.0.6"));
+
+                // 6. Empty/whitespace language path throws InvalidDataException
+                var emptyLangZip = BuildResourceZipWithLanguages(
+                    "bad-empty.zip",
+                    """{"zh_cn": "   "}""");
+                Assert.Throws<InvalidDataException>(() => UpdateService.ValidatePackage(emptyLangZip, "resource", "v1.0.6"));
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        });
     }
 
     private static string CreateValidResourceInterfaceJson(string version, string resourcePath = "resource/base") =>
