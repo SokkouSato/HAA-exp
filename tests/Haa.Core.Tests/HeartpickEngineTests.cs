@@ -485,6 +485,182 @@ public static class HeartpickEngineTests
             Assert.True(quickStars.Count > 0 && quickStars.Count <= 50);
             Assert.Equal(quickStars.Count, quickStars.Distinct(StringComparer.Ordinal).Count());
         });
+
+        runner.Add("HeartpickEngine.PerfAndAllocations_PoolSize104_MeetsRegressionCeilings", () =>
+        {
+            const int n = HeartpickEngine.LargePoolThreshold;
+            var pool = BuildIds(n);
+            var state = HeartpickEngine.CreateRound(HeartpickRoundType.Full, pool, seed: 56789);
+            var queue = HeartpickEngine.Schedule(state);
+            for (int q = 0; q < 60; q++)
+            {
+                var question = q < queue.Count
+                    ? queue[q]
+                    : HeartpickEngine.Next(state, HeartpickEngine.Infer(state), null, duel: true);
+                state = HeartpickEngine.ApplyAnswer(state, question, HeartpickLogKind.Best, bestId: question[0]);
+            }
+
+            // Warmup JIT and thread-static noise cache
+            var warmModel = HeartpickEngine.Infer(state);
+            Assert.NotNull(warmModel.Covariance);
+            var cov = warmModel.Covariance!;
+            for (int i = 0; i < n; i++)
+            {
+                for (int j = i + 1; j < n; j++)
+                    AssertNear(cov[i][j], cov[j][i], 1e-12, $"cov[{i}][{j}] symmetry");
+            }
+
+            _ = warmModel.Bands;
+            var expectedSelect2 = HeartpickEngine.Select(state, warmModel, 2);
+            var expectedSelect4 = HeartpickEngine.Select(state, warmModel, 4);
+
+            // Prepare posterior samples once so ComputeIntervals is measured directly
+            var sampleResult = HeartpickEngine.SamplePosterior(
+                state.Seed,
+                warmModel.Scores,
+                warmModel.Diagonal,
+                choleskyR: null,
+                warmModel.K,
+                warmModel.Order);
+            // Use exact-covariance 512 draws matching N=104 small-pool path
+            var samples512 = new double[HeartpickEngine.SmallPoolDrawCount][];
+            for (int d = 0; d < samples512.Length; d++)
+                samples512[d] = sampleResult.Samples[d % sampleResult.Samples.Length];
+            _ = HeartpickEngine.ComputeIntervals(samples512, n);
+
+            const int runs = 10;
+
+            long beforeInfer = GC.GetAllocatedBytesForCurrentThread();
+            var swInfer = Stopwatch.StartNew();
+            HeartpickInferenceModel? lastModel = null;
+            for (int r = 0; r < runs; r++)
+                lastModel = HeartpickEngine.Infer(state);
+            swInfer.Stop();
+            long inferAlloc = (GC.GetAllocatedBytesForCurrentThread() - beforeInfer) / runs;
+            double inferMs = swInfer.Elapsed.TotalMilliseconds / runs;
+
+            long beforeIntervals = GC.GetAllocatedBytesForCurrentThread();
+            var swIntervals = Stopwatch.StartNew();
+            HeartpickRankBand[]? lastBands = null;
+            for (int r = 0; r < runs; r++)
+                lastBands = HeartpickEngine.ComputeIntervals(samples512, n);
+            swIntervals.Stop();
+            long intervalsAlloc = (GC.GetAllocatedBytesForCurrentThread() - beforeIntervals) / runs;
+            double intervalsMs = swIntervals.Elapsed.TotalMilliseconds / runs;
+
+            long beforeSelect2 = GC.GetAllocatedBytesForCurrentThread();
+            var swSelect2 = Stopwatch.StartNew();
+            IReadOnlyList<string>? lastSelect2 = null;
+            for (int r = 0; r < runs; r++)
+                lastSelect2 = HeartpickEngine.Select(state, lastModel!, 2);
+            swSelect2.Stop();
+            long select2Alloc = (GC.GetAllocatedBytesForCurrentThread() - beforeSelect2) / runs;
+            double select2Ms = swSelect2.Elapsed.TotalMilliseconds / runs;
+
+            long beforeSelect4 = GC.GetAllocatedBytesForCurrentThread();
+            var swSelect4 = Stopwatch.StartNew();
+            IReadOnlyList<string>? lastSelect4 = null;
+            for (int r = 0; r < runs; r++)
+                lastSelect4 = HeartpickEngine.Select(state, lastModel!, 4);
+            swSelect4.Stop();
+            long select4Alloc = (GC.GetAllocatedBytesForCurrentThread() - beforeSelect4) / runs;
+            double select4Ms = swSelect4.Elapsed.TotalMilliseconds / runs;
+
+            Assert.NotNull(lastModel);
+            Assert.NotNull(lastBands);
+            AssertSequenceEqual(expectedSelect2, lastSelect2!);
+            AssertSequenceEqual(expectedSelect4, lastSelect4!);
+
+            Console.WriteLine(
+                $"    [BENCH] Pool=104 Infer={inferMs:F3}ms ({inferAlloc:N0}B), " +
+                $"ComputeIntervals={intervalsMs:F3}ms ({intervalsAlloc:N0}B), " +
+                $"Select(w=2)={select2Ms:F3}ms ({select2Alloc:N0}B), " +
+                $"Select(w=4)={select4Ms:F3}ms ({select4Alloc:N0}B)");
+
+            // Allocation ceilings far below unoptimized baselines (~1.32MB Infer, ~1.31MB ComputeIntervals, ~263KB Select)
+            Assert.True(inferAlloc < 350_000, $"Infer(104) allocated {inferAlloc:N0} bytes (ceiling 350,000).");
+            Assert.True(intervalsAlloc < 65_536, $"ComputeIntervals(104, 512 draws) allocated {intervalsAlloc:N0} bytes (ceiling 65,536).");
+            Assert.True(select2Alloc < 16_384, $"Select(104, w=2) allocated {select2Alloc:N0} bytes (ceiling 16,384).");
+            Assert.True(select4Alloc < 150_000, $"Select(104, w=4) allocated {select4Alloc:N0} bytes (ceiling 150,000).");
+        });
+
+        runner.Add("HeartpickEngine.ComputeIntervals_And_Select_EdgeCasesAndStableTieBreaking", () =>
+        {
+            // n = 0 and n = 1 edge cases for ComputeIntervals
+            Assert.Equal(0, HeartpickEngine.ComputeIntervals([[0.0]], 0).Length);
+            var singleBand = HeartpickEngine.ComputeIntervals([[1.5], [2.5], [0.5]], 1);
+            Assert.Equal(1, singleBand.Length);
+            Assert.Equal(new HeartpickRankBand(1, 1), singleBand[0]);
+
+            // Stable tie-breaking across multiple draws with persistent ids order (matching JS Array.prototype.sort)
+            double[][] tiedSamples =
+            [
+                [1.0, 2.0, 2.0, 1.0, 3.0], // ids -> [4, 1, 2, 0, 3]
+                [5.0, 5.0, 5.0, 5.0, 5.0], // all tied -> must stay [4, 1, 2, 0, 3]
+                [0.0, 1.0, 1.0, 2.0, 0.0], // ids -> [3, 1, 2, 4, 0] (4 before 0 from prior draw)
+                [0.0, 0.0, 0.0, 0.0, 0.0], // all tied -> must stay [3, 1, 2, 4, 0]
+                [3.0, 1.0, 1.0, 1.0, 3.0], // ids -> [4, 0, 3, 1, 2]
+                [1.0, 1.0, 1.0, 1.0, 1.0], // all tied -> must stay [4, 0, 3, 1, 2]
+                [2.0, 2.0, 1.0, 2.0, 1.0], // ids -> [0, 3, 1, 4, 2]
+                [1.0, 2.0, 2.0, 1.0, 2.0], // ids -> [1, 4, 2, 0, 3]
+                [2.0, 2.0, 2.0, 2.0, 2.0], // all tied -> must stay [1, 4, 2, 0, 3]
+                [0.5, 0.5, 0.5, 0.5, 0.5]  // all tied -> must stay [1, 4, 2, 0, 3]
+            ];
+
+            var actualBands = HeartpickEngine.ComputeIntervals(tiedSamples, 5);
+            var expectedBands = ComputeIntervalsReference(tiedSamples, 5);
+            AssertSequenceEqual(expectedBands, actualBands);
+
+            // n = 0 and n = 1 edge cases for Infer + Select
+            foreach (int edgeN in new[] { 0, 1 })
+            {
+                var edgeState = new HeartpickRoundRecord
+                {
+                    Pool = BuildIds(edgeN),
+                    Seed = 1234,
+                    Mode = HeartpickMode.Full,
+                    Policy = 1,
+                    Type = HeartpickRoundType.Full,
+                    Log = []
+                };
+                var edgeModel = HeartpickEngine.Infer(edgeState);
+                Assert.Equal(0, HeartpickEngine.Select(edgeState, edgeModel, 2).Count);
+                Assert.Equal(0, HeartpickEngine.Select(edgeState, edgeModel, 4).Count);
+            }
+        });
+    }
+
+    private static HeartpickRankBand[] ComputeIntervalsReference(double[][] samples, int n)
+    {
+        var ids = Enumerable.Range(0, n).ToArray();
+        var counts = new int[n][];
+        for (int i = 0; i < n; i++)
+            counts[i] = new int[n];
+
+        foreach (var z in samples)
+        {
+            ids = ids.OrderByDescending(i => z[i]).ToArray();
+            for (int rankIdx = 0; rankIdx < n; rankIdx++)
+                counts[ids[rankIdx]][rankIdx]++;
+        }
+
+        var result = new HeartpickRankBand[n];
+        double lowThreshold = 0.1 * samples.Length;
+        double highThreshold = 0.9 * samples.Length;
+        for (int i = 0; i < n; i++)
+        {
+            var row = counts[i];
+            int j = 0;
+            int total = row[0];
+            while (total <= lowThreshold && j + 1 < n)
+                total += row[++j];
+            int low = j + 1;
+            while (total <= highThreshold && j + 1 < n)
+                total += row[++j];
+            int high = j + 1;
+            result[i] = new HeartpickRankBand(low, high);
+        }
+        return result;
     }
 
     private static HeartpickRoundRecord AssertGoldenCase(
