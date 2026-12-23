@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO.Compression;
 using Haa.Core.Config;
 using Haa.Core.Emulator;
 using Haa.Core.Interface;
@@ -334,6 +336,112 @@ public static class ToolboxBugRegressionTests
             }
         });
 
+        // ---- Bug 2.5: SettingsViewModel.ExportLogArchiveAsync runs off caller thread, prevents re-entry, and produces expected ZIP ----
+        runner.AddAsync("Bug2.Settings_ExportLogArchiveAsync_RunsOffCallerThreadPreventsReentryAndProducesExpectedArchive", async () =>
+        {
+            var dispatcher = new TrackingDispatcher();
+            using var harness = CreateHarness(interfaceDoc, dispatcher: dispatcher);
+
+            var debugDir = Path.Combine(harness.TempDir, "debug");
+            var subDir = Path.Combine(debugDir, "sub");
+            Directory.CreateDirectory(subDir);
+            harness.ConfigStore.SaveNow();
+
+            // Write multi-megabyte semi-random log data so Optimal compression takes measurable time
+            var rng = new Random(42);
+            var payload = new byte[4 * 1024 * 1024];
+            rng.NextBytes(payload);
+            File.WriteAllBytes(Path.Combine(debugDir, "maa.log"), payload);
+            rng.NextBytes(payload);
+            File.WriteAllBytes(Path.Combine(subDir, "nested.log"), payload);
+
+            var zipPath = Path.Combine(harness.TempDir, "exported_logs.zip");
+            harness.Dialogs.NextSaveFile = zipPath;
+
+            var callerThreadId = Environment.CurrentManagedThreadId;
+            var callSw = Stopwatch.StartNew();
+            var exportTask = harness.Vm.Settings.ExportLogArchiveAsync();
+            callSw.Stop();
+
+            Assert.False(exportTask.IsCompleted, "ExportLogArchiveAsync must return control to caller before compression finishes.");
+            Assert.True(callSw.ElapsedMilliseconds < 150, $"ExportLogArchiveAsync blocked caller thread for {callSw.ElapsedMilliseconds}ms.");
+            Assert.True(harness.Vm.Settings.IsExportingLogs, "IsExportingLogs should be true while archive creation is in flight.");
+            Assert.False(harness.Vm.Settings.ExportLogArchiveCommand.CanExecute(null), "ExportLogArchiveCommand must disable re-entry while exporting.");
+
+            // Concurrent re-entry attempts via direct method or command must be ignored while exporting
+            var reentryTask = harness.Vm.Settings.ExportLogArchiveAsync();
+            Assert.True(reentryTask.IsCompletedSuccessfully, "Concurrent ExportLogArchiveAsync call should return immediately while busy.");
+            await harness.Vm.Settings.ExportLogArchiveCommand.ExecuteAsync();
+
+            await exportTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.False(harness.Vm.Settings.IsExportingLogs, "IsExportingLogs must reset to false after export finishes.");
+            Assert.True(harness.Vm.Settings.ExportLogArchiveCommand.CanExecute(null), "ExportLogArchiveCommand must be re-enabled after export finishes.");
+            Assert.True(
+                dispatcher.InvokeThreadIds.Any(id => id != callerThreadId),
+                $"ZIP creation and UI marshaling should execute off caller thread (caller={callerThreadId}).");
+            Assert.Contains("已导出 2 份日志至：", harness.Vm.Settings.FeedbackStatus);
+            Assert.Contains(zipPath, harness.Vm.Settings.FeedbackStatus);
+            Assert.Equal(1, harness.Dialogs.Toasts.Count);
+            Assert.False(harness.Dialogs.Toasts[0].IsError);
+            Assert.Contains("已导出 2 份日志压缩包", harness.Dialogs.Toasts[0].Message);
+
+            Assert.True(File.Exists(zipPath), "Expected exported ZIP archive to exist.");
+            using var zip = ZipFile.OpenRead(zipPath);
+            var entryNames = zip.Entries
+                .Select(e => e.FullName.Replace('\\', '/'))
+                .OrderBy(n => n, StringComparer.Ordinal)
+                .ToArray();
+            Assert.True(entryNames.Contains("maa.log"), "Archive must include root maa.log.");
+            Assert.True(entryNames.Contains("sub/nested.log"), "Archive must include nested sub/nested.log.");
+            Assert.True(entryNames.Contains("haa.json"), "Archive must include config/haa.json as haa.json.");
+        });
+
+        // ---- Bug 2.6: SettingsViewModel.ExportLogArchiveAsync handles missing debug dir, cancellation, and errors cleanly ----
+        runner.AddAsync("Bug2.Settings_ExportLogArchiveAsync_HandlesMissingDebugDirCancellationAndErrorsCleanly", async () =>
+        {
+            using var harness = CreateHarness(interfaceDoc);
+
+            // Case A: Missing debug directory exits cleanly without toggling busy state or showing toasts
+            await harness.Vm.Settings.ExportLogArchiveAsync();
+            Assert.Equal("暂无 debug 日志目录。", harness.Vm.Settings.FeedbackStatus);
+            Assert.False(harness.Vm.Settings.IsExportingLogs);
+            Assert.True(harness.Vm.Settings.ExportLogArchiveCommand.CanExecute(null));
+            Assert.Equal(0, harness.Dialogs.Toasts.Count);
+
+            // Create debug directory with a sample log file
+            var debugDir = Path.Combine(harness.TempDir, "debug");
+            Directory.CreateDirectory(debugDir);
+            File.WriteAllText(Path.Combine(debugDir, "sample.log"), "hello log");
+
+            // Case B: Dialog cancellation exits cleanly without toggling busy state or starting background work
+            harness.Dialogs.NextSaveFile = null;
+            await harness.Vm.Settings.ExportLogArchiveAsync();
+            Assert.False(harness.Vm.Settings.IsExportingLogs);
+            Assert.True(harness.Vm.Settings.ExportLogArchiveCommand.CanExecute(null));
+            Assert.Equal(0, harness.Dialogs.Toasts.Count);
+
+            // Case C: Compression/IO failure reports error via FeedbackStatus + error toast and resets busy state
+            harness.Dialogs.NextSaveFile = Path.Combine(harness.TempDir, "nonexistent_parent_dir", "failed.zip");
+            await harness.Vm.Settings.ExportLogArchiveAsync();
+            Assert.Contains("导出日志失败：", harness.Vm.Settings.FeedbackStatus);
+            Assert.Equal(1, harness.Dialogs.Toasts.Count);
+            Assert.True(harness.Dialogs.Toasts[0].IsError);
+            Assert.False(harness.Vm.Settings.IsExportingLogs);
+            Assert.True(harness.Vm.Settings.ExportLogArchiveCommand.CanExecute(null));
+
+            // Case D: Retry via AsyncRelayCommand succeeds after prior failure
+            var retryZip = Path.Combine(harness.TempDir, "retry_ok.zip");
+            harness.Dialogs.NextSaveFile = retryZip;
+            await harness.Vm.Settings.ExportLogArchiveCommand.ExecuteAsync();
+            Assert.True(File.Exists(retryZip));
+            Assert.False(harness.Vm.Settings.IsExportingLogs);
+            Assert.True(harness.Vm.Settings.ExportLogArchiveCommand.CanExecute(null));
+            Assert.Equal(2, harness.Dialogs.Toasts.Count);
+            Assert.False(harness.Dialogs.Toasts[1].IsError);
+            Assert.Contains("已导出 1 份日志至：", harness.Vm.Settings.FeedbackStatus);
+        });
+
         // ---- Toolbox Search & Lazy Instantiation regression ----
         runner.Add("Toolbox.CategoriesAndSearchCombineWithoutOpeningTools", () =>
         {
@@ -480,7 +588,8 @@ public static class ToolboxBugRegressionTests
         IDebugRetentionPolicyService? retentionPolicy = null,
         IReadOnlyList<ToolDescriptor>? toolDescriptors = null,
         string? existingTempDir = null,
-        ConfigStore? existingConfigStore = null)
+        ConfigStore? existingConfigStore = null,
+        IUiDispatcher? dispatcher = null)
     {
         var ownsTempDir = existingTempDir is null;
         var tempDir = existingTempDir ?? Path.Combine(Path.GetTempPath(), $"haa-toolbox-reg-{Guid.NewGuid():N}");
@@ -503,7 +612,7 @@ public static class ToolboxBugRegressionTests
             factory,
             taskRunner,
             updateSvc,
-            new ImmediateDispatcher(),
+            dispatcher ?? new ImmediateDispatcher(),
             dialogs,
             retentionPolicy: retentionPolicy,
             toolDescriptors: toolDescriptors);
@@ -561,5 +670,22 @@ public static class ToolboxBugRegressionTests
         }
 
         public Task<DebugDirectoryStats> GetStatsAsync(CancellationToken ct = default) => inner.GetStatsAsync(ct);
+    }
+
+    private sealed class TrackingDispatcher : IUiDispatcher
+    {
+        private readonly ConcurrentQueue<int> _invokeThreadIds = new();
+
+        public IReadOnlyCollection<int> InvokeThreadIds => _invokeThreadIds;
+        public bool CheckAccess() => true;
+
+        public void Invoke(Action action)
+        {
+            _invokeThreadIds.Enqueue(Environment.CurrentManagedThreadId);
+            action();
+        }
+
+        public void BeginInvoke(Action action, System.Windows.Threading.DispatcherPriority priority = System.Windows.Threading.DispatcherPriority.Normal)
+            => action();
     }
 }

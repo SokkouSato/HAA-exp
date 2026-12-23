@@ -154,6 +154,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private bool _isCheckingUpdate;
     private bool _isDownloadingUpdate;
+    private bool _isExportingLogs;
     private double _downloadProgress;
     private string _updateStatus = "";
     private string _feedbackStatus = "";
@@ -315,7 +316,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         BrowseBackgroundImageCommand = new RelayCommand(BrowseBackgroundImage);
         ClearBackgroundImageCommand = new RelayCommand(ClearBackgroundImage, () => !string.IsNullOrWhiteSpace(BackgroundImagePath));
         OpenDebugFolderCommand = new RelayCommand(OpenDebugFolder);
-        ExportLogArchiveCommand = new RelayCommand(ExportLogArchive);
+        ExportLogArchiveCommand = new AsyncRelayCommand(ExportLogArchiveAsync, () => !IsExportingLogs);
         CleanDebugNowCommand = new AsyncRelayCommand(CleanDebugNowAsync);
         SelectAccentPresetCommand = new RelayCommand<string>(SelectAccentPreset);
         ApplyAccentColorCommand = new RelayCommand(ApplyCustomAccentColor);
@@ -340,7 +341,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public RelayCommand BrowseBackgroundImageCommand { get; }
     public RelayCommand ClearBackgroundImageCommand { get; }
     public RelayCommand OpenDebugFolderCommand { get; }
-    public RelayCommand ExportLogArchiveCommand { get; }
+    public AsyncRelayCommand ExportLogArchiveCommand { get; }
     public AsyncRelayCommand CleanDebugNowCommand { get; }
     public RelayCommand<string> SelectAccentPresetCommand { get; }
     public RelayCommand ApplyAccentColorCommand { get; }
@@ -1369,6 +1370,16 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsExportingLogs
+    {
+        get => _isExportingLogs;
+        private set
+        {
+            if (!SetProperty(ref _isExportingLogs, value)) return;
+            ExportLogArchiveCommand.RaiseCanExecuteChanged();
+        }
+    }
+
     public double DownloadProgress
     {
         get => _downloadProgress;
@@ -1796,8 +1807,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _dialogs.OpenFolder(Path.Combine(_appRoot, "debug"));
     }
 
-    private void ExportLogArchive()
+    public async Task ExportLogArchiveAsync()
     {
+        if (IsExportingLogs)
+            return;
+
         var debugDir = Path.Combine(_appRoot, "debug");
         if (!Directory.Exists(debugDir))
         {
@@ -1808,28 +1822,44 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         var savePath = _dialogs.SaveFile("导出日志压缩包", "ZIP 压缩包 (*.zip)|*.zip", $"haa_logs_{DateTime.Now:yyyyMMdd_HHmmss}.zip");
         if (string.IsNullOrWhiteSpace(savePath)) return;
 
+        IsExportingLogs = true;
         try
         {
-            if (File.Exists(savePath)) File.Delete(savePath);
-            using var zip = ZipFile.Open(savePath, ZipArchiveMode.Create);
-            int count = 0;
-            foreach (var file in Directory.EnumerateFiles(debugDir, "*.log", SearchOption.AllDirectories))
+            var count = await Task.Run(() =>
             {
-                var rel = Path.GetRelativePath(debugDir, file);
-                zip.CreateEntryFromFile(file, rel, CompressionLevel.Optimal);
-                count++;
-            }
-            var cfg = Path.Combine(_appRoot, "config", "haa.json");
-            if (File.Exists(cfg))
-                zip.CreateEntryFromFile(cfg, "haa.json", CompressionLevel.Optimal);
+                if (File.Exists(savePath)) File.Delete(savePath);
+                using var zip = ZipFile.Open(savePath, ZipArchiveMode.Create);
+                int exported = 0;
+                foreach (var file in Directory.EnumerateFiles(debugDir, "*.log", SearchOption.AllDirectories))
+                {
+                    var rel = Path.GetRelativePath(debugDir, file);
+                    zip.CreateEntryFromFile(file, rel, CompressionLevel.Optimal);
+                    exported++;
+                }
+                var cfg = Path.Combine(_appRoot, "config", "haa.json");
+                if (File.Exists(cfg))
+                    zip.CreateEntryFromFile(cfg, "haa.json", CompressionLevel.Optimal);
 
-            FeedbackStatus = $"已导出 {count} 份日志至：{savePath}";
-            _dialogs.ShowToast("HAA", $"已导出 {count} 份日志压缩包", systemNotify: false);
+                return exported;
+            }).ConfigureAwait(false);
+
+            _dispatcher.Invoke(() =>
+            {
+                FeedbackStatus = $"已导出 {count} 份日志至：{savePath}";
+                _dialogs.ShowToast("HAA", $"已导出 {count} 份日志压缩包", systemNotify: false);
+            });
         }
         catch (Exception ex)
         {
-            FeedbackStatus = $"导出日志失败：{ex.Message}";
-            _dialogs.ShowToast("导出失败", ex.Message, isError: true, systemNotify: false);
+            _dispatcher.Invoke(() =>
+            {
+                FeedbackStatus = $"导出日志失败：{ex.Message}";
+                _dialogs.ShowToast("导出失败", ex.Message, isError: true, systemNotify: false);
+            });
+        }
+        finally
+        {
+            _dispatcher.Invoke(() => IsExportingLogs = false);
         }
     }
 
