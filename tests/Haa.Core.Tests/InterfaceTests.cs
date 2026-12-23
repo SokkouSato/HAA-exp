@@ -110,12 +110,32 @@ public static class InterfaceTests
                 }
             };
 
+            // 1. With real task capabilities active, replacedHiddenOptions (json_load, select_json, select_support, select_formation, select_combat_list, A, B)
+            //    must be skipped completely — emitting zero hidden overrides and zero regex validation errors.
             var result = OptionCompiler.CompileTaskOverride(doc, "体力作战", saved);
             Assert.Equal(0, result.ValidationErrors.Count, string.Join("; ", result.ValidationErrors));
 
             var json = OptionCompiler.ToPipelineJson(result.PipelineOverride);
             Assert.Contains("Activity.Entry", json);
             Assert.Contains("花朵", json);
+            Assert.False(json.Contains("team.json"), "Hidden select_formation must be skipped when declared in replacedHiddenOptions.");
+            Assert.False(json.Contains("fight.json"), "Hidden select_combat_list must be skipped when declared in replacedHiddenOptions.");
+            Assert.False(json.Contains("should_not_appear.json"), "Hidden select_json must be skipped when declared in replacedHiddenOptions.");
+            Assert.False(json.Contains("SLevel"), "Hidden branch B must be skipped.");
+            Assert.True(result.PipelineOverride["Global.AutoCombat.Formation"] is null, "Hidden formation option must not emit Formation override.");
+            Assert.True(result.PipelineOverride["Global.AutoCombat.SelectSupport"] is null, "Hidden support option must not emit SelectSupport override.");
+            Assert.True(result.PipelineOverride["Global.AutoCombat"] is null, "Hidden combat list option must not emit AutoCombat override.");
+
+            // 2. Without replacedHiddenOptions (e.g. a task that does not replace json_load), nested child branch traversal
+            //    still compiles active branches and strictly ignores inactive sibling branches.
+            var unhiddenDoc = doc with { Capabilities = TaskCapabilityCatalog.Empty };
+            var unhiddenResult = OptionCompiler.CompileTaskOverride(unhiddenDoc, "体力作战", saved);
+            Assert.Equal(0, unhiddenResult.ValidationErrors.Count, string.Join("; ", unhiddenResult.ValidationErrors));
+            var unhiddenJson = OptionCompiler.ToPipelineJson(unhiddenResult.PipelineOverride);
+            Assert.Contains("team.json", unhiddenJson);
+            Assert.Contains("fight.json", unhiddenJson);
+            Assert.False(unhiddenJson.Contains("should_not_appear.json"), "Inactive branch select_json must be ignored.");
+            Assert.False(unhiddenJson.Contains("SLevel"), "Inactive branch B must be ignored.");
 
             // Verify 自定义每日任务 compiles Combat.Entry -> DailyRes.Entry & DailyRes.Go1 -> DailyRes.Custom.Entry
             var customDailySaved = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
@@ -132,10 +152,6 @@ public static class InterfaceTests
             Assert.Equal("DailyRes.Custom.Entry", customDailyRes.PipelineOverride["DailyRes.Go1"]?["next"]?.GetValue<string>());
             Assert.Equal("金币", customDailyRes.PipelineOverride["DailyRes.Custom.Entry"]?["action"]?["param"]?["custom_action_param"]?["name"]?.GetValue<string>());
             Assert.Equal("n2", customDailyRes.PipelineOverride["DailyRes.Custom.Entry"]?["action"]?["param"]?["custom_action_param"]?["difficulty"]?.GetValue<string>());
-            Assert.Contains("team.json", json);
-            Assert.Contains("fight.json", json);
-            Assert.False(json.Contains("should_not_appear.json"), "Inactive branch select_json must be ignored.");
-            Assert.False(json.Contains("SLevel"), "Inactive branch B must be ignored.");
 
             // Check int pipeline_type conversion (挑战次数=12 -> JSON number 12, not string "12")
             var countParam = result.PipelineOverride["Global.AutoCombat.Count"]?["action"]?["param"]?["custom_action_param"];
@@ -285,6 +301,8 @@ public static class InterfaceTests
 
             var combatCap = doc.GetTaskCapabilities("Combat.Entry");
             Assert.True(combatCap.SupportsFormation);
+            Assert.Equal("Global.AutoCombat.Formation", combatCap.FormationTargetNode);
+            Assert.Equal("Global.AutoCombat.SelectSupport", combatCap.SupportTargetNode);
             Assert.True(combatCap.SupportsCombatScript);
             Assert.Equal("Global.AutoCombat", combatCap.CombatScriptTargetNode);
             Assert.Equal("select_team", combatCap.TeamOption);
@@ -293,6 +311,8 @@ public static class InterfaceTests
 
             var dungeonCap = doc.GetTaskCapabilities("Dungeon.Entry");
             Assert.True(dungeonCap.SupportsFormation);
+            Assert.Equal("Global.AutoCombat.Formation", dungeonCap.FormationTargetNode);
+            Assert.Equal("Global.AutoCombat.SelectSupport", dungeonCap.SupportTargetNode);
             Assert.True(dungeonCap.SupportsCombatScript);
             Assert.Equal("Global.AutoCombat", dungeonCap.CombatScriptTargetNode);
             Assert.Equal("select_team", dungeonCap.TeamOption);
@@ -312,11 +332,89 @@ public static class InterfaceTests
 
             var scriptOpt = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
             {
-                ["haa_combat_script"] = new OptionValue { Value = "custom_fight.json" }
+                [OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = "custom_fight.json" }
             };
             var combatCompiled = OptionCompiler.CompileTaskOverride(doc, "Combat.Entry", scriptOpt);
             Assert.Equal("custom_fight.json",
                 combatCompiled.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.True(combatCompiled.PipelineOverride["Global.AutoCombat.Formation"] is null);
+            Assert.True(combatCompiled.PipelineOverride["Global.AutoCombat.SelectSupport"] is null);
+
+            // Decoupled haa_combat_preset compiles to SelectSupport, Formation, and default AutoCombat,
+            // while haa_combat_script independently overrides AutoCombat (including "__official__" -> "").
+            foreach (var (entry, stageKey, stageCase) in new[]
+            {
+                ("Combat.Entry", "choose_stage_AP", "金币n3"),
+                ("Dungeon.Entry", "choose_stage_dungeon", "东京地城")
+            })
+            {
+                var presetOnly = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+                {
+                    [stageKey] = new OptionValue { Value = stageCase },
+                    [OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = "sub_a/boss.json" }
+                };
+                var compiledPreset = OptionCompiler.CompileTaskOverride(doc, entry, presetOnly);
+                Assert.Equal(0, compiledPreset.ValidationErrors.Count, string.Join("; ", compiledPreset.ValidationErrors));
+                Assert.Equal("sub_a/boss.json",
+                    compiledPreset.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+                Assert.Equal("sub_a/boss.json",
+                    compiledPreset.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+                Assert.Equal("sub_a/boss.json",
+                    compiledPreset.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            }
+
+            var presetWithScriptOverride = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_AP"] = new OptionValue { Value = "金币n3" },
+                [OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = "sub_a/boss.json" },
+                [OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = "sub_b/boss.json" }
+            };
+            var compiledBoth = OptionCompiler.CompileTaskOverride(doc, "Combat.Entry", presetWithScriptOverride);
+            Assert.Equal(0, compiledBoth.ValidationErrors.Count, string.Join("; ", compiledBoth.ValidationErrors));
+            Assert.Equal("sub_a/boss.json",
+                compiledBoth.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.Equal("sub_a/boss.json",
+                compiledBoth.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.Equal("sub_b/boss.json",
+                compiledBoth.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+
+            var presetWithOfficial = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_dungeon"] = new OptionValue { Value = "东京地城" },
+                [OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = "sub_a/boss.json" },
+                [OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = "__official__" }
+            };
+            var compiledOfficial = OptionCompiler.CompileTaskOverride(doc, "Dungeon.Entry", presetWithOfficial);
+            Assert.Equal(0, compiledOfficial.ValidationErrors.Count, string.Join("; ", compiledOfficial.ValidationErrors));
+            Assert.Equal("sub_a/boss.json",
+                compiledOfficial.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.Equal("sub_a/boss.json",
+                compiledOfficial.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.Equal("",
+                compiledOfficial.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+
+            // Invalid regex values inside replacedHiddenOptions must NEVER emit validation errors or overrides.
+            foreach (var (entry, stageKey, stageCase) in new[]
+            {
+                ("Combat.Entry", "choose_stage_AP", "金币n3"),
+                ("Dungeon.Entry", "choose_stage_dungeon", "东京地城")
+            })
+            {
+                var staleInvalidHidden = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+                {
+                    [stageKey] = new OptionValue { Value = stageCase },
+                    ["json_load"] = new OptionValue { Value = "统一从选择的json文件中自动获取" },
+                    ["select_json"] = new OptionValue { Inputs = new Dictionary<string, string> { ["全部文件名"] = "not-a-json-file" } },
+                    ["select_combat_list"] = new OptionValue { Inputs = new Dictionary<string, string> { ["战斗列表文件名"] = "invalid-script" } },
+                    ["A"] = new OptionValue { Inputs = new Dictionary<string, string> { ["Level"] = "not_a_number" } }
+                };
+                var hiddenRes = OptionCompiler.CompileTaskOverride(doc, entry, staleInvalidHidden);
+                Assert.Equal(0, hiddenRes.ValidationErrors.Count,
+                    $"Hidden legacy options on {entry} must not emit regex errors; got: {string.Join("; ", hiddenRes.ValidationErrors)}");
+                Assert.True(hiddenRes.PipelineOverride["Global.AutoCombat.SelectSupport"] is null);
+                Assert.True(hiddenRes.PipelineOverride["Global.AutoCombat.Formation"] is null);
+                Assert.True(hiddenRes.PipelineOverride["Global.AutoCombat"] is null);
+            }
 
             var rewardCompiled = OptionCompiler.CompileTaskOverride(doc, "Reward.Entry", scriptOpt);
             Assert.True(rewardCompiled.PipelineOverride["Global.AutoCombat"] is null,
@@ -609,6 +707,111 @@ public static class InterfaceTests
             }
 
             Console.WriteLine($"    [Metric 3.3/NamespaceCycle] interfaceToConfigRefs={interfaceToConfig.Count} primitivesToCoreRefs={primitivesToCore.Count} optionValueNamespace={typeof(OptionValue).Namespace}");
+        });
+
+        runner.Add("Interface.LoadLocalizationMap_EnforcesCanonicalPathContainment", () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-i18n-containment-{Guid.NewGuid():N}");
+            var assets = Path.Combine(root, "assets");
+            var nestedDir = Path.Combine(assets, "i18n");
+            var outsideDir = Path.Combine(root, "outside_dir");
+            Directory.CreateDirectory(nestedDir);
+            Directory.CreateDirectory(outsideDir);
+
+            try
+            {
+                var outsideCanary = Path.Combine(root, "outside_canary.json");
+                File.WriteAllText(outsideCanary, """{"welcome_key": "CANARY_OUTSIDE_ASSETS_READ"}""");
+
+                var outsideDirCanary = Path.Combine(outsideDir, "canary.json");
+                File.WriteAllText(outsideDirCanary, """{"welcome_key": "CANARY_OUTSIDE_DIR_READ"}""");
+
+                var validLocale = Path.Combine(nestedDir, "zh_cn.json");
+                File.WriteAllText(validLocale, """{"welcome_key": "VALID_NESTED_LOCALE"}""");
+
+                var loader = new InterfaceLoader();
+
+                void WriteInterfaceJson(string relPath)
+                {
+                    var obj = new JsonObject
+                    {
+                        ["interface_version"] = 2,
+                        ["name"] = "HAA",
+                        ["welcome"] = "$welcome_key",
+                        ["languages"] = new JsonObject
+                        {
+                            ["zh_cn"] = relPath
+                        }
+                    };
+                    File.WriteAllText(Path.Combine(assets, "interface.json"), obj.ToJsonString());
+                }
+
+                // 1. Valid nested relative path succeeds
+                WriteInterfaceJson("i18n/zh_cn.json");
+                var validDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("VALID_NESTED_LOCALE", validDoc.Welcome);
+
+                // 2. Relative traversal ../outside_canary.json is blocked
+                WriteInterfaceJson("../outside_canary.json");
+                var relDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("$welcome_key", relDoc.Welcome);
+
+                // 3. Nested relative traversal i18n/../../outside_canary.json is blocked
+                WriteInterfaceJson("i18n/../../outside_canary.json");
+                var nestedRelDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("$welcome_key", nestedRelDoc.Welcome);
+
+                // 4. Absolute path to outside canary is blocked
+                WriteInterfaceJson(outsideCanary);
+                var absDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("$welcome_key", absDoc.Welcome);
+
+                // 5. Windows-style rooted/drive path is blocked on all platforms
+                WriteInterfaceJson(@"C:\outside_canary.json");
+                var winAbsDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("$welcome_key", winAbsDoc.Welcome);
+
+                // 6. Symlink escapes (file symlink and directory symlink) are blocked where supported
+                var fileLink = Path.Combine(assets, "link_outside.json");
+                var dirLink = Path.Combine(assets, "link_dir");
+                bool fileLinkCreated = false;
+                bool dirLinkCreated = false;
+                try
+                {
+                    File.CreateSymbolicLink(fileLink, outsideCanary);
+                    fileLinkCreated = true;
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+                {
+                }
+
+                if (fileLinkCreated)
+                {
+                    WriteInterfaceJson("link_outside.json");
+                    var fileLinkDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                    Assert.Equal("$welcome_key", fileLinkDoc.Welcome);
+                }
+
+                try
+                {
+                    Directory.CreateSymbolicLink(dirLink, outsideDir);
+                    dirLinkCreated = true;
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+                {
+                }
+
+                if (dirLinkCreated)
+                {
+                    WriteInterfaceJson("link_dir/canary.json");
+                    var dirLinkDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                    Assert.Equal("$welcome_key", dirLinkDoc.Welcome);
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
         });
     }
 }

@@ -52,6 +52,10 @@ internal static class UiPreferenceRoutingTests
                 vm.Settings.InvertTaskRightClick = true;
                 vm.Settings.InverseInsteadOfClear = true;
 
+                // Toast setters (must NOT rebuild VisibleLogs or raise TrayPreferencesChanged)
+                vm.Settings.DisableToastAutoDismiss = true;
+                vm.Settings.InfoToastDurationSeconds = 10;
+
                 Assert.Equal(rebuildsBefore, vm.TaskQueue.VisibleLogRebuildCount,
                     "Non-log UI preference changes must not call RebuildVisibleLogs().");
                 Assert.Equal(0, visibleLogCollectionChanges,
@@ -65,6 +69,8 @@ internal static class UiPreferenceRoutingTests
                 Assert.True(mainProps.Contains(nameof(MainViewModel.BackgroundOpacity)));
                 Assert.True(mainProps.Contains(nameof(MainViewModel.BackgroundBlurRadius)));
                 Assert.True(mainProps.Contains(nameof(MainViewModel.BackgroundStretchMode)));
+                Assert.True(mainProps.Contains(nameof(MainViewModel.DisableToastAutoDismiss)));
+                Assert.True(mainProps.Contains(nameof(MainViewModel.InfoToastDurationSeconds)));
                 Assert.False(mainProps.Contains(nameof(MainViewModel.TitleText)));
                 Assert.False(mainProps.Contains(nameof(MainViewModel.ShowTrayIcon)));
                 Assert.False(mainProps.Contains(nameof(MainViewModel.MinimizeToTray)));
@@ -193,6 +199,8 @@ internal static class UiPreferenceRoutingTests
                 Assert.True(mainProps.Contains(nameof(MainViewModel.TitleText)));
                 Assert.True(mainProps.Contains(nameof(MainViewModel.BackgroundOpacity)));
                 Assert.True(mainProps.Contains(nameof(MainViewModel.ShowTrayIcon)));
+                Assert.True(mainProps.Contains(nameof(MainViewModel.DisableToastAutoDismiss)));
+                Assert.True(mainProps.Contains(nameof(MainViewModel.InfoToastDurationSeconds)));
             }
             finally { Cleanup(dir); }
         });

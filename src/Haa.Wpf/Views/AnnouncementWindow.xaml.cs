@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Haa.Core.Update;
@@ -85,8 +86,81 @@ public partial class AnnouncementWindow : HandyControl.Controls.Window
         ContentRendered += (_, _) =>
         {
             _layoutReady = true;
+            ContentScrollViewer.Focus();
+            Keyboard.Focus(ContentScrollViewer);
             Dispatcher.BeginInvoke(DispatcherPriority.Background, CheckInitialFitIfNoScroll);
         };
+    }
+
+    internal bool HandlePreviewKey(Key key)
+    {
+        if (key == Key.Escape)
+        {
+            DismissByEscape();
+            return true;
+        }
+
+        if (IsSectionListFocused())
+            return false;
+
+        switch (key)
+        {
+            case Key.Down:
+                ContentScrollViewer.LineDown();
+                return true;
+            case Key.Up:
+                ContentScrollViewer.LineUp();
+                return true;
+            case Key.PageDown:
+                ContentScrollViewer.PageDown();
+                return true;
+            case Key.PageUp:
+                ContentScrollViewer.PageUp();
+                return true;
+            case Key.Home:
+                ContentScrollViewer.ScrollToTop();
+                return true;
+            case Key.End:
+                ContentScrollViewer.ScrollToBottom();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private bool IsSectionListFocused()
+    {
+        if (SectionListBox.IsKeyboardFocusWithin)
+            return true;
+
+        var logicalFocus = FocusManager.GetFocusedElement(this) as DependencyObject;
+        while (logicalFocus is not null)
+        {
+            if (ReferenceEquals(logicalFocus, SectionListBox))
+                return true;
+            logicalFocus = VisualTreeHelper.GetParent(logicalFocus)
+                ?? LogicalTreeHelper.GetParent(logicalFocus);
+        }
+        return false;
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (HandlePreviewKey(e.Key))
+            e.Handled = true;
+    }
+
+    private void DismissByEscape()
+    {
+        DoNotShowCheckBox.IsChecked = false;
+        try
+        {
+            DialogResult = false;
+        }
+        catch (InvalidOperationException)
+        {
+            Close();
+        }
     }
 
     private void OnSectionSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -175,8 +249,14 @@ public partial class AnnouncementWindow : HandyControl.Controls.Window
             return;
 
         ClearAllNewDots();
-        DialogResult = true;
-        Close();
+        try
+        {
+            DialogResult = true;
+        }
+        catch (InvalidOperationException)
+        {
+            Close();
+        }
     }
 
     private void RenderMarkdown(string markdown)

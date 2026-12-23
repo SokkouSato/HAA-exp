@@ -25,10 +25,15 @@ public sealed class NativeMaaRuntimeFactory : IMaaRuntimeFactory
 public sealed class NativeMaaSession : IMaaSession
 {
     private readonly object _handleLock = new();
+    private readonly bool _ownsNativeHandles;
+    private readonly Action<nint, nint> _bindTaskerController;
+    private readonly Action<nint, nint> _registerControllerSink;
     private nint _resource;
     private nint _controller;
     private nint _tasker;
     private nint _agentClient;
+    private bool _controllerBound;
+    private bool _controllerSinkRegistered;
     private long _taskerSinkId;
     private MaaEventCallback? _sinkDelegate;
     private GCHandle _sinkPin;
@@ -49,6 +54,10 @@ public sealed class NativeMaaSession : IMaaSession
 
     public NativeMaaSession()
     {
+        _ownsNativeHandles = true;
+        _bindTaskerController = static (tasker, ctrl) => MaaNative.MaaTaskerBindController(tasker, ctrl);
+        _registerControllerSink = static (client, ctrl) => MaaNative.MaaAgentClientRegisterControllerSink(client, ctrl);
+
         _resource = MaaNative.MaaResourceCreate();
         if (_resource == nint.Zero)
             throw new InvalidOperationException("Failed to create MaaResource.");
@@ -66,6 +75,17 @@ public sealed class NativeMaaSession : IMaaSession
         var cbPtr = Marshal.GetFunctionPointerForDelegate(_sinkDelegate);
         _taskerSinkId = MaaNative.MaaTaskerAddSink(_tasker, cbPtr, nint.Zero);
         MaaNative.MaaTaskerBindResource(_tasker, _resource);
+    }
+
+    internal NativeMaaSession(
+        nint tasker,
+        Action<nint, nint> bindTaskerController,
+        Action<nint, nint> registerControllerSink)
+    {
+        _ownsNativeHandles = false;
+        _tasker = tasker;
+        _bindTaskerController = bindTaskerController;
+        _registerControllerSink = registerControllerSink;
     }
 
     private void OnNativeEvent(nint handle, nint messageUtf8, nint detailsJsonUtf8, nint transArg)
@@ -142,6 +162,8 @@ public sealed class NativeMaaSession : IMaaSession
                     return false;
 
                 var status = await WaitJobAsync(() => MaaNative.MaaResourceStatus(_resource, resId), TimeSpan.FromSeconds(30), ct);
+                if (status == MaaStatus.Cancelled && ct.IsCancellationRequested)
+                    ct.ThrowIfCancellationRequested();
                 if (status != MaaStatus.Succeeded)
                     return false;
             }
@@ -179,8 +201,7 @@ public sealed class NativeMaaSession : IMaaSession
             if (ctrl == nint.Zero)
                 return false;
 
-            lock (_handleLock)
-                _controller = ctrl;
+            RegisterPendingControllerHandle(ctrl);
 
             if (options.DisplayRaw)
                 MaaNative.SetControllerBoolOption(ctrl, MaaCtrlOption.ScreenshotUseRawSize, true);
@@ -193,12 +214,13 @@ public sealed class NativeMaaSession : IMaaSession
 
             var timeout = options.Timeout ?? TimeSpan.FromSeconds(15);
             var status = await WaitJobAsync(() => MaaNative.MaaControllerStatus(ctrl, connId), timeout, ct);
+            if (status == MaaStatus.Cancelled && ct.IsCancellationRequested)
+                ct.ThrowIfCancellationRequested();
             if (status != MaaStatus.Succeeded || MaaNative.MaaControllerConnected(ctrl) == 0)
                 return false;
 
-            MaaNative.MaaTaskerBindController(_tasker, ctrl);
-            if (_agentClient != nint.Zero)
-                MaaNative.MaaAgentClientRegisterControllerSink(_agentClient, ctrl);
+            if (!BindControllerAndRegisterSink(ctrl))
+                return false;
 
             ok = true;
             return true;
@@ -244,11 +266,13 @@ public sealed class NativeMaaSession : IMaaSession
         MaaNative.MaaAgentClientBindResource(client, _resource);
         MaaNative.MaaAgentClientRegisterResourceSink(client, _resource);
         MaaNative.MaaAgentClientRegisterTaskerSink(client, _tasker);
-        if (_controller != nint.Zero)
-            MaaNative.MaaAgentClientRegisterControllerSink(client, _controller);
 
-        lock (_handleLock)
-            _agentClient = client;
+        if (!BindAgentClientAndRegisterSink(client))
+        {
+            if (_ownsNativeHandles)
+                MaaNative.MaaAgentClientDestroy(client);
+            ThrowIfDisposed();
+        }
 
         var outBuf = MaaNative.MaaStringBufferCreate();
         try
@@ -285,6 +309,7 @@ public sealed class NativeMaaSession : IMaaSession
             if (completed != connectTask)
             {
                 try { MaaNative.MaaAgentClientDisconnect(client); } catch { }
+                ct.ThrowIfCancellationRequested();
                 return false;
             }
 
@@ -549,6 +574,55 @@ public sealed class NativeMaaSession : IMaaSession
         }
     }
 
+    internal void RegisterPendingControllerHandle(nint ctrl)
+    {
+        lock (_handleLock)
+        {
+            _controller = ctrl;
+            _controllerBound = false;
+            _controllerSinkRegistered = false;
+        }
+    }
+
+    internal bool BindControllerAndRegisterSink(nint ctrl)
+    {
+        lock (_handleLock)
+        {
+            if (_disposed || _controller != ctrl || ctrl == nint.Zero)
+                return false;
+
+            if (_tasker != nint.Zero)
+                _bindTaskerController(_tasker, ctrl);
+            _controllerBound = true;
+
+            if (_agentClient != nint.Zero && !_controllerSinkRegistered)
+            {
+                _registerControllerSink(_agentClient, ctrl);
+                _controllerSinkRegistered = true;
+            }
+            return true;
+        }
+    }
+
+    internal bool BindAgentClientAndRegisterSink(nint client)
+    {
+        lock (_handleLock)
+        {
+            if (_disposed || client == nint.Zero)
+                return false;
+
+            _agentClient = client;
+            _controllerSinkRegistered = false;
+
+            if (_controller != nint.Zero && _controllerBound)
+            {
+                _registerControllerSink(client, _controller);
+                _controllerSinkRegistered = true;
+            }
+            return true;
+        }
+    }
+
     private void DestroyController()
     {
         nint ctrl;
@@ -556,8 +630,10 @@ public sealed class NativeMaaSession : IMaaSession
         {
             ctrl = _controller;
             _controller = nint.Zero;
+            _controllerBound = false;
+            _controllerSinkRegistered = false;
         }
-        if (ctrl != nint.Zero)
+        if (_ownsNativeHandles && ctrl != nint.Zero)
             MaaNative.MaaControllerDestroy(ctrl);
     }
 
@@ -568,8 +644,9 @@ public sealed class NativeMaaSession : IMaaSession
         {
             client = _agentClient;
             _agentClient = nint.Zero;
+            _controllerSinkRegistered = false;
         }
-        if (client != nint.Zero)
+        if (_ownsNativeHandles && client != nint.Zero)
         {
             try { MaaNative.MaaAgentClientDisconnect(client); } catch { }
             MaaNative.MaaAgentClientDestroy(client);
@@ -590,19 +667,27 @@ public sealed class NativeMaaSession : IMaaSession
         try { PostStop(); } catch { }
         DestroyAgentClient();
 
-        if (_tasker != nint.Zero)
+        if (_ownsNativeHandles && _tasker != nint.Zero)
         {
             if (_taskerSinkId != 0)
                 MaaNative.MaaTaskerRemoveSink(_tasker, _taskerSinkId);
             MaaNative.MaaTaskerDestroy(_tasker);
             _tasker = nint.Zero;
         }
+        else
+        {
+            _tasker = nint.Zero;
+        }
 
         DestroyController();
 
-        if (_resource != nint.Zero)
+        if (_ownsNativeHandles && _resource != nint.Zero)
         {
             MaaNative.MaaResourceDestroy(_resource);
+            _resource = nint.Zero;
+        }
+        else
+        {
             _resource = nint.Zero;
         }
 

@@ -10,5 +10,6 @@ public enum UiPreferenceChangeScope
     Sleep = 1 << 3,
     TaskQueueUi = 1 << 4,
     LogDisplay = 1 << 5,
-    All = Appearance | Title | Tray | Sleep | TaskQueueUi | LogDisplay,
+    Toast = 1 << 6,
+    All = Appearance | Title | Tray | Sleep | TaskQueueUi | LogDisplay | Toast,
 }

@@ -1,6 +1,8 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using Haa.Core.Formation;
+using Haa.Wpf.Infrastructure;
 using Microsoft.Win32;
 
 namespace Haa.Wpf.Views.Controls;
@@ -87,12 +89,14 @@ public partial class TeamShareImportDialog : Window
             PrimaryActionButton.IsEnabled = true;
             var charCount = doc.Slots.Count(s => s.HasCharacter);
             var supPos = doc.Slots.FirstOrDefault(s => s.IsSupport)?.Position ?? 4;
+            LiveRegionBehavior.SetSetting(StatusText, AutomationLiveSetting.Polite);
             StatusText.Text = $"「{doc.Name}」 / 角色 {charCount} / 助战 #{supPos} / 条件 {doc.SupportRule.Filters.Count}";
         }
         catch (Exception ex)
         {
             ImportedPreset = null;
             PrimaryActionButton.IsEnabled = false;
+            LiveRegionBehavior.SetSetting(StatusText, AutomationLiveSetting.Assertive);
             StatusText.Text = $"解析失败：{ex.Message}";
         }
     }
@@ -131,6 +135,8 @@ public partial class TeamShareImportDialog : Window
                 }
                 catch (Exception ex)
                 {
+                    PreviewBanner.Visibility = Visibility.Visible;
+                    LiveRegionBehavior.SetSetting(StatusText, AutomationLiveSetting.Assertive);
                     StatusText.Text = $"读取文件失败：{ex.Message}";
                 }
             }

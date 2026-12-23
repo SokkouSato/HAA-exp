@@ -5,6 +5,7 @@
              xmlns:dd="urn:gong-wpf-dragdrop"
              xmlns:runner="clr-namespace:Haa.Core.Runner;assembly=Haa.Core"
              xmlns:vm="clr-namespace:Haa.Wpf.ViewModels"
+             xmlns:infra="clr-namespace:Haa.Wpf.Infrastructure"
              xmlns:controls="clr-namespace:Haa.Wpf.Views.Controls"
              Background="Transparent">
 
@@ -527,9 +528,11 @@
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{DynamicResource HaaLogSuccessBrush}" />
+                                            <Setter Property="infra:LiveRegionBehavior.Setting" Value="Polite" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding StatusIsError}" Value="True">
                                                     <Setter Property="Foreground" Value="{DynamicResource HaaLogErrorBrush}" />
+                                                    <Setter Property="infra:LiveRegionBehavior.Setting" Value="Assertive" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -639,11 +642,12 @@
                                                                                    VerticalAlignment="Center" />
                                                                         <controls:HelpBadge HelpText="{Binding HelpBadgeText}" />
                                                                     </StackPanel>
-                                                                    <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                                                                    <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                                              hc:InfoElement.Placeholder="{Binding Placeholder}"
                                                                              HorizontalContentAlignment="Center"
                                                                              Padding="6,4" />
                                                                     <TextBlock Text="{Binding ValidationError}"
+                                                                               infra:LiveRegionBehavior.Setting="Assertive"
                                                                                Visibility="{Binding HasValidationError, Converter={StaticResource BoolToVis}}"
                                                                                Foreground="{DynamicResource HaaDangerBrush}"
                                                                                FontSize="{StaticResource HaaFontCaption}"
@@ -669,15 +673,16 @@
                                                                                    VerticalAlignment="Center" />
                                                                         <controls:HelpBadge HelpText="{Binding HelpBadgeText}" />
                                                                     </StackPanel>
-                                                                    <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                                                                    <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                                              hc:InfoElement.Placeholder="{Binding Placeholder}"
                                                                              Visibility="{Binding IsPresetFileInput, Converter={StaticResource InvBoolToVis}}"
                                                                              Padding="6,4" />
                                                                     <ComboBox ItemsSource="{Binding PresetChoices}"
-                                                                              Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                              Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                                               IsEditable="True"
                                                                               Visibility="{Binding IsPresetFileInput, Converter={StaticResource BoolToVis}}" />
                                                                     <TextBlock Text="{Binding ValidationError}"
+                                                                               infra:LiveRegionBehavior.Setting="Assertive"
                                                                                Visibility="{Binding HasValidationError, Converter={StaticResource BoolToVis}}"
                                                                                Foreground="{DynamicResource HaaDangerBrush}"
                                                                                FontSize="{StaticResource HaaFontCaption}"
@@ -737,10 +742,11 @@
                                                                    VerticalAlignment="Center" />
                                                         <controls:HelpBadge HelpText="{Binding HelpBadgeText}" />
                                                     </StackPanel>
-                                                    <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                                                    <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                              hc:InfoElement.Placeholder="{Binding Placeholder}"
                                                              Padding="6,4" />
                                                     <TextBlock Text="{Binding ValidationError}"
+                                                               infra:LiveRegionBehavior.Setting="Assertive"
                                                                Visibility="{Binding HasValidationError, Converter={StaticResource BoolToVis}}"
                                                                FontSize="{StaticResource HaaFontCaption}"
                                                                Foreground="{DynamicResource HaaLogErrorBrush}"
@@ -803,6 +809,19 @@
                                 <TextBlock Text="退出方式" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,6,0,6" />
                                 <RadioButton GroupName="ExitModeGroup" Content="无" HorizontalAlignment="Left" IsChecked="{Binding ExitMode, Converter={StaticResource EnumToBool}, ConverterParameter=None}" Margin="0,0,0,5" />
                                 <RadioButton GroupName="ExitModeGroup" Content="切换配置" HorizontalAlignment="Left" IsChecked="{Binding ExitMode, Converter={StaticResource EnumToBool}, ConverterParameter=RunOther}" Margin="0,0,0,5" />
+                                <StackPanel Visibility="{Binding IsRunOtherSelected, Converter={StaticResource BoolToVis}}" Margin="18,0,0,8">
+                                    <ComboBox ItemsSource="{Binding AvailableOtherProfiles}"
+                                              SelectedValue="{Binding OtherProfileId, Mode=TwoWay}"
+                                              SelectedValuePath="Id"
+                                              DisplayMemberPath="Name"
+                                              IsEnabled="{Binding HasOtherProfiles}" />
+                                    <TextBlock Text="当前没有其他配置方案，请先在「设置 → 配置方案」中新建。"
+                                               Visibility="{Binding HasOtherProfiles, Converter={StaticResource InvBoolToVis}}"
+                                               FontSize="{StaticResource HaaFontCaption}"
+                                               Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
                                 <RadioButton GroupName="ExitModeGroup" Content="关闭软件" HorizontalAlignment="Left" IsChecked="{Binding ExitMode, Converter={StaticResource EnumToBool}, ConverterParameter=CloseSoftware}" Margin="0,0,0,5" />
                                 <RadioButton GroupName="ExitModeGroup" Content="关机" HorizontalAlignment="Left" IsChecked="{Binding ExitMode, Converter={StaticResource EnumToBool}, ConverterParameter=Shutdown}" Margin="0,0,0,10" />
 

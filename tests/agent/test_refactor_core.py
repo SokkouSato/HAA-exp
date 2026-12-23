@@ -413,8 +413,8 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             all_results=[SimpleNamespace(box=[1026, 617, 217, 68], text="继续")],
             best_result=SimpleNamespace(box=[1026, 617, 217, 68], text="继续"),
         )
-        # settings, back, menu -> empty; then _detect_complete -> TOUCH(empty), back_res("继续") hit
-        ctx_ac.run_recognition = Mock(side_effect=[empty, empty, empty, empty, continue_hit])
+        # settings, back, menu -> empty; then _detect_complete -> MENU(empty), TOUCH(empty), back_res("继续") hit
+        ctx_ac.run_recognition = Mock(side_effect=[empty, empty, empty, empty, empty, continue_hit])
         self.assertTrue(ac._enable_options(ctx_ac, "Global.AutoCombat"))
         self.assertTrue(ac.if_complete)
 
@@ -453,7 +453,8 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         ctx_defeat = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
         ctx_defeat.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(succeeded=True)
         ctx_defeat.tasker.controller.cached_image = "img"
-        ctx_defeat.run_recognition = Mock(side_effect=[empty, empty, defeat_hit])
+        # MENU(empty), complete(empty), back(empty), defeat(hit)
+        ctx_defeat.run_recognition = Mock(side_effect=[empty, empty, empty, defeat_hit])
         self.assertTrue(ac_defeat._detect_complete(ctx_defeat))
         self.assertFalse(ac_defeat.if_complete)
         self.assertTrue(ac_defeat.if_failed)
@@ -469,8 +470,8 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             all_results=[SimpleNamespace(box=[20, 20, 70, 40], text="返回")],
             best_result=SimpleNamespace(box=[20, 20, 70, 40], text="返回"),
         )
-        # frame 1: complete, back, defeat, menu(empty), quest_return(empty), top_back(hit) -> confirm 1
-        # frame 2: complete, back, defeat, menu(empty), quest_return(empty), top_back(hit) -> confirm 2 -> if_failed
+        # frame 1: menu(empty), complete(empty), back(empty), defeat(empty), quest_return(empty), top_back(hit) -> confirm 1
+        # frame 2: menu(empty), complete(empty), back(empty), defeat(empty), quest_return(empty), top_back(hit) -> confirm 2 -> if_failed
         ctx_exit.run_recognition = Mock(side_effect=[
             empty, empty, empty, empty, empty, back_top_hit,
             empty, empty, empty, empty, empty, back_top_hit,
@@ -587,6 +588,94 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in sleep_mock.call_args_list], [1.0, 1.0, 1.0])
         info_msgs = [str(c.args[0]) for c in combat_mod.logger.info.call_args_list if c.args]
         self.assertEqual(sum("自动战斗模式运行中" in m for m in info_msgs), 1)
+
+    def test_quest_select_snapshot_texts_prefers_all_results_and_handles_fallbacks(self):
+        mod = load_agent_module("agent/custom/action/quest_select.py")
+        qs = mod.QuestSelect
+
+        both = NS(
+            filtered_results=[NS(text="金币打工（2）")],
+            all_results=[NS(text=" 金币打工（2） "), NS(text="经验打工（1）")],
+        )
+        self.assertEqual(qs._snapshot_texts(both), ("金币打工（2）", "经验打工（1）"))
+
+        filtered_only = NS(filtered_results=[NS(text="仅过滤结果")], all_results=None)
+        self.assertEqual(qs._snapshot_texts(filtered_only), ("仅过滤结果",))
+
+        empty_all = NS(filtered_results=[NS(text="回退过滤结果")], all_results=[])
+        self.assertEqual(qs._snapshot_texts(empty_all), ("回退过滤结果",))
+
+        self.assertEqual(qs._snapshot_texts(None), ())
+        self.assertEqual(qs._snapshot_texts(NS(filtered_results=[], all_results=[])), ())
+
+    def test_quest_select_top_scroll_stall_reuses_first_ocr_once_per_step(self):
+        mod = load_agent_module("agent/custom/action/quest_select.py")
+        qs = mod.QuestSelect()
+        ctx = Mock()
+        ctx.tasker.stopping = False
+        ctx.tasker.controller.cached_image = "frame"
+        ctx.run_action.return_value = NS(success=True)
+
+        non_matching = NS(text="金币打工（2）", box=[700, 200, 200, 40])
+        ctx.run_recognition.side_effect = [
+            NS(
+                best_result=non_matching,
+                filtered_results=[non_matching],
+                all_results=[non_matching, NS(text="其他任务A")],
+            ),
+            NS(
+                best_result=None,
+                filtered_results=[],
+                all_results=[NS(text="顶部任务1"), NS(text="顶部任务2")],
+            ),
+            NS(
+                best_result=None,
+                filtered_results=[],
+                all_results=[NS(text="顶部任务1"), NS(text="顶部任务2")],
+            ),
+        ]
+
+        res = qs._scroll_to_top_smart(ctx, ["金币"], ["（1）"], tile_mode=False)
+        self.assertIsNone(res)
+        # 3 probe iterations (2 swipes + 1 stall-detection break), 1 OCR & 1 screencap per iteration (1.0 vs baseline 2.0)
+        self.assertEqual(ctx.run_action.call_count, 2)
+        self.assertEqual(ctx.run_recognition.call_count, 3)
+        self.assertEqual(ctx.tasker.controller.post_screencap.call_count, 3)
+        for call in ctx.run_recognition.call_args_list:
+            self.assertEqual(call.args[0], "UtilsOCR")
+            expected = call.kwargs["pipeline_override"]["UtilsOCR"]["recognition"]["param"]["expected"]
+            self.assertNotEqual(expected, [""])
+
+    def test_quest_select_main_loop_empty_stall_reuses_first_ocr_once_per_step(self):
+        mod = load_agent_module("agent/custom/action/quest_select.py")
+        qs = mod.QuestSelect()
+        qs._scroll_to_top_smart = Mock(return_value=None)
+
+        ctx = Mock()
+        ctx.tasker.stopping = False
+        ctx.tasker.controller.cached_image = "frame"
+        ctx.run_action.return_value = NS(success=True)
+
+        bottom_screen = NS(
+            best_result=None,
+            filtered_results=[],
+            all_results=[NS(text="底部任务1"), NS(text="底部任务2")],
+        )
+        ctx.run_recognition.side_effect = [bottom_screen, bottom_screen, bottom_screen]
+
+        argv = NS(
+            node_name="DailyRes.Coin.Entry",
+            custom_action_param=json.dumps({"name": "金币", "difficulty": ["（1）"]}),
+        )
+        self.assertFalse(qs.run(ctx, argv))
+        # 3 empty iterations (2 swipes + exit on 2nd consecutive identical snapshot), 1 OCR & 1 screencap per iteration
+        self.assertEqual(ctx.run_action.call_count, 2)
+        self.assertEqual(ctx.run_recognition.call_count, 3)
+        self.assertEqual(ctx.tasker.controller.post_screencap.call_count, 3)
+        for call in ctx.run_recognition.call_args_list:
+            self.assertEqual(call.args[0], "UtilsOCR")
+            expected = call.kwargs["pipeline_override"]["UtilsOCR"]["recognition"]["param"]["expected"]
+            self.assertNotEqual(expected, [""])
 
 
 if __name__ == "__main__":

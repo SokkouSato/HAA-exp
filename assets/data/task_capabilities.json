@@ -6,6 +6,8 @@
     },
     "Dungeon.Entry": {
       "supportsFormation": true,
+      "formationTargetNode": "Global.AutoCombat.Formation",
+      "supportTargetNode": "Global.AutoCombat.SelectSupport",
       "supportsCombatScript": true,
       "combatScriptTargetNode": "Global.AutoCombat",
       "teamOption": "select_team",
@@ -24,6 +26,8 @@
     },
     "Combat.Entry": {
       "supportsFormation": true,
+      "formationTargetNode": "Global.AutoCombat.Formation",
+      "supportTargetNode": "Global.AutoCombat.SelectSupport",
       "supportsCombatScript": true,
       "combatScriptTargetNode": "Global.AutoCombat",
       "teamOption": "select_team",

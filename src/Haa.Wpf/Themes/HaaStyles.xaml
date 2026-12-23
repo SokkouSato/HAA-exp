@@ -69,6 +69,31 @@
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
     </Style>
 
+    <!-- Shared visible keyboard focus visual for accessible controls -->
+    <Style x:Key="HaaFocusVisualStyle">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="-2"
+                            BorderBrush="{DynamicResource HaaAccentBrush}"
+                            BorderThickness="2"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Shared Validation.ErrorTemplate for native WPF INotifyDataErrorInfo inputs -->
+    <ControlTemplate x:Key="HaaValidationErrorTemplate">
+        <Border BorderBrush="{DynamicResource HaaDangerBrush}"
+                BorderThickness="1.5"
+                CornerRadius="4"
+                SnapsToDevicePixels="True">
+            <AdornedElementPlaceholder />
+        </Border>
+    </ControlTemplate>
+
     <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
         <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />
         <Setter Property="FontWeight" Value="Normal" />
@@ -79,6 +104,14 @@
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
+        <Setter Property="Validation.ErrorTemplate" Value="{StaticResource HaaValidationErrorTemplate}" />
+        <Style.Triggers>
+            <Trigger Property="Validation.HasError" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource HaaDangerBrush}" />
+                <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=(Validation.Errors)/ErrorContent}" />
+                <Setter Property="AutomationProperties.HelpText" Value="{Binding RelativeSource={RelativeSource Self}, Path=(Validation.Errors)/ErrorContent}" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
@@ -97,6 +130,14 @@
         <Setter Property="Margin" Value="0,1" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
+        <Setter Property="Validation.ErrorTemplate" Value="{StaticResource HaaValidationErrorTemplate}" />
+        <Style.Triggers>
+            <Trigger Property="Validation.HasError" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource HaaDangerBrush}" />
+                <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=(Validation.Errors)/ErrorContent}" />
+                <Setter Property="AutomationProperties.HelpText" Value="{Binding RelativeSource={RelativeSource Self}, Path=(Validation.Errors)/ErrorContent}" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
