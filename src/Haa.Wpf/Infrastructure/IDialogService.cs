@@ -32,7 +32,8 @@ public interface IDialogService
 
     /// <summary>
     /// Shows a toast notification.
-    /// durationSeconds: 0 = persistent until manually dismissed; null = default (3.0s normal / 4.5s error).
+    /// durationSeconds: 0 = persistent until manually dismissed; positive = explicit override;
+    /// null = user-configured info duration (or persistent for error toasts).
     /// </summary>
     void ShowToast(string title, string message, bool isError = false, bool systemNotify = true, double? durationSeconds = null) { }
 

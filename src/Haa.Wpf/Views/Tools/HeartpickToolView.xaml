@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:hc="https://handyorg.github.io/handycontrol"
+             xmlns:infra="clr-namespace:Haa.Wpf.Infrastructure"
              Background="Transparent">
     <UserControl.Resources>
         <Style x:Key="HeartpickModeCardStyle" TargetType="Button">
@@ -99,6 +100,7 @@
                             Padding="14,10"
                             Margin="0,0,0,12">
                         <TextBlock Text="{Binding CatalogWarning}"
+                                   infra:LiveRegionBehavior.Setting="Assertive"
                                    FontSize="{StaticResource HaaFontBody}"
                                    Foreground="{DynamicResource HaaWarningBannerTextBrush}"
                                    TextWrapping="Wrap" />
@@ -243,6 +245,7 @@
                     </UniformGrid>
 
                 <TextBlock Text="{Binding StatusNotice}"
+                               infra:LiveRegionBehavior.Setting="Polite"
                                Visibility="{Binding StatusNotice, Converter={StaticResource NonEmptyToVis}}"
                                FontSize="{StaticResource HaaFontBody}"
                                Foreground="{DynamicResource HaaTextSecondaryBrush}"
@@ -510,6 +513,7 @@
                         Margin="0,0,12,0" />
                 <TextBlock DockPanel.Dock="Right"
                            Text="{Binding QuestionProgressText}"
+                           infra:LiveRegionBehavior.Setting="Polite"
                            FontSize="{StaticResource HaaFontBody}"
                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
                            VerticalAlignment="Center" />

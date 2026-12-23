@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+from collections import namedtuple
+import functools
 import math
 import operator
 import re
@@ -132,6 +134,8 @@ def to_number(value: Any, default: float = 0.0) -> float:
         return default
     if value is True:
         return 1.0
+    if isinstance(value, (int, float)):
+        return float(value)
     try:
         return float(str(value).strip())
     except (TypeError, ValueError):
@@ -174,12 +178,18 @@ def _validate_call_node(node: ast.Call) -> str:
     return fn_name
 
 
+_SCORE_WS_RE = re.compile(r"\s+")
+_SCORE_TRAILING_COMMA_RE = re.compile(r",\s*\)")
+_SCORE_SCI_NOTATION_RE = re.compile(r"\b\d+(?:\.\d*)?[eE][+-]?\d+")
+
+
+@functools.lru_cache(maxsize=256)
 def _parse_score_ast(expression: str) -> ast.Expression:
     stripped = str(expression or "").strip()
     if len(stripped) > MAX_EXPRESSION_LENGTH:
         raise ValueError(f"公式长度超过上限（最多 {MAX_EXPRESSION_LENGTH} 个字符）")
     # Normalize embedded newlines/tabs to spaces so whitespace handling matches C# SkipWs().
-    normalized = re.sub(r"\s+", " ", stripped)
+    normalized = _SCORE_WS_RE.sub(" ", stripped)
     paren_depth = 0
     for ch in normalized:
         if ch == "(":
@@ -188,9 +198,9 @@ def _parse_score_ast(expression: str) -> ast.Expression:
                 raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
         elif ch == ")":
             paren_depth = max(0, paren_depth - 1)
-    if re.search(r",\s*\)", normalized):
+    if _SCORE_TRAILING_COMMA_RE.search(normalized):
         raise ValueError("函数参数列表不能以逗号结尾")
-    if re.search(r"\b\d+(?:\.\d*)?[eE][+-]?\d+", normalized):
+    if _SCORE_SCI_NOTATION_RE.search(normalized):
         raise ValueError("不支持科学计数法数字常量")
     try:
         return ast.parse(normalized, mode="eval")
@@ -510,7 +520,10 @@ def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[
                 raise ValueError(f"字段 {ident} 缺少匹配值")
             val = adv()[1]
             if op in ("~=", "!~"):
-                re.compile(val, re.IGNORECASE)
+                try:
+                    re.compile(val, re.IGNORECASE)
+                except re.error as exc:
+                    raise ValueError(f"无效正则表达式 {val!r}: {exc}") from exc
             str_preds.append((fld, op, val))
             return
         if low in _VAR_ALIASES:
@@ -535,23 +548,36 @@ def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[
     return used, str_preds
 
 
-def eval_filter_expression(
-    expression: str,
-    candidate: dict[str, Any],
-    ar_data: dict[str, Any] | None = None,
-) -> bool:
-    """Safely evaluate a custom boolean/regex support filter expression against a candidate."""
-    expr = str(expression or "").strip()
-    if not expr:
-        return True
+_FilterOr = namedtuple("_FilterOr", ("operands",))
+_FilterAnd = namedtuple("_FilterAnd", ("operands",))
+_FilterNot = namedtuple("_FilterNot", ("operand",))
+_FilterStrRegex = namedtuple("_FilterStrRegex", ("field", "regex", "negate"))
+_FilterStrEq = namedtuple("_FilterStrEq", ("field", "value_lower", "negate"))
+_FilterFriendTruthy = namedtuple("_FilterFriendTruthy", ())
+_FilterNumeric = namedtuple("_FilterNumeric", ("field", "op", "target", "is_friend", "seed_field"))
+
+_FilterNode = (
+    _FilterOr
+    | _FilterAnd
+    | _FilterNot
+    | _FilterStrRegex
+    | _FilterStrEq
+    | _FilterFriendTruthy
+    | _FilterNumeric
+)
+
+
+@functools.lru_cache(maxsize=256)
+def _compile_filter_expr(expr: str) -> _FilterNode:
+    """Tokenize and parse a custom filter expression into an immutable AST with precompiled regexes."""
     tokens = _tokenize_filter_expr(expr)
     pos = 0
     depth = 0
 
-    def cur():
+    def cur() -> tuple[str, str]:
         return tokens[pos]
 
-    def adv():
+    def adv() -> tuple[str, str]:
         nonlocal pos
         t = tokens[pos]
         pos += 1
@@ -563,64 +589,26 @@ def eval_filter_expression(
         if depth > MAX_RECURSION_DEPTH:
             raise ValueError(f"过滤表达式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
 
-    def _candidate_str_values(fld: str) -> list[str]:
-        if fld == "character":
-            cname = str(candidate.get("character_name") or "").strip().lower()
-            return [cname] if cname else [""]
-        if fld == "ar":
-            names: list[str] = []
-            ar_info = candidate.get("AR")
-            if isinstance(ar_info, dict):
-                if ar_info.get("matched") and ar_info.get("name"):
-                    names.append(str(ar_info["name"]))
-                for n in (ar_info.get("matched_names") or []):
-                    if str(n) not in names:
-                        names.append(str(n))
-            if candidate.get("ar_name") and str(candidate["ar_name"]) not in names:
-                names.append(str(candidate["ar_name"]))
-            return names or [""]
-        if fld == "ar_effect":
-            effects: list[str] = []
-            ar_map = ar_data if isinstance(ar_data, dict) else {}
-            for ar_id in _candidate_str_values("ar"):
-                if not ar_id:
-                    continue
-                eff = (ar_map.get(ar_id) or {}).get("effect") or {}
-                if isinstance(eff, dict):
-                    for k in eff.keys():
-                        sk = str(k).strip().lower()
-                        if sk and sk not in effects:
-                            effects.append(sk)
-            return effects or [""]
-        if fld == "element":
-            ce = str(candidate.get("element") or "").strip().lower()
-            if ce == "god":
-                ce = "default"
-            return [ce]
-        return [""]
-
-    def p_or() -> bool:
+    def p_or() -> _FilterNode:
         nonlocal depth
         enter_depth()
         try:
-            left = p_and()
+            operands = [p_and()]
             while cur()[0] == "OR":
                 adv()
-                right = p_and()
-                left = left or right
-            return left
+                operands.append(p_and())
+            return operands[0] if len(operands) == 1 else _FilterOr(tuple(operands))
         finally:
             depth -= 1
 
-    def p_and() -> bool:
-        left = p_not()
+    def p_and() -> _FilterNode:
+        operands = [p_not()]
         while cur()[0] == "AND":
             adv()
-            right = p_not()
-            left = left and right
-        return left
+            operands.append(p_not())
+        return operands[0] if len(operands) == 1 else _FilterAnd(tuple(operands))
 
-    def p_not() -> bool:
+    def p_not() -> _FilterNode:
         nonlocal depth
         negations = 0
         try:
@@ -628,19 +616,19 @@ def eval_filter_expression(
                 adv()
                 enter_depth()
                 negations += 1
-            val = p_primary()
-            return (not val) if (negations & 1) else val
+            node = p_primary()
+            return _FilterNot(node) if (negations & 1) else node
         finally:
             depth -= negations
 
-    def p_primary() -> bool:
+    def p_primary() -> _FilterNode:
         if cur()[0] == "LPAREN":
             adv()
-            val = p_or()
+            node = p_or()
             if cur()[0] != "RPAREN":
                 raise ValueError("缺少右括号 ')'")
             adv()
-            return val
+            return node
         if cur()[0] != "IDENT":
             raise ValueError(f"期望字段名，遇到 {cur()[1]!r}")
         ident = adv()[1]
@@ -648,36 +636,135 @@ def eval_filter_expression(
 
         if low in _STR_EXPR_VARS:
             fld = _STR_EXPR_VARS[low]
+            if cur()[0] != "OP":
+                raise ValueError(f"字段 {ident} 缺少运算符")
             op = adv()[1]
+            if op not in ("~=", "!~", "==", "!="):
+                raise ValueError(f"文本字段 {ident} 不支持运算符 {op!r}")
+            if cur()[0] not in ("STRING", "IDENT"):
+                raise ValueError(f"字段 {ident} 缺少匹配值")
             pattern = adv()[1]
-            vals = _candidate_str_values(fld)
             if op in ("~=", "!~"):
-                rx = re.compile(pattern, re.IGNORECASE)
-                hit = any(bool(rx.search(v)) for v in vals if v)
-                return hit if op == "~=" else (not hit)
-            hit = any(v.lower() == pattern.lower() for v in vals if v)
-            return hit if op == "==" else (not hit)
+                try:
+                    rx = re.compile(pattern, re.IGNORECASE)
+                except re.error as exc:
+                    raise ValueError(f"无效正则表达式 {pattern!r}: {exc}") from exc
+                return _FilterStrRegex(field=fld, regex=rx, negate=(op == "!~"))
+            return _FilterStrEq(field=fld, value_lower=pattern.lower(), negate=(op == "!="))
 
         if low in _VAR_ALIASES:
             fld = _VAR_ALIASES[low]
-            if fld == "is_friend":
-                actual = 1.0 if candidate.get("is_friend") else 0.0
-                if cur()[0] != "OP":
-                    return actual >= 0.5
-            else:
-                actual = to_number(candidate.get(fld))
-                if actual == 0.0 and fld in ("ATK", "HP", "Level", "Skill"):
-                    actual = to_number(candidate.get("S" + fld))
+            if fld == "is_friend" and cur()[0] != "OP":
+                return _FilterFriendTruthy()
+            if cur()[0] != "OP":
+                raise ValueError(f"数值字段 {ident} 缺少比较符")
             op = adv()[1]
+            if op not in (">=", ">", "<=", "<", "==", "!="):
+                raise ValueError(f"数值字段 {ident} 不支持运算符 {op!r}")
+            if cur()[0] != "NUMBER":
+                raise ValueError(f"数值字段 {ident} 缺少数字")
             target = to_number(adv()[1])
-            return _compare_numeric(actual, op, target)
+            seed_field = ("S" + fld) if fld in ("ATK", "HP", "Level", "Skill") else None
+            return _FilterNumeric(
+                field=fld,
+                op=op,
+                target=target,
+                is_friend=(fld == "is_friend"),
+                seed_field=seed_field,
+            )
 
         raise ValueError(f"未知字段: {ident}")
 
-    res = p_or()
+    root = p_or()
     if cur()[0] != "EOF":
         raise ValueError(f"多余符号: {cur()[1]!r}")
-    return res
+    return root
+
+
+def _candidate_str_values(
+    fld: str,
+    candidate: dict[str, Any],
+    ar_data: dict[str, Any] | None,
+) -> list[str]:
+    if fld == "character":
+        cname = str(candidate.get("character_name") or "").strip().lower()
+        return [cname] if cname else [""]
+    if fld == "ar":
+        names: list[str] = []
+        ar_info = candidate.get("AR")
+        if isinstance(ar_info, dict):
+            if ar_info.get("matched") and ar_info.get("name"):
+                names.append(str(ar_info["name"]))
+            for n in (ar_info.get("matched_names") or []):
+                if str(n) not in names:
+                    names.append(str(n))
+        if candidate.get("ar_name") and str(candidate["ar_name"]) not in names:
+            names.append(str(candidate["ar_name"]))
+        return names or [""]
+    if fld == "ar_effect":
+        effects: list[str] = []
+        ar_map = ar_data if isinstance(ar_data, dict) else {}
+        for ar_id in _candidate_str_values("ar", candidate, ar_data):
+            if not ar_id:
+                continue
+            eff = (ar_map.get(ar_id) or {}).get("effect") or {}
+            if isinstance(eff, dict):
+                for k in eff.keys():
+                    sk = str(k).strip().lower()
+                    if sk and sk not in effects:
+                        effects.append(sk)
+        return effects or [""]
+    if fld == "element":
+        ce = str(candidate.get("element") or "").strip().lower()
+        if ce == "god":
+            ce = "default"
+        return [ce]
+    return [""]
+
+
+def _eval_filter_ast(
+    node: _FilterNode,
+    candidate: dict[str, Any],
+    ar_data: dict[str, Any] | None,
+) -> bool:
+    if isinstance(node, _FilterOr):
+        return any(_eval_filter_ast(op, candidate, ar_data) for op in node.operands)
+    if isinstance(node, _FilterAnd):
+        return all(_eval_filter_ast(op, candidate, ar_data) for op in node.operands)
+    if isinstance(node, _FilterNot):
+        return not _eval_filter_ast(node.operand, candidate, ar_data)
+    if isinstance(node, _FilterStrRegex):
+        vals = _candidate_str_values(node.field, candidate, ar_data)
+        hit = any(bool(node.regex.search(v)) for v in vals if v)
+        return (not hit) if node.negate else hit
+    if isinstance(node, _FilterStrEq):
+        vals = _candidate_str_values(node.field, candidate, ar_data)
+        hit = any(v.lower() == node.value_lower for v in vals if v)
+        return (not hit) if node.negate else hit
+    if isinstance(node, _FilterFriendTruthy):
+        return bool(candidate.get("is_friend"))
+    if isinstance(node, _FilterNumeric):
+        if node.is_friend:
+            actual = 1.0 if candidate.get("is_friend") else 0.0
+        else:
+            actual = to_number(candidate.get(node.field))
+            if actual == 0.0 and node.seed_field is not None:
+                actual = to_number(candidate.get(node.seed_field))
+        return _compare_numeric(actual, node.op, node.target)
+    raise ValueError(f"不支持的过滤节点: {type(node).__name__}")
+
+
+def eval_filter_expression(
+    expression: str,
+    candidate: dict[str, Any],
+    ar_data: dict[str, Any] | None = None,
+) -> bool:
+    """Safely evaluate a custom boolean/regex support filter expression against a candidate."""
+    expr = str(expression or "").strip()
+    if not expr:
+        return True
+    ast_root = _compile_filter_expr(expr)
+    return _eval_filter_ast(ast_root, candidate, ar_data)
 
 
 def normalize_support_rule(raw_support: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1341,6 +1428,10 @@ def select_best_by_rule(
     friend_mode = rule.get("friend_mode", "prefer_friend")
     fallback = rule.get("fallback", "highest_atk")
 
+    filter_roots: list[dict[str, Any]] | None = None
+    if not use_custom_expr and filters:
+        filter_roots = build_filter_tree(filters)
+
     evaluated: list[tuple[dict[str, Any], bool, int, float, int]] = []
     for cand in candidates:
         if friend_mode == "only_friend" and not cand.get("is_friend"):
@@ -1354,8 +1445,10 @@ def select_best_by_rule(
             except ValueError:
                 filters_ok = False
             passed_count = 1 if filters_ok else 0
+        elif filter_roots is not None:
+            filters_ok, passed_count = _eval_filter_block(filter_roots, cand, ar_data)
         else:
-            filters_ok, passed_count = evaluate_filter_tree(cand, filters, ar_data)
+            filters_ok, passed_count = True, 0
 
         matched = friend_ok and filters_ok
         sc = score_candidate(cand, rule)

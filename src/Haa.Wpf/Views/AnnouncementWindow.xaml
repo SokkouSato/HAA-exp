@@ -3,7 +3,7 @@
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
            xmlns:hc="https://handyorg.github.io/handycontrol"
            Title="公告"
-           Icon="pack://application:,,,/Assets/haa.ico"
+           Icon="pack://application:,,,/HAA;component/Assets/haa.ico"
            Width="740"
            Height="520"
            MinWidth="600"
@@ -17,7 +17,8 @@
            TextOptions.TextFormattingMode="Display"
            TextOptions.TextRenderingMode="ClearType"
            UseLayoutRounding="True"
-           SnapsToDevicePixels="True">
+           SnapsToDevicePixels="True"
+           PreviewKeyDown="OnWindowPreviewKeyDown">
     <Grid Background="{DynamicResource HaaSurfaceBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
@@ -52,6 +53,8 @@
                                 <ControlTemplate TargetType="ListBoxItem">
                                     <Border x:Name="ItemBd"
                                             Background="Transparent"
+                                            BorderBrush="Transparent"
+                                            BorderThickness="1.5"
                                             CornerRadius="4"
                                             Padding="10,8">
                                         <Grid>
@@ -80,6 +83,9 @@
                                             <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
                                             <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
                                             <Setter Property="FontWeight" Value="SemiBold" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="ItemBd" Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -110,10 +116,28 @@
             <!-- Right Reading Area with Bottom Scroll-Indicator Fade -->
             <Grid Grid.Column="2">
                 <ScrollViewer x:Name="ContentScrollViewer"
+                              Focusable="True"
+                              IsTabStop="True"
+                              AutomationProperties.Name="公告内容"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               ScrollChanged="OnContentScrollChanged"
                               Padding="24,18,24,24">
+                    <ScrollViewer.FocusVisualStyle>
+                        <Style>
+                            <Setter Property="Control.Template">
+                                <Setter.Value>
+                                    <ControlTemplate>
+                                        <Border BorderBrush="{DynamicResource HaaAccentBrush}"
+                                                BorderThickness="2"
+                                                CornerRadius="4"
+                                                Margin="2"
+                                                SnapsToDevicePixels="True" />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ScrollViewer.FocusVisualStyle>
                     <StackPanel x:Name="MarkdownHost" />
                 </ScrollViewer>
 
@@ -156,6 +180,7 @@
             <Button x:Name="ConfirmButton"
                     Grid.Column="1"
                     Content="确认"
+                    IsDefault="True"
                     IsEnabled="False"
                     Click="OnConfirmClick"
                     Style="{StaticResource HaaPrimaryButtonStyle}"
