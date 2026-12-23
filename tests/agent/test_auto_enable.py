@@ -24,13 +24,24 @@ ENTRY = "Global.AutoCombat.Enable"
 
 def enable_function(shared):
     # Exercise the production nested function, including task-result handling.
-    tree = ast.parse((ROOT / "src/agent/custom/action/auto_combat.py").read_text(encoding="utf-8"))
-    function = next(n for n in ast.walk(tree)
-                    if isinstance(n, ast.FunctionDef) and n.name == "auto_combat")
-    namespace = dict(info_share=shared, logger=Mock(),
-                     self=NS(toolbar_roi=[0, 0, 640, 66]),
-                     act_mgr=NS(task_succeeded=lambda r: r is not None and r.status.succeeded))
-    exec(compile(ast.Module(body=[function], type_ignores=[]), "auto-enable", "exec"), namespace)
+    tree = ast.parse(
+        (ROOT / "src/agent/custom/action/auto_combat.py").read_text(encoding="utf-8")
+    )
+    function = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name == "auto_combat"
+    )
+    namespace = dict(
+        info_share=shared,
+        logger=Mock(),
+        self=NS(toolbar_roi=[0, 0, 640, 66]),
+        act_mgr=NS(task_succeeded=lambda r: r is not None and r.status.succeeded),
+    )
+    exec(
+        compile(ast.Module(body=[function], type_ignores=[]), "auto-enable", "exec"),
+        namespace,
+    )
     return namespace
 
 
@@ -84,29 +95,47 @@ class EnableAction(CustomAction):
 
 class AutoEnableTests(unittest.TestCase):
     def replay(self, initial=1, hidden_frames=0, ignore_click=False):
-        source = json.loads((ROOT / "assets/resource/base/pipeline/combat/global_combat.json")
-                            .read_text(encoding="utf-8"))
+        source = json.loads(
+            (
+                ROOT / "assets/resource/base/pipeline/combat/global_combat.json"
+            ).read_text(encoding="utf-8")
+        )
         self.assertIn(ENTRY, source)
-        pipeline = {name: node for name, node in source.items()
-                    if name == ENTRY or name.startswith(ENTRY + ".")}
+        pipeline = {
+            name: node
+            for name, node in source.items()
+            if name == ENTRY or name.startswith(ENTRY + ".")
+        }
         for node in pipeline.values():
             # Keep routing and Click intact; replace only OCR and scale waits.
             recognition = node.get("recognition", {})
             if recognition.get("type") == "OCR":
-                node["recognition"] = {"type": "Custom", "param": {
-                    "custom_recognition": "AutoScreen",
-                    "custom_recognition_param": recognition["param"]["expected"],
-                }}
-            node.update(timeout=max(1, node.get("timeout", 20000) // 100),
-                        rate_limit=5, pre_delay=0, post_delay=0)
-        pipeline["Replay"] = {"pre_delay": 0, "post_delay": 0, "action": {
-            "type": "Custom", "param": {"custom_action": "EnableAction"}}}
+                node["recognition"] = {
+                    "type": "Custom",
+                    "param": {
+                        "custom_recognition": "AutoScreen",
+                        "custom_recognition_param": recognition["param"]["expected"],
+                    },
+                }
+            node.update(
+                timeout=max(1, node.get("timeout", 20000) // 100),
+                rate_limit=5,
+                pre_delay=0,
+                post_delay=0,
+            )
+        pipeline["Replay"] = {
+            "pre_delay": 0,
+            "post_delay": 0,
+            "action": {"type": "Custom", "param": {"custom_action": "EnableAction"}},
+        }
         shared = NS(auto_combat_mode=False)
         controller = AutoController(initial, hidden_frames, ignore_click)
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
-            (bundle / "pipeline/test.json").write_text(json.dumps(pipeline), encoding="utf-8")
+            (bundle / "pipeline/test.json").write_text(
+                json.dumps(pipeline), encoding="utf-8"
+            )
             resource = Resource()
             resource.register_custom_recognition("AutoScreen", AutoScreen())
             resource.register_custom_action("EnableAction", EnableAction(shared))

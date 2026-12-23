@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import sys
 from PIL import Image
 
 
@@ -70,7 +69,9 @@ def optimize_directory(target_dir: Path, workers: int = 8) -> tuple[int, int, in
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Optimize HAA PNG assets losslessly.")
-    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument(
+        "--repo-root", type=Path, default=Path(__file__).resolve().parents[1]
+    )
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args(argv)
 
@@ -78,7 +79,9 @@ def main(argv: list[str] | None = None) -> int:
     icon_path = assets_dir / "icon.png"
     if icon_path.is_file():
         b, a = optimize_icon(icon_path)
-        print(f"icon.png: {b/1024:.1f} KB -> {a/1024:.1f} KB (saved {(b-a)/1024:.1f} KB)")
+        print(
+            f"icon.png: {b / 1024:.1f} KB -> {a / 1024:.1f} KB (saved {(b - a) / 1024:.1f} KB)"
+        )
 
     for sub in ("ar", "character"):
         target = assets_dir / "resource" / "base" / "image" / sub
@@ -87,8 +90,8 @@ def main(argv: list[str] | None = None) -> int:
         count, changed, b, a = optimize_directory(target, workers=args.workers)
         print(
             f"{sub:10s}: {count:4d} PNGs ({changed} shrunk), "
-            f"{b/(1024*1024):.2f} MB -> {a/(1024*1024):.2f} MB "
-            f"(saved {(b-a)/(1024*1024):.2f} MB)"
+            f"{b / (1024 * 1024):.2f} MB -> {a / (1024 * 1024):.2f} MB "
+            f"(saved {(b - a) / (1024 * 1024):.2f} MB)"
         )
     return 0
 

@@ -100,7 +100,9 @@ class TelemetryTimingTests(unittest.TestCase):
         self.assertEqual(timings[3].run_id, "explicit-99")
         self.assertEqual(timings[3].stage, "ocr")
 
-        pattern = re.compile(r"^\[Telemetry\] runId=\S+ stage=(screenshot|ocr) durationMs=\d+\.\d{2} ok=(true|false)( detail=\S+)?$")
+        pattern = re.compile(
+            r"^\[Telemetry\] runId=\S+ stage=(screenshot|ocr) durationMs=\d+\.\d{2} ok=(true|false)( detail=\S+)?$"
+        )
         for rec in timings:
             self.assertRegex(rec.format_line(), pattern)
 
@@ -129,7 +131,9 @@ class TelemetryTimingTests(unittest.TestCase):
     def test_ring_buffer_is_strictly_bounded(self) -> None:
         total = MAX_STAGE_TIMINGS + 80
         for i in range(total):
-            record_stage_timing("ocr", time.perf_counter(), True, run_id=f"r{i}", detail=f"i={i}")
+            record_stage_timing(
+                "ocr", time.perf_counter(), True, run_id=f"r{i}", detail=f"i={i}"
+            )
         timings = get_recent_stage_timings()
         self.assertEqual(len(timings), MAX_STAGE_TIMINGS)
         self.assertEqual(timings[0].run_id, "r80")

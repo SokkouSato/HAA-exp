@@ -2,10 +2,17 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
 from pathlib import Path
-import json
 import re
-import time
-from utils import logger, timeout_mgr, data_io, act_mgr, match_mgr, proj_path, info_share, ActionContext
+from utils import (
+    logger,
+    timeout_mgr,
+    data_io,
+    act_mgr,
+    match_mgr,
+    proj_path,
+    info_share,
+    ActionContext,
+)
 
 try:
     import numpy as np
@@ -27,6 +34,7 @@ try:
 except (ImportError, ModuleNotFoundError):
     resource_repo = None
 
+
 @AgentServer.custom_action("Formation")
 class Formation(CustomAction):
     CHARACTER_GRID_ROI = [20, 110, 1020, 580]
@@ -35,10 +43,18 @@ class Formation(CustomAction):
     def __init__(self):
         super().__init__()
         self.DATA_PATH = proj_path.AUTO_COMBAT_DIR
-        self.CHAR_DATA = (resource_repo.get_char_data() if resource_repo else None) or data_io.read_data(proj_path.CHAR_FILE)
-        self.CHAR_LOWSTAR_DATA = (resource_repo.get_char_lowstar_data() if resource_repo else None) or data_io.read_data(proj_path.CHAR_LOWSTAR_FILE)
-        self.AR_DATA = (resource_repo.get_ar_data() if resource_repo else None) or data_io.read_data(proj_path.AR_FILE)
-        self.UI_DATA = (resource_repo.get_ui_data() if resource_repo else None) or data_io.read_data(proj_path.UI_FILE)
+        self.CHAR_DATA = (
+            resource_repo.get_char_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.CHAR_FILE)
+        self.CHAR_LOWSTAR_DATA = (
+            resource_repo.get_char_lowstar_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.CHAR_LOWSTAR_FILE)
+        self.AR_DATA = (
+            resource_repo.get_ar_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.AR_FILE)
+        self.UI_DATA = (
+            resource_repo.get_ui_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.UI_FILE)
         self.TITLE_ROI = [20, 95, 1035, 55]
         # 解散队伍位于左上角返回按钮右侧，右侧相邻按钮为队伍选择。
         self.DISBAND_ROI = [170, 0, 135, 90]
@@ -55,7 +71,9 @@ class Formation(CustomAction):
         resolver = getattr(info_share, "session_for", None)
         return resolver(context) if callable(resolver) else info_share
 
-    def _detect_lang_once(self, context: Context, roi: list[int], ignore: list | None = None) -> str:
+    def _detect_lang_once(
+        self, context: Context, roi: list[int], ignore: list | None = None
+    ) -> str:
         session = self._session(context)
         cached = getattr(session, "current_lang", "")
         if cached in ("jp", "cn", "tw", "en"):
@@ -85,7 +103,9 @@ class Formation(CustomAction):
                 "UtilsClick",
                 auto_mode.best_result.box,
                 pipeline_override={
-                    "UtilsClick": {"action": {"param": {"target": auto_mode.best_result.box}}}
+                    "UtilsClick": {
+                        "action": {"param": {"target": auto_mode.best_result.box}}
+                    }
                 },
             )
         else:
@@ -140,7 +160,11 @@ class Formation(CustomAction):
     @staticmethod
     def _normalize_title_boxes(raw_results: list, min_slots: int = 0) -> list:
         """按横坐标排序并合并同一槽位被拆碎的 OCR 文本框；若尾部 SUB 标题因对比度漏检则按槽距补齐。"""
-        items = [r for r in (raw_results or []) if getattr(r, "box", None) and len(r.box) == 4]
+        items = [
+            r
+            for r in (raw_results or [])
+            if getattr(r, "box", None) and len(r.box) == 4
+        ]
         items.sort(key=lambda x: x.box[0])
         deduped = []
         for item in items:
@@ -149,11 +173,15 @@ class Formation(CustomAction):
                 continue
             prev = deduped[-1]
             if abs(item.box[0] - prev.box[0]) < 80:
-                prev_is_sup = match_mgr.fuzzy_match(getattr(prev, "text", ""), "SUPPORT")
+                prev_is_sup = match_mgr.fuzzy_match(
+                    getattr(prev, "text", ""), "SUPPORT"
+                )
                 cur_is_sup = match_mgr.fuzzy_match(getattr(item, "text", ""), "SUPPORT")
                 if cur_is_sup and not prev_is_sup:
                     deduped[-1] = item
-                elif not prev_is_sup and getattr(item, "score", 0) > getattr(prev, "score", 0):
+                elif not prev_is_sup and getattr(item, "score", 0) > getattr(
+                    prev, "score", 0
+                ):
                     deduped[-1] = item
             else:
                 deduped.append(item)
@@ -167,6 +195,7 @@ class Formation(CustomAction):
             ]
             step = int(round(sum(gaps) / len(gaps))) if gaps else 172
             from types import SimpleNamespace
+
             while len(deduped) < target_slots:
                 last_box = deduped[-1].box
                 next_x = last_box[0] + step
@@ -240,7 +269,9 @@ class Formation(CustomAction):
         role_items = [
             (key, value)
             for key, value in team_data.items()
-            if key != "community" and str(key).upper() != "SUPPORT" and isinstance(value, dict)
+            if key != "community"
+            and str(key).upper() != "SUPPORT"
+            and isinstance(value, dict)
         ]
         if not role_items:
             return errors
@@ -352,7 +383,9 @@ class Formation(CustomAction):
     def _extract_cost_text_crops(roi_bgr):
         """Extract vertical text bands (bottom-first) from TEAM_COST_ROI via pure NumPy."""
         sub = roi_bgr[::3, ::3].reshape(-1, 3)
-        bg = np.partition(sub, sub.shape[0] // 2, axis=0)[sub.shape[0] // 2].astype(np.int16)
+        bg = np.partition(sub, sub.shape[0] // 2, axis=0)[sub.shape[0] // 2].astype(
+            np.int16
+        )
         fg = np.max(np.abs(roi_bgr.astype(np.int16) - bg), axis=2)
         row_ink = fg.max(axis=1)
         peak = int(row_ink.max()) if row_ink.size else 0
@@ -412,7 +445,9 @@ class Formation(CustomAction):
                 if cost is not None and cost[1] > 0:
                     return cost
             if len(crops) > 1:
-                results = engine.recognize_batch_bgr(crops[1:], width=96, digit_only=False)
+                results = engine.recognize_batch_bgr(
+                    crops[1:], width=96, digit_only=False
+                )
                 for text, conf in results:
                     if conf is None or float(conf) < min_conf:
                         continue
@@ -420,7 +455,9 @@ class Formation(CustomAction):
                     if cost is not None and cost[1] > 0:
                         return cost
         except Exception as exc:
-            logger.debug(f"Formation TOTAL COST Tiny DLL 直读失败，回退 UtilsOCR: {exc}")
+            logger.debug(
+                f"Formation TOTAL COST Tiny DLL 直读失败，回退 UtilsOCR: {exc}"
+            )
         return None
 
     def _read_team_cost(self, context, retries=3):
@@ -555,9 +592,7 @@ class Formation(CustomAction):
 
         fallback = f"fight/community/community_{community}.png"
         if self._template_path_exists(fallback):
-            logger.warning(
-                f"未找到工会索引 {community}，使用标准模板路径: {fallback}"
-            )
+            logger.warning(f"未找到工会索引 {community}，使用标准模板路径: {fallback}")
             return fallback
         return ""
 
@@ -566,11 +601,18 @@ class Formation(CustomAction):
         if not community_path:
             return False
         entered = context.run_task(
-            "UtilsFeatureMatch", pipeline_override={"UtilsFeatureMatch": {
-                "recognition": {"param": {"roi": [1086, 87, 189, 400],
-                                             "template": "fight/community/community_empty.png"}},
-                "action": {"type": "Click"}
-            }},
+            "UtilsFeatureMatch",
+            pipeline_override={
+                "UtilsFeatureMatch": {
+                    "recognition": {
+                        "param": {
+                            "roi": [1086, 87, 189, 400],
+                            "template": "fight/community/community_empty.png",
+                        }
+                    },
+                    "action": {"type": "Click"},
+                }
+            },
         )
         if not act_mgr.task_succeeded(entered):
             logger.error("无法进入工会选择界面")
@@ -583,32 +625,55 @@ class Formation(CustomAction):
                 if context.tasker.stopping:
                     return False
                 selected = context.run_task(
-                    "UtilsFeatureMatch", pipeline_override={"UtilsFeatureMatch": {
-                        "recognition": {"param": {"template": str(community_path)}},
-                        "action": {"type": "Click"}, "timeout": timeout
-                    }},
+                    "UtilsFeatureMatch",
+                    pipeline_override={
+                        "UtilsFeatureMatch": {
+                            "recognition": {"param": {"template": str(community_path)}},
+                            "action": {"type": "Click"},
+                            "timeout": timeout,
+                        }
+                    },
                 )
                 if act_mgr.task_succeeded(selected):
                     language = self._detect_lang_once(context, [199, 23, 540, 51])
-                    marker = {"jp": "設定", "cn": "设定", "tw": "設定", "en": "Activate"}.get(language)
+                    marker = {
+                        "jp": "設定",
+                        "cn": "设定",
+                        "tw": "設定",
+                        "en": "Activate",
+                    }.get(language)
                     if marker is None:
                         logger.error(f"无法识别工会界面语言: {language}")
                         return False
                     confirmed = context.run_task(
-                        "UtilsOCR", pipeline_override={"UtilsOCR": {
-                            "recognition": {"param": {"roi": [403, 624, 348, 96], "expected": marker}},
-                            "action": {"type": "Click"}
-                        }},
+                        "UtilsOCR",
+                        pipeline_override={
+                            "UtilsOCR": {
+                                "recognition": {
+                                    "param": {
+                                        "roi": [403, 624, 348, 96],
+                                        "expected": marker,
+                                    }
+                                },
+                                "action": {"type": "Click"},
+                            }
+                        },
                     )
                     if not act_mgr.task_succeeded(confirmed):
                         logger.error(f"确认工会失败: {community_name}")
                         return False
                     return True
                 swiped = context.run_action(
-                    "UtilsSwipe", box=[961, 100, 88, 540],
-                    pipeline_override={"UtilsSwipe": {"action": {
-                        "type": "Swipe", "param": {"begin": begin, "end": end}
-                    }}},
+                    "UtilsSwipe",
+                    box=[961, 100, 88, 540],
+                    pipeline_override={
+                        "UtilsSwipe": {
+                            "action": {
+                                "type": "Swipe",
+                                "param": {"begin": begin, "end": end},
+                            }
+                        }
+                    },
                 )
                 if swiped is None or not swiped.success:
                     logger.error(f"滑动工会列表失败: {community_name}")
@@ -678,14 +743,24 @@ class Formation(CustomAction):
                 }
             },
         )
-        items = (getattr(res, "all_results", None) or getattr(res, "filtered_results", None) or []) if res else []
+        items = (
+            (
+                getattr(res, "all_results", None)
+                or getattr(res, "filtered_results", None)
+                or []
+            )
+            if res
+            else []
+        )
         for item in items:
             txt = str(getattr(item, "text", "") or "").strip().upper()
             if any(tok in txt for tok in ("LEADER", "SUPPORT", "MEMBER", "SUB")):
                 return True
         return False
 
-    def _detect_loading_or_support_screen(self, context: Context, current_image) -> tuple[bool, bool]:
+    def _detect_loading_or_support_screen(
+        self, context: Context, current_image
+    ) -> tuple[bool, bool]:
         """判断当前画面是否仍在 LOADING 或仍停留在助战选择列表。"""
         loading_res = context.run_recognition(
             "UtilsOCR",
@@ -744,9 +819,13 @@ class Formation(CustomAction):
             context.tasker.controller.post_screencap().wait()
             current_image = context.tasker.controller.cached_image
 
-            is_loading, is_support = self._detect_loading_or_support_screen(context, current_image)
+            is_loading, is_support = self._detect_loading_or_support_screen(
+                context, current_image
+            )
             if is_loading:
-                logger.debug(f"进入编队界面加载中，等待完成... ({probe_idx + 1}/{max_probes})")
+                logger.debug(
+                    f"进入编队界面加载中，等待完成... ({probe_idx + 1}/{max_probes})"
+                )
                 if not ActionContext.sleep_probe(context, probe_idx):
                     return False, None
                 pre_cost = self._read_team_cost(context, retries=1)
@@ -760,7 +839,9 @@ class Formation(CustomAction):
             if is_support:
                 support_seen += 1
                 if support_seen >= 2:
-                    logger.error("尚未进入编队界面（当前仍停留在助战选择界面），已中止编队")
+                    logger.error(
+                        "尚未进入编队界面（当前仍停留在助战选择界面），已中止编队"
+                    )
                     return False, None
                 if not ActionContext.sleep_probe(context, probe_idx, schedule=(0.35,)):
                     return False, None
@@ -770,7 +851,9 @@ class Formation(CustomAction):
                 continue
 
             if probe_idx + 1 < max_probes:
-                if not ActionContext.sleep_probe(context, probe_idx, schedule=(0.3, 0.4, 0.5)):
+                if not ActionContext.sleep_probe(
+                    context, probe_idx, schedule=(0.3, 0.4, 0.5)
+                ):
                     return False, None
                 pre_cost = self._read_team_cost(context, retries=1)
                 if pre_cost is not None:
@@ -785,7 +868,7 @@ class Formation(CustomAction):
         argv: CustomAction.RunArg,
     ) -> bool:
         ar_list = []
-        click_box = [0,0,120,120]
+        click_box = [0, 0, 120, 120]
         context.tasker.controller.post_screencap().wait()
         current_image = context.tasker.controller.cached_image
         param = self._normalize_param(argv.custom_action_param)
@@ -808,8 +891,12 @@ class Formation(CustomAction):
             return True
 
         own_roles = [
-            key for key, value in team_data.items()
-            if key != "community" and str(key).upper() != "SUPPORT" and isinstance(value, dict) and value.get("name")
+            key
+            for key, value in team_data.items()
+            if key != "community"
+            and str(key).upper() != "SUPPORT"
+            and isinstance(value, dict)
+            and value.get("name")
         ]
         if not own_roles:
             logger.info("配队未指定自有角色（仅含助战规则），保留当前队伍")
@@ -846,7 +933,9 @@ class Formation(CustomAction):
         # 若当前队伍已为空（TOTAL COST 为 0，助战不占消耗），无需点击可能置灰/无弹窗的解散按钮
         initial_team_cost = None
         if pre_cost is not None and pre_cost[0] == 0:
-            logger.info(f"当前队伍为空 ({pre_cost[0]}/{pre_cost[1]})，无需解散，直接开始新编组...")
+            logger.info(
+                f"当前队伍为空 ({pre_cost[0]}/{pre_cost[1]})，无需解散，直接开始新编组..."
+            )
             initial_team_cost = pre_cost
         else:
             # 清除可能存在的旧数据
@@ -856,17 +945,12 @@ class Formation(CustomAction):
                 pipeline_override={
                     "UtilsOCR": {
                         "recognition": {
-                            "param": {
-                                "roi": self.DISBAND_ROI,
-                                "expected": markers[0]
-                            }
+                            "param": {"roi": self.DISBAND_ROI, "expected": markers[0]}
                         },
-                        "action": {
-                            "type": "Click"
-                        },
+                        "action": {"type": "Click"},
                         "timeout": 5000,
                     }
-                }
+                },
             )
             if not act_mgr.task_succeeded(disband_result):
                 recheck_cost = self._read_team_cost(context, retries=1)
@@ -887,15 +971,13 @@ class Formation(CustomAction):
                             "recognition": {
                                 "param": {
                                     "roi": [261, 401, 748, 218],
-                                    "expected": markers[1]
+                                    "expected": markers[1],
                                 }
                             },
-                            "action": {
-                                "type": "Click"
-                            },
+                            "action": {"type": "Click"},
                             "timeout": 8000,
                         }
-                    }
+                    },
                 )
                 if not act_mgr.task_succeeded(disband_result):
                     recheck_cost = self._read_team_cost(context, retries=1)
@@ -916,15 +998,13 @@ class Formation(CustomAction):
                                 "recognition": {
                                     "param": {
                                         "roi": [261, 401, 748, 218],
-                                        "expected": markers[2]
+                                        "expected": markers[2],
                                     }
                                 },
-                                "action": {
-                                    "type": "Click"
-                                },
+                                "action": {"type": "Click"},
                                 "timeout": 8000,
                             }
-                        }
+                        },
                     )
                     if not act_mgr.task_succeeded(disband_result):
                         logger.error("解散旧队伍失败：未找到完成确认按钮")
@@ -951,14 +1031,9 @@ class Formation(CustomAction):
             current_image,
             pipeline_override={
                 "UtilsOCR": {
-                    "recognition": {
-                        "param": {
-                            "threshold": 0.75,
-                            "roi": self.TITLE_ROI
-                        }
-                    }
+                    "recognition": {"param": {"threshold": 0.75, "roi": self.TITLE_ROI}}
                 }
-            }
+            },
         )
         if raw_title is None:
             logger.error("无法识别编队槽位标题，未继续编队")
@@ -1021,6 +1096,7 @@ class Formation(CustomAction):
             total_slots: int,
         ) -> dict[int, tuple[int, str]]:
             """返回 {当前屏幕槽位 current_pos: (最终逻辑槽位 final_pos, role_key)}，确保空前排不会把替补位前移。"""
+
             def _runtime_pos_to_final_pos(pos: int) -> int:
                 if not support_source or support_source == support_target:
                     return pos
@@ -1072,9 +1148,7 @@ class Formation(CustomAction):
         )
 
         expected_combat_roles = sum(
-            1
-            for k, v in target_role_map.items()
-            if v != "SUPPORT"
+            1 for k, v in target_role_map.items() if v != "SUPPORT"
         )
         if len(combat_role_plan) != expected_combat_roles:
             logger.error(
@@ -1084,7 +1158,9 @@ class Formation(CustomAction):
             timeout_mgr.stop_monitoring(argv.node_name)
             return False
 
-        logger.info(f"助战来源位置={support_source_pos}, 助战目标位置={support_target_pos}")
+        logger.info(
+            f"助战来源位置={support_source_pos}, 助战目标位置={support_target_pos}"
+        )
         logger.info(f"战斗角色槽位计划={combat_role_plan}")
 
         # 按各槽位精确坐标填入角色（包含前排 #1~#4 与替补位 #5~#6）
@@ -1108,7 +1184,11 @@ class Formation(CustomAction):
 
             final_slot_pos, role_key = planned
             slot_label = self._format_slot_label(final_slot_pos)
-            current_char = team_data.get("LEADER") if role_key == "LEADER" else team_data.get(role_key, None)
+            current_char = (
+                team_data.get("LEADER")
+                if role_key == "LEADER"
+                else team_data.get(role_key, None)
+            )
             if not current_char:
                 logger.info(f"{slot_label} 的角色 {role_key} 缺少队伍数据，跳过")
                 continue
@@ -1117,19 +1197,13 @@ class Formation(CustomAction):
             logger.info(f"正在配置 {slot_label}: {char_display} ({current_char})")
             click_box[0] = title.box[0] - 35
             click_box[1] = title.box[1] + 105
-            click_res = context.run_action(
-                    "UtilsClick",
-                    click_box,
-                    pipeline_override={
-                        "UtilsClick": {
-                            "action": {
-                                "param": {
-                                    "target": click_box
-                                }
-                            }
-                        }
-                    }
-                )
+            context.run_action(
+                "UtilsClick",
+                click_box,
+                pipeline_override={
+                    "UtilsClick": {"action": {"param": {"target": click_box}}}
+                },
+            )
             current_char_name = current_char.get("name", "")
             current_char_ar = current_char.get("AR", None)
             current_char_id = self._normalize_character_id(current_char.get("id"))
@@ -1180,7 +1254,9 @@ class Formation(CustomAction):
                         }
                     },
                 )
-                choose_results = list(getattr(choose_finish, "filtered_results", []) or [])
+                choose_results = list(
+                    getattr(choose_finish, "filtered_results", []) or []
+                )
                 if len(choose_results) == 1:
                     cand_box = choose_results[0].box
                     if (
@@ -1188,7 +1264,12 @@ class Formation(CustomAction):
                         and len(cand_box) >= 4
                         and cand_box[2] >= 20
                         and cand_box[3] >= 20
-                        and not (cand_box[0] == 0 and cand_box[1] == 0 and cand_box[2] == 1 and cand_box[3] == 1)
+                        and not (
+                            cand_box[0] == 0
+                            and cand_box[1] == 0
+                            and cand_box[2] == 1
+                            and cand_box[3] == 1
+                        )
                     ):
                         target_box = cand_box
                         break
@@ -1224,14 +1305,8 @@ class Formation(CustomAction):
                 "UtilsClick",
                 target_box,
                 pipeline_override={
-                    "UtilsClick": {
-                        "action": {
-                            "param": {
-                                "target": target_box
-                            }
-                        }
-                    }
-                }
+                    "UtilsClick": {"action": {"param": {"target": target_box}}}
+                },
             )
 
             updated_team_cost = self._read_team_cost(context)
@@ -1271,14 +1346,9 @@ class Formation(CustomAction):
             current_image,
             pipeline_override={
                 "UtilsOCR": {
-                    "recognition": {
-                        "param": {
-                            "threshold": 0.75,
-                            "roi": self.TITLE_ROI
-                        }
-                    }
+                    "recognition": {"param": {"threshold": 0.75, "roi": self.TITLE_ROI}}
                 }
-            }
+            },
         )
         support_results = self._normalize_title_boxes(
             getattr(support_title, "filtered_results", []) or [],
@@ -1321,11 +1391,11 @@ class Formation(CustomAction):
                             "type": "Swipe",
                             "param": {
                                 "begin": support_source_box,
-                                "end": support_target_box
-                            }
+                                "end": support_target_box,
+                            },
                         }
                     }
-                }
+                },
             )
 
         team_community = team_data.get("community")
@@ -1341,7 +1411,9 @@ class Formation(CustomAction):
         logger.success(f"队伍编成完成（{param}）")
         return True
 
-    def _select_ar_cards(self, context: Context, ar_list: list[tuple[int, str | None]]) -> bool:
+    def _select_ar_cards(
+        self, context: Context, ar_list: list[tuple[int, str | None]]
+    ) -> bool:
         context.tasker.controller.post_screencap().wait()
         current_image = context.tasker.controller.cached_image
         ar_select = context.run_recognition(
@@ -1397,7 +1469,9 @@ class Formation(CustomAction):
                     "UtilsClick": {"action": {"param": {"target": pos.box}}}
                 },
             )
-            if not act_mgr.choose_filter(context, rarity=current_ar_rarity, AR_mode=True):
+            if not act_mgr.choose_filter(
+                context, rarity=current_ar_rarity, AR_mode=True
+            ):
                 logger.error(f"编队失败：筛选 AR 卡「{ar}」失败")
                 return False
             while True:
@@ -1439,12 +1513,16 @@ class Formation(CustomAction):
                         },
                     )
                     if break_time >= 20:
-                        logger.warning(f"未找到 AR 卡「{ar}」，请确认账号已拥有该 AR 卡，已跳过装备")
+                        logger.warning(
+                            f"未找到 AR 卡「{ar}」，请确认账号已拥有该 AR 卡，已跳过装备"
+                        )
                         context.run_action(
                             "UtilsClick",
                             [30, 30, 40, 40],
                             pipeline_override={
-                                "UtilsClick": {"action": {"param": {"target": [30, 30, 40, 40]}}}
+                                "UtilsClick": {
+                                    "action": {"param": {"target": [30, 30, 40, 40]}}
+                                }
                             },
                         )
                         break
@@ -1455,7 +1533,9 @@ class Formation(CustomAction):
                             choose_ar.best_result.box,
                             pipeline_override={
                                 "UtilsClick": {
-                                    "action": {"param": {"target": choose_ar.best_result.box}}
+                                    "action": {
+                                        "param": {"target": choose_ar.best_result.box}
+                                    }
                                 }
                             },
                         )

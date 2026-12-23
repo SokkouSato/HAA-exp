@@ -1,11 +1,20 @@
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
-from utils import logger, timeout_mgr, data_io, act_mgr, match_mgr, proj_path, info_share, ActionContext
+from utils import (
+    logger,
+    timeout_mgr,
+    data_io,
+    act_mgr,
+    proj_path,
+    info_share,
+    ActionContext,
+)
 import random
 import time
 
 # TODO: 修复无法识别skill的问题
+
 
 @AgentServer.custom_action("AutoCombat")
 class AutoCombat(CustomAction):
@@ -23,7 +32,7 @@ class AutoCombat(CustomAction):
         self._menu_visible_ticks = 0
         self._active_defeat_check_interval = 0
         self.UNIT_LENGTH = 110
-        
+
     def _move_data(self, action_list, start_pos=None):
         if start_pos is None:
             start_pos = [0, 0]
@@ -43,14 +52,20 @@ class AutoCombat(CustomAction):
             if action == "S":
                 a = random.randint(-30, 30)
                 b = random.randint(-30, 30)
-                while (a ** 2 + b ** 2) < 1250 or (a ** 2 + b ** 2) > 1300 or abs(a) - abs(b) > 10:
+                while (
+                    (a**2 + b**2) < 1250 or (a**2 + b**2) > 1300 or abs(a) - abs(b) > 10
+                ):
                     a = random.randint(-30, 30)
                     b = random.randint(-30, 30)
                 current_pos = [
                     current_pos[0] + a,
                     current_pos[1] + b,
                 ]
-            end_points.append([current_pos[0] - 8, current_pos[1] - 8, 15, 15] if action != "S" else [current_pos[0], current_pos[1]])
+            end_points.append(
+                [current_pos[0] - 8, current_pos[1] - 8, 15, 15]
+                if action != "S"
+                else [current_pos[0], current_pos[1]]
+            )
 
         return end_points
 
@@ -99,7 +114,7 @@ class AutoCombat(CustomAction):
                     "UtilsTemplateMatch": {
                         "recognition": {
                             "param": {
-                                "roi": [647,373,583,342],
+                                "roi": [647, 373, 583, 342],
                                 "threshold": 0.8,
                                 "template": "fight/L.png",
                             }
@@ -212,7 +227,9 @@ class AutoCombat(CustomAction):
             current_image,
             pipeline_override={
                 "UtilsOCR": {
-                    "recognition": {"param": {"roi": self.toolbar_roi, "expected": ["^MENU$"]}}
+                    "recognition": {
+                        "param": {"roi": self.toolbar_roi, "expected": ["^MENU$"]}
+                    }
                 }
             },
         )
@@ -262,12 +279,16 @@ class AutoCombat(CustomAction):
         if best_defeat and getattr(best_defeat, "text", None):
             self.if_failed = True
             self._defeat_detected = True
-            self.failure_reason = f"关卡战斗失败（检测到: {best_defeat.text}），终止自动战斗"
+            self.failure_reason = (
+                f"关卡战斗失败（检测到: {best_defeat.text}），终止自动战斗"
+            )
             logger.error(self.failure_reason)
             return True
         return False
 
-    def _detect_defeat_or_exit(self, context, current_image, *, menu_absent: bool = False) -> bool:
+    def _detect_defeat_or_exit(
+        self, context, current_image, *, menu_absent: bool = False
+    ) -> bool:
         """检测战斗失败（GAME OVER/败北/复活弹窗）或已手动退出至非战斗界面。"""
         if self._detect_defeat(context, current_image):
             return True
@@ -285,7 +306,11 @@ class AutoCombat(CustomAction):
                     "recognition": {
                         "param": {
                             "roi": [120, 120, 1040, 520],
-                            "expected": ["回任务画面", "返回任务画面", "クエスト一覧へ"],
+                            "expected": [
+                                "回任务画面",
+                                "返回任务画面",
+                                "クエスト一覧へ",
+                            ],
                         }
                     }
                 }
@@ -293,7 +318,9 @@ class AutoCombat(CustomAction):
         )
         if quest_return_res and getattr(quest_return_res, "best_result", None):
             self.if_failed = True
-            self.failure_reason = "检测到已退出战斗（回任务画面），终止自动战斗并禁止重进循环"
+            self.failure_reason = (
+                "检测到已退出战斗（回任务画面），终止自动战斗并禁止重进循环"
+            )
             logger.error(self.failure_reason)
             return True
 
@@ -315,7 +342,9 @@ class AutoCombat(CustomAction):
             self._exit_confirm_hits += 1
             if self._exit_confirm_hits >= 2:
                 self.if_failed = True
-                self.failure_reason = "检测到已手动退出战斗并返回选关界面，停止自动战斗与重进"
+                self.failure_reason = (
+                    "检测到已手动退出战斗并返回选关界面，停止自动战斗与重进"
+                )
                 logger.error(self.failure_reason)
                 return True
         else:
@@ -381,7 +410,9 @@ class AutoCombat(CustomAction):
                     }
                 },
             )
-            best_retreat = getattr(retreat_res, "best_result", None) if retreat_res else None
+            best_retreat = (
+                getattr(retreat_res, "best_result", None) if retreat_res else None
+            )
             if best_retreat and getattr(best_retreat, "box", None):
                 txt = str(getattr(best_retreat, "text", "") or "")
                 if not any(k in txt for k in revive_keywords):
@@ -432,7 +463,9 @@ class AutoCombat(CustomAction):
                     }
                 },
             )
-            has_revive_prompt = bool(revive_check and getattr(revive_check, "best_result", None))
+            has_revive_prompt = bool(
+                revive_check and getattr(revive_check, "best_result", None)
+            )
 
             exit_expected = [
                 "回任务画面",
@@ -452,7 +485,9 @@ class AutoCombat(CustomAction):
             ]
             if not has_revive_prompt and retreated:
                 # 仅在确认已不在转光石复活弹窗后，才允许点击撤退二次确认按钮
-                exit_expected.extend(["^确定$", "^確定$", "^是$", "^はい$", "^YES$", "^OK$"])
+                exit_expected.extend(
+                    ["^确定$", "^確定$", "^是$", "^はい$", "^YES$", "^OK$"]
+                )
 
             exit_res = context.run_recognition(
                 "UtilsOCR",
@@ -501,7 +536,8 @@ class AutoCombat(CustomAction):
                     return True
                 if (
                     self._active_defeat_check_interval > 0
-                    and self._menu_visible_ticks % self._active_defeat_check_interval == 0
+                    and self._menu_visible_ticks % self._active_defeat_check_interval
+                    == 0
                 ):
                     if self._detect_defeat(context, current_image):
                         return True
@@ -520,9 +556,14 @@ class AutoCombat(CustomAction):
                     "UtilsOCR": {
                         "recognition": {
                             "param": {
-                                "roi": [424,635,426,61],
-                                "expected": ["TOUCHSCREEN", "TOUCH", "SCREEN", "TOUCH SCREEN"],
-                                "order_by": "Expected"
+                                "roi": [424, 635, 426, 61],
+                                "expected": [
+                                    "TOUCHSCREEN",
+                                    "TOUCH",
+                                    "SCREEN",
+                                    "TOUCH SCREEN",
+                                ],
+                                "order_by": "Expected",
                             }
                         }
                     }
@@ -555,7 +596,9 @@ class AutoCombat(CustomAction):
                 return True
 
             if complete_res.best_result:
-                logger.info(f"检测到战斗结束文本: {complete_res.best_result.text}，正在点击继续...")
+                logger.info(
+                    f"检测到战斗结束文本: {complete_res.best_result.text}，正在点击继续..."
+                )
                 context.run_action(
                     "UtilsClick",
                     box=complete_res.best_result.box,
@@ -572,7 +615,9 @@ class AutoCombat(CustomAction):
                 self.if_complete = True
                 return True
             elif back_res.best_result:
-                logger.info(f"检测到返回按钮文本: {back_res.best_result.text}，正在点击继续...")
+                logger.info(
+                    f"检测到返回按钮文本: {back_res.best_result.text}，正在点击继续..."
+                )
                 self.if_complete = True
                 return True
             elif self._detect_defeat_or_exit(context, current_image, menu_absent=True):
@@ -599,17 +644,18 @@ class AutoCombat(CustomAction):
             if not ActionContext.sleep_probe(context, probe_attempt):
                 return False
             probe_attempt += 1
-        return self.if_complete and not self.if_failed and not self.detect_complete_error and not context.tasker.stopping
+        return (
+            self.if_complete
+            and not self.if_failed
+            and not self.detect_complete_error
+            and not context.tasker.stopping
+        )
 
-    def _combat(
-        self,
-        context,
-        action_data,
-        posL,
-        pos_data
-    ):
+    def _combat(self, context, action_data, posL, pos_data):
         current_pos_data = {
-            str(char_key): [pos[0], pos[1]] if isinstance(pos, list) and len(pos) >= 2 else pos
+            str(char_key): [pos[0], pos[1]]
+            if isinstance(pos, list) and len(pos) >= 2
+            else pos
             for char_key, pos in pos_data.items()
         }
 
@@ -632,7 +678,7 @@ class AutoCombat(CustomAction):
             # action
             logger.debug(
                 f"动作 {i}: 角色 {action_char}, 位置 {char_pos}, 动作序列 {action_list}, 行动后坐标列表 {end_points}"
-            ) 
+            )
 
             context.tasker.controller.post_screencap().wait()
             current_image = context.tasker.controller.cached_image
@@ -643,18 +689,20 @@ class AutoCombat(CustomAction):
                     "UtilsOCR": {
                         "recognition": {
                             "param": {
-                                "roi": [649,25,629,693],
+                                "roi": [649, 25, 629, 693],
                                 "expected": "SKILL",
                             }
                         }
                     }
-                }
+                },
             )
 
             logger.debug(f"动作 {i} 即将执行滑动...")
             logger.debug(f"技能状态检测结果: {detect_skill.filtered_results}")
             if detect_skill.best_result:
-                logger.debug(f"存在单位的技能被禁用, 尝试忽略等待, 位置为:{detect_skill.best_result}")
+                logger.debug(
+                    f"存在单位的技能被禁用, 尝试忽略等待, 位置为:{detect_skill.best_result}"
+                )
             else:
                 logger.debug("未检测到技能状态，默认执行滑动并等待...")
 
@@ -666,15 +714,15 @@ class AutoCombat(CustomAction):
                 "UtilsSwipe",
                 pipeline_override={
                     "UtilsSwipe": {
-                        "pre_wait_freezes":{
+                        "pre_wait_freezes": {
                             "time": 1000 if not detect_skill.best_result else 0,
-                            "target": [649,25,629,693],
+                            "target": [649, 25, 629, 693],
                             "threshold": 0.999,
                             "timeout": 15000,
                         },
-                        "post_wait_freezes":{
+                        "post_wait_freezes": {
                             "time": 1000 if not detect_skill.best_result else 0,
-                            "target": [649,25,629,693],
+                            "target": [649, 25, 629, 693],
                             "threshold": 0.999,
                             "timeout": 15000,
                         },
@@ -705,7 +753,6 @@ class AutoCombat(CustomAction):
 
         return current_pos_data
 
-
     def _enable_options(self, context, node_name):
         """确认菜单、设置内容和返回战斗三个状态，不把点击成功当成页面已切换。"""
         deadline = time.monotonic() + 45
@@ -713,16 +760,26 @@ class AutoCombat(CustomAction):
         clicked_options = set()
 
         def running():
-            return (not context.tasker.stopping
-                    and time.monotonic() < deadline
-                    and not timeout_mgr.check_timeout(node_name))
+            return (
+                not context.tasker.stopping
+                and time.monotonic() < deadline
+                and not timeout_mgr.check_timeout(node_name)
+            )
 
         def recognize(image, roi, expected):
             result = context.run_recognition(
-                "UtilsOCR", image,
-                pipeline_override={"UtilsOCR": {"recognition": {"param": {
-                    "roi": roi, "expected": expected,
-                }}}},
+                "UtilsOCR",
+                image,
+                pipeline_override={
+                    "UtilsOCR": {
+                        "recognition": {
+                            "param": {
+                                "roi": roi,
+                                "expected": expected,
+                            }
+                        }
+                    }
+                },
             )
             return result.filtered_results if result is not None else None
 
@@ -733,11 +790,14 @@ class AutoCombat(CustomAction):
             if not running():
                 return False
             result = context.run_action(
-                "UtilsClick", box=box,
-                pipeline_override={"UtilsClick": {
-                    "pre_wait_freezes": 0,
-                    "action": {"param": {"target": box}},
-                }},
+                "UtilsClick",
+                box=box,
+                pipeline_override={
+                    "UtilsClick": {
+                        "pre_wait_freezes": 0,
+                        "action": {"param": {"target": box}},
+                    }
+                },
             )
             ok = result is not None and result.success
             if ok:
@@ -750,7 +810,9 @@ class AutoCombat(CustomAction):
                 return False
             image = context.tasker.controller.cached_image
             # 两个控件须在同一帧出现；战斗背景的 MENU 文字始终可能可见。
-            settings = recognize(image, [500, 70, 220, 65], ["^设定$", "^設定$", "^Settings$"])
+            settings = recognize(
+                image, [500, 70, 220, 65], ["^设定$", "^設定$", "^Settings$"]
+            )
             back = recognize(image, [1050, 85, 190, 65], ["^返回$", "^戻る$", "^Back$"])
             if settings is None or back is None:
                 logger.error("战斗菜单识别失败")
@@ -769,10 +831,16 @@ class AutoCombat(CustomAction):
                     # 每一行各有一个开关，排除漏识别以及单行重复 OCR 框。
                     complete = len(switches) == 3 and all(
                         top <= result.box[1] < bottom
-                        for result, (top, bottom) in zip(switches, [(210, 310), (310, 425), (425, 510)])
+                        for result, (top, bottom) in zip(
+                            switches, [(210, 310), (310, 425), (425, 510)], strict=False
+                        )
                     )
                     if complete:
-                        off = [(i, result) for i, result in enumerate(switches) if result.text.strip() == "OFF"]
+                        off = [
+                            (i, result)
+                            for i, result in enumerate(switches)
+                            if result.text.strip() == "OFF"
+                        ]
                         if not off:
                             logger.info("已确认战斗设置三项均为 ON，正在返回战斗")
                             closing = True
@@ -933,12 +1001,7 @@ class AutoCombat(CustomAction):
                 logger.warning("未配置基础战斗动作")
                 return pos_data
 
-            current_pos_data = self._combat(
-                context,
-                base_action_data,
-                posL,
-                pos_data
-            )
+            current_pos_data = self._combat(context, base_action_data, posL, pos_data)
 
             return current_pos_data
 
@@ -956,19 +1019,18 @@ class AutoCombat(CustomAction):
                 if self._detect_complete(context):
                     logger.info("循环阶段检测到战斗结束或失败，正在退出...")
                     break
-                
+
                 if self.detect_complete_error or self.if_failed:
-                    logger.warning("检测到战斗异常/失败状态，为避免潜在死循环，退出循环战斗")
+                    logger.warning(
+                        "检测到战斗异常/失败状态，为避免潜在死循环，退出循环战斗"
+                    )
                     return False, current_pos_data
 
                 loop_count += 1
                 if self._check_running(context):
                     return False, current_pos_data
                 current_pos_data = self._combat(
-                    context,
-                    loop_action_data,
-                    posL,
-                    current_pos_data
+                    context, loop_action_data, posL, current_pos_data
                 )
 
                 if self.if_complete or self.if_failed:
@@ -1013,7 +1075,9 @@ class AutoCombat(CustomAction):
                 session.combat_set = True
 
             elif not session.combat_set and session.auto_combat_mode:
-                if not disable_auto_combat() or not self._enable_options(context, argv.node_name):
+                if not disable_auto_combat() or not self._enable_options(
+                    context, argv.node_name
+                ):
                     return False
                 if self.if_complete:
                     return True
@@ -1034,7 +1098,9 @@ class AutoCombat(CustomAction):
                 while not self.if_complete and not self.if_failed:
                     now = time.monotonic()
                     if now - last_heartbeat >= 20.0:
-                        logger.info(f"自动战斗模式运行中（已耗时 {int(now - start)}s）...")
+                        logger.info(
+                            f"自动战斗模式运行中（已耗时 {int(now - start)}s）..."
+                        )
                         last_heartbeat = now
                     self._detect_complete(context)
                     if self.if_failed or self.detect_complete_error:
@@ -1072,17 +1138,25 @@ class AutoCombat(CustomAction):
                 session.leader_pos = battle_origin.copy()
                 logger.info(f"本局棋盘基准已固定: {battle_origin}")
                 base_action_data, loop_action_data = analyze_data(action_data)
-                current_pos_data = list_combat(pos_data, base_action_data, battle_origin)
-                if self.if_failed or self.detect_complete_error or context.tasker.stopping:
+                current_pos_data = list_combat(
+                    pos_data, base_action_data, battle_origin
+                )
+                if (
+                    self.if_failed
+                    or self.detect_complete_error
+                    or context.tasker.stopping
+                ):
                     return False
                 if loop_action_data and not self.if_complete:
                     logger.info("基础执行完成，开始循环战斗...")
-                    loop_completed, _ = loop_combat(current_pos_data, loop_action_data, battle_origin)
+                    loop_completed, _ = loop_combat(
+                        current_pos_data, loop_action_data, battle_origin
+                    )
                     if loop_completed:
                         logger.success("循环战斗已完成")
                         timeout_mgr.stop_monitoring(argv.node_name)
                         return True
-                    else: 
+                    else:
                         logger.warning("循环战斗未完成，将按当前进度退出")
                     timeout_mgr.stop_monitoring(argv.node_name)
                     return False
@@ -1098,7 +1172,12 @@ class AutoCombat(CustomAction):
             result = main()
             if self._defeat_detected and not context.tasker.stopping:
                 self._handle_defeat_retreat(context)
-            return result and not self.if_failed and not self.detect_complete_error and not context.tasker.stopping
+            return (
+                result
+                and not self.if_failed
+                and not self.detect_complete_error
+                and not context.tasker.stopping
+            )
         finally:
             session.leader_pos = []
             self.detect_complete_error = False

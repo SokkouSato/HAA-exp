@@ -78,6 +78,7 @@ def _get_telemetry_logger() -> Any:
     _telemetry_logger_resolved = True
     try:
         from utils.logger import logger as agent_logger  # type: ignore[import-not-found]
+
         _telemetry_logger = agent_logger
     except Exception:
         _telemetry_logger = logging.getLogger("haa.agent.telemetry")
@@ -202,7 +203,9 @@ class ActionContext:
             detail = "post_screencap_error"
             raise
         finally:
-            record_stage_timing("screenshot", start_perf, ok, run_id=run_id, detail=detail)
+            record_stage_timing(
+                "screenshot", start_perf, ok, run_id=run_id, detail=detail
+            )
 
     @classmethod
     def ocr(

@@ -70,9 +70,7 @@ class GoBack(CustomAction):
         patch = image[y1:y2, x1:x2]
         # MaaFw cached_image 为 BGR 排列；Global.HomePage 匹配高亮黄 R>=244, G>=237, B<=11
         yellow_mask = (
-            (patch[:, :, 2] >= 240)
-            & (patch[:, :, 1] >= 230)
-            & (patch[:, :, 0] <= 20)
+            (patch[:, :, 2] >= 240) & (patch[:, :, 1] >= 230) & (patch[:, :, 0] <= 20)
         )
         min_pixels = max(
             40,
@@ -175,7 +173,9 @@ class GoBack(CustomAction):
             if not self._is_recognition_hit(rec):
                 continue
             if node_name == "Global.NetworkError":
-                close_res = context.run_recognition("Global.GetRidOfNetworkError", image)
+                close_res = context.run_recognition(
+                    "Global.GetRidOfNetworkError", image
+                )
                 if self._is_recognition_hit(close_res):
                     action_res = context.run_action(
                         "Global.GetRidOfNetworkError",
@@ -218,7 +218,9 @@ class GoBack(CustomAction):
                         logger.warning("尝试 15 次后仍未返回")
                         state = GoBackState.FAILED
                         continue
-                    if context.tasker.stopping or timeout_mgr.check_timeout(argv.node_name):
+                    if context.tasker.stopping or timeout_mgr.check_timeout(
+                        argv.node_name
+                    ):
                         state = GoBackState.FAILED
                         continue
 
@@ -288,7 +290,9 @@ class GoBack(CustomAction):
                     # 实机点击前做短稳态复核（防 TOCTOU）：避免截到正在淡出回主页的残帧，
                     # 经 UtilsClick pre_wait_freezes 后把过期坐标直接点到主页左上角「公告」横幅上。
                     if real_img:
-                        if not self._sleep_stoppable(context, self.RECONFIRM_SETTLE_SECONDS):
+                        if not self._sleep_stoppable(
+                            context, self.RECONFIRM_SETTLE_SECONDS
+                        ):
                             state = GoBackState.FAILED
                             continue
                         context.tasker.controller.post_screencap().wait()
@@ -297,11 +301,15 @@ class GoBack(CustomAction):
                             logger.success("返回主页成功")
                             state = GoBackState.SUCCEEDED
                             continue
-                        confirm_loading = self._recognize_loading(context, confirm_image)
+                        confirm_loading = self._recognize_loading(
+                            context, confirm_image
+                        )
                         if getattr(confirm_loading, "best_result", None):
                             state = GoBackState.WAIT_LOADING
                             continue
-                        confirm_back = self._recognize_back(context, confirm_image, param)
+                        confirm_back = self._recognize_back(
+                            context, confirm_image, param
+                        )
                         if not self._is_valid_back_hit(confirm_back):
                             settle_rechecks = 0
                             state = GoBackState.CAPTURE_AND_INSPECT
@@ -313,7 +321,9 @@ class GoBack(CustomAction):
                         back_res.best_result.box,
                         pipeline_override={
                             "UtilsClick": {
-                                "action": {"param": {"target": back_res.best_result.box}}
+                                "action": {
+                                    "param": {"target": back_res.best_result.box}
+                                }
                             }
                         },
                     )
@@ -325,14 +335,18 @@ class GoBack(CustomAction):
                     loading_logged = False
                     settle_rechecks = 0
                     # 点击返回后等待页面过渡，防止 0ms 连点打到刚切出的主页左上角公告横幅。
-                    if real_img and not self._sleep_stoppable(context, self.POST_CLICK_SETTLE_SECONDS):
+                    if real_img and not self._sleep_stoppable(
+                        context, self.POST_CLICK_SETTLE_SECONDS
+                    ):
                         state = GoBackState.FAILED
                         continue
                     state = GoBackState.CAPTURE_AND_INSPECT
                     continue
 
                 if state == GoBackState.DISMISS_MODAL:
-                    matched_node, dismissed = self._dismiss_known_modal(context, current_image)
+                    matched_node, dismissed = self._dismiss_known_modal(
+                        context, current_image
+                    )
                     if matched_node is not None:
                         modal_attempts += 1
                         if dismissed:
@@ -340,7 +354,9 @@ class GoBack(CustomAction):
                             probe_attempt = 0
                             loading_logged = False
                             settle_rechecks = 0
-                            if not self._sleep_stoppable(context, self.POST_CLICK_SETTLE_SECONDS):
+                            if not self._sleep_stoppable(
+                                context, self.POST_CLICK_SETTLE_SECONDS
+                            ):
                                 state = GoBackState.FAILED
                                 continue
                             state = GoBackState.CAPTURE_AND_INSPECT
@@ -351,7 +367,9 @@ class GoBack(CustomAction):
                 if state == GoBackState.SETTLE_RECHECK:
                     if settle_rechecks < self.MAX_SETTLE_RECHECKS:
                         settle_rechecks += 1
-                        if not self._sleep_stoppable(context, self.BLANK_TRANSITION_RECHECK_SECONDS):
+                        if not self._sleep_stoppable(
+                            context, self.BLANK_TRANSITION_RECHECK_SECONDS
+                        ):
                             state = GoBackState.FAILED
                             continue
                         state = GoBackState.CAPTURE_AND_INSPECT

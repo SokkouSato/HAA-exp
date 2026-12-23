@@ -22,7 +22,9 @@ import exp_lean_pack as elp  # noqa: E402
 import haa_build  # noqa: E402
 
 
-def _make_rgb_png(path: Path, size: tuple[int, int] = (100, 100), color=(120, 80, 200)) -> None:
+def _make_rgb_png(
+    path: Path, size: tuple[int, int] = (100, 100), color=(120, 80, 200)
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Use a simple gradient/pattern so PNG is realistic and JPEG compresses meaningfully
     im = Image.new("RGB", size)
@@ -30,7 +32,11 @@ def _make_rgb_png(path: Path, size: tuple[int, int] = (100, 100), color=(120, 80
     w, h = size
     for y in range(h):
         for x in range(w):
-            px[x, y] = ((color[0] + x * 2) % 256, (color[1] + y * 2) % 256, (color[2] + x + y) % 256)
+            px[x, y] = (
+                (color[0] + x * 2) % 256,
+                (color[1] + y * 2) % 256,
+                (color[2] + x + y) % 256,
+            )
     im.save(path, format="PNG")
 
 
@@ -47,15 +53,32 @@ def _build_synthetic_assets(root: Path) -> tuple[Path, Path]:
     img = assets / "resource" / "base" / "image"
     # Normal character with default + 2 switchable skins
     _make_rgb_png(img / "character" / "hero" / "01" / "default" / "icon_hero01.png")
-    _make_rgb_png(img / "character" / "hero" / "01" / "skin1" / "icon_hero01_skin1.png", color=(40, 190, 90))
-    _make_rgb_png(img / "character" / "hero" / "01" / "skin2" / "icon_hero01_skin2.png", color=(220, 60, 60))
+    _make_rgb_png(
+        img / "character" / "hero" / "01" / "skin1" / "icon_hero01_skin1.png",
+        color=(40, 190, 90),
+    )
+    _make_rgb_png(
+        img / "character" / "hero" / "01" / "skin2" / "icon_hero01_skin2.png",
+        color=(220, 60, 60),
+    )
     # Character with RGBA alpha edge
-    _make_rgba_png(img / "character" / "masanori" / "01" / "default" / "icon_masanori01.png")
+    _make_rgba_png(
+        img / "character" / "masanori" / "01" / "default" / "icon_masanori01.png"
+    )
     # Goblin evil anomaly (36x25) + valid skin1 fallback
-    _make_rgb_png(img / "character" / "goblin" / "evil" / "default" / "icon_goblinevil01.png", size=(36, 25))
-    _make_rgb_png(img / "character" / "goblin" / "evil" / "skin1" / "icon_goblinevil01_skin1.png", size=(100, 100))
+    _make_rgb_png(
+        img / "character" / "goblin" / "evil" / "default" / "icon_goblinevil01.png",
+        size=(36, 25),
+    )
+    _make_rgb_png(
+        img / "character" / "goblin" / "evil" / "skin1" / "icon_goblinevil01_skin1.png",
+        size=(100, 100),
+    )
     # Numbered evil differential overlay (must be excluded in BOTH strategies)
-    _make_rgb_png(img / "character" / "caitsith" / "01" / "evil" / "icon_caitsith01_evil.png", size=(100, 100))
+    _make_rgb_png(
+        img / "character" / "caitsith" / "01" / "evil" / "icon_caitsith01_evil.png",
+        size=(100, 100),
+    )
     # AR image
     _make_rgb_png(img / "ar" / "ar_sample.png", size=(140, 140), color=(200, 140, 50))
     # Non-character UI images (must remain lossless PNG)
@@ -87,7 +110,9 @@ def _build_synthetic_assets(root: Path) -> tuple[Path, Path]:
             }
         },
     }
-    (idx / "catalog_icons.json").write_text(json.dumps(catalog, indent=2), encoding="utf-8")
+    (idx / "catalog_icons.json").write_text(
+        json.dumps(catalog, indent=2), encoding="utf-8"
+    )
 
     # Top-level + data + server pipelines
     (assets / "interface.json").write_text('{"version": "v1.0.0"}\n', encoding="utf-8")
@@ -122,7 +147,9 @@ def test_apply_lean_pipeline_both_strategies_in_tempdir():
 
         # Strategy 1: keep-all-skins-jpg
         out_all = root / "out_all"
-        meta_all = elp.apply_lean_pipeline(assets, out_all, strategy="keep-all-skins-jpg", v6_ocr_dir=v6, workers=1)
+        meta_all = elp.apply_lean_pipeline(
+            assets, out_all, strategy="keep-all-skins-jpg", v6_ocr_dir=v6, workers=1
+        )
         assert meta_all["validation"]["ok"] is True
         assert meta_all["validation"]["missing"] == []
         assert meta_all["validation"]["corrupt"] == []
@@ -137,10 +164,28 @@ def test_apply_lean_pipeline_both_strategies_in_tempdir():
         # All 6 non-anomaly char/ar images (hero default+skin1+skin2, masanori, goblin skin1, ar_sample) converted to JPG
         assert meta_all["converted_to_jpeg_count"] == 6
         img_all = out_all / "resource" / "base" / "image"
-        assert (img_all / "character" / "hero" / "01" / "skin1" / "icon_hero01_skin1.jpg").is_file()
-        assert (img_all / "character" / "hero" / "01" / "skin2" / "icon_hero01_skin2.jpg").is_file()
-        assert not (img_all / "character" / "caitsith" / "01" / "evil" / "icon_caitsith01_evil.png").exists()
-        assert not (img_all / "character" / "goblin" / "evil" / "default" / "icon_goblinevil01.png").exists()
+        assert (
+            img_all / "character" / "hero" / "01" / "skin1" / "icon_hero01_skin1.jpg"
+        ).is_file()
+        assert (
+            img_all / "character" / "hero" / "01" / "skin2" / "icon_hero01_skin2.jpg"
+        ).is_file()
+        assert not (
+            img_all
+            / "character"
+            / "caitsith"
+            / "01"
+            / "evil"
+            / "icon_caitsith01_evil.png"
+        ).exists()
+        assert not (
+            img_all
+            / "character"
+            / "goblin"
+            / "evil"
+            / "default"
+            / "icon_goblinevil01.png"
+        ).exists()
         # Non-character UI template stays PNG
         assert (img_all / "homepage" / "btn.png").is_file()
         # OCR consolidated to base only
@@ -148,20 +193,40 @@ def test_apply_lean_pipeline_both_strategies_in_tempdir():
         for srv in ("resource_en", "resource_jp", "resource_tw"):
             assert not (out_all / "resource" / srv / "model" / "ocr").exists()
         # Catalog JSON rewritten to .jpg
-        cat_all = json.loads((out_all / "index" / "catalog_icons.json").read_text(encoding="utf-8"))
-        assert cat_all["characters"]["goblin:evil"] == "character/goblin/evil/skin1/icon_goblinevil01_skin1.jpg"
+        cat_all = json.loads(
+            (out_all / "index" / "catalog_icons.json").read_text(encoding="utf-8")
+        )
+        assert (
+            cat_all["characters"]["goblin:evil"]
+            == "character/goblin/evil/skin1/icon_goblinevil01_skin1.jpg"
+        )
         assert cat_all["ar"]["ar_sample"] == "ar/ar_sample.jpg"
-        assert cat_all["communities"]["agents"] == "fight/community/community_agents.png"
+        assert (
+            cat_all["communities"]["agents"] == "fight/community/community_agents.png"
+        )
 
         # Strategy 2: npz-indexed-skins
         out_idx = root / "out_idx"
-        meta_idx = elp.apply_lean_pipeline(assets, out_idx, strategy="npz-indexed-skins", v6_ocr_dir=v6, workers=1)
+        meta_idx = elp.apply_lean_pipeline(
+            assets, out_idx, strategy="npz-indexed-skins", v6_ocr_dir=v6, workers=1
+        )
         assert meta_idx["validation"]["ok"] is True
         assert meta_idx["pruned_non_catalog_skins"] == 2  # hero skin1 + skin2 pruned
-        assert meta_idx["converted_to_jpeg_count"] == 4  # hero default, masanori, goblin skin1, ar_sample
+        assert (
+            meta_idx["converted_to_jpeg_count"] == 4
+        )  # hero default, masanori, goblin skin1, ar_sample
         img_idx = out_idx / "resource" / "base" / "image"
-        assert not (img_idx / "character" / "hero" / "01" / "skin1" / "icon_hero01_skin1.jpg").exists()
-        assert (img_idx / "character" / "goblin" / "evil" / "skin1" / "icon_goblinevil01_skin1.jpg").is_file()
+        assert not (
+            img_idx / "character" / "hero" / "01" / "skin1" / "icon_hero01_skin1.jpg"
+        ).exists()
+        assert (
+            img_idx
+            / "character"
+            / "goblin"
+            / "evil"
+            / "skin1"
+            / "icon_goblinevil01_skin1.jpg"
+        ).is_file()
 
     # Temp dir cleaned up automatically on exit
     assert not root.exists()
@@ -183,7 +248,9 @@ def test_real_repo_assets_end_to_end_and_zero_residue():
         measure_python=False,
     )
     base = result["baseline"]
-    assert base["files"] >= 4547  # 4,547 clean baseline (+ optional avatar_descriptors_v2.npz in worktree)
+    assert (
+        base["files"] >= 4547
+    )  # 4,547 clean baseline (+ optional avatar_descriptors_v2.npz in worktree)
 
     keep_all = result["strategies"]["keep-all-skins-jpg"]
     npz_idx = result["strategies"]["npz-indexed-skins"]
@@ -199,7 +266,11 @@ def test_real_repo_assets_end_to_end_and_zero_residue():
         assert strat["meta"]["excluded_anomalies"] == []
         assert strat["meta"]["replacements"] == []
         assert strat["meta"]["ocr"]["applied"] is True
-        assert strat["meta"]["ocr"]["cleared_servers"] == ["resource_en", "resource_jp", "resource_tw"]
+        assert strat["meta"]["ocr"]["cleared_servers"] == [
+            "resource_en",
+            "resource_jp",
+            "resource_tw",
+        ]
         assert strat["zip_mib"] < base["zip_mib"] * 0.55
 
     # Exact file counts match user business rules
@@ -234,7 +305,11 @@ def test_traversematch_jpg_skins_and_ar_fallback():
     with tempfile.TemporaryDirectory(prefix="haa_exp_tm_jpg_") as td:
         img_root = Path(td) / "image"
         char_dir = img_root / "character" / "hero" / "01"
-        for sub, color in (("default", (120, 80, 200)), ("skin1", (40, 190, 90)), ("skin2", (220, 60, 60))):
+        for sub, color in (
+            ("default", (120, 80, 200)),
+            ("skin1", (40, 190, 90)),
+            ("skin2", (220, 60, 60)),
+        ):
             tmp_png = char_dir / sub / f"icon_hero01_{sub}.png"
             _make_rgb_png(tmp_png, size=(100, 100), color=color)
             elp._convert_png_to_jpeg(tmp_png, tmp_png.with_suffix(".jpg"), quality=85)
@@ -245,7 +320,7 @@ def test_traversematch_jpg_skins_and_ar_fallback():
         elp._convert_png_to_jpeg(ar_png, ar_png.with_suffix(".jpg"), quality=85)
         ar_png.unlink()
 
-        worker_code = r'''
+        worker_code = r"""
 import importlib
 import json
 from pathlib import Path
@@ -301,9 +376,15 @@ argv_ar = SimpleNamespace(custom_recognition_param=json.dumps({"AR": {"name": "a
 res_ar = tm.analyze(_FakeCtx(), argv_ar)
 assert res_ar.box == [120, 80, 100, 100]
 assert seen_templates == ["ar/ar_sample.jpg"]
-'''
+"""
         proc = subprocess.run(
-            [sys.executable, "-c", worker_code, str(REPO_ROOT / "src" / "agent"), str(img_root)],
+            [
+                sys.executable,
+                "-c",
+                worker_code,
+                str(REPO_ROOT / "src" / "agent"),
+                str(img_root),
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -314,7 +395,9 @@ assert seen_templates == ["ar/ar_sample.jpg"]
             print(proc.stdout)
         if proc.stderr:
             print(proc.stderr)
-        assert proc.returncode == 0, f"TraverseMatch subprocess failed (rc={proc.returncode})"
+        assert proc.returncode == 0, (
+            f"TraverseMatch subprocess failed (rc={proc.returncode})"
+        )
 
 
 def _pick_real_featurematch_samples(img_root: Path) -> list[tuple[str, Path]]:
@@ -352,14 +435,23 @@ def _pick_real_featurematch_samples(img_root: Path) -> list[tuple[str, Path]]:
             picked_high += 1
 
     # 2. Low-star mobs (include goblin/evil/skin1 fallback + others)
-    low = json.loads((index_dir / "characters_lowstar.json").read_text(encoding="utf-8"))
-    goblin_skin1 = img_root / "character" / "goblin" / "evil" / "skin1" / "icon_goblinevil01_skin1.png"
+    low = json.loads(
+        (index_dir / "characters_lowstar.json").read_text(encoding="utf-8")
+    )
+    goblin_skin1 = (
+        img_root
+        / "character"
+        / "goblin"
+        / "evil"
+        / "skin1"
+        / "icon_goblinevil01_skin1.png"
+    )
     if _valid(goblin_skin1):
         samples.append(("low_star_mob", goblin_skin1))
     for cname in sorted(low.keys()):
         if sum(1 for c, _ in samples if c == "low_star_mob") >= 4:
             break
-        for elem_key, einfo in sorted(low[cname].items()):
+        for _elem_key, einfo in sorted(low[cname].items()):
             if not isinstance(einfo, dict):
                 continue
             folder = img_root / str(einfo.get("path", "")).replace("\\", "/")
@@ -426,11 +518,14 @@ def test_maafw_featurematch_jpg_vs_png_real_templates():
 
         manifest = tmp / "manifest.json"
         manifest.write_text(
-            json.dumps({"bundle": str(bundle_dir), "log": str(log_dir), "entries": entries}, ensure_ascii=False),
+            json.dumps(
+                {"bundle": str(bundle_dir), "log": str(log_dir), "entries": entries},
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
 
-        worker_code = r'''
+        worker_code = r"""
 import io, json, sys
 from pathlib import Path
 import numpy as np
@@ -515,7 +610,7 @@ for mode_name, reencode in (("clean_scene", False), ("jpg_q85_scene", True)):
     )
     assert abs(pr - jr) <= 0.01, f"Hit rate delta > 1%: {pr:.2%} vs {jr:.2%}"
     assert jpg_hits == len(entries), f"Expected all Q85 JPG templates to hit, got {jpg_hits}/{len(entries)}"
-'''
+"""
         proc = subprocess.run(
             [sys.executable, "-c", worker_code, str(manifest)],
             capture_output=True,
@@ -527,14 +622,18 @@ for mode_name, reencode in (("clean_scene", False), ("jpg_q85_scene", True)):
         print(proc.stdout)
         if proc.stderr:
             print(proc.stderr)
-        assert proc.returncode == 0, f"MaaFw FeatureMatch subprocess failed (rc={proc.returncode})"
+        assert proc.returncode == 0, (
+            f"MaaFw FeatureMatch subprocess failed (rc={proc.returncode})"
+        )
 
 
 def _snapshot_tree_hashes(root: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     for p in sorted(root.rglob("*")):
         if p.is_file():
-            out[p.relative_to(root).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+            out[p.relative_to(root).as_posix()] = hashlib.sha256(
+                p.read_bytes()
+            ).hexdigest()
     return out
 
 
@@ -546,14 +645,24 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
         # Add UI subdir template, RGBA AR image, low-star char, icon.png, and full index files
         _make_rgb_png(img_src / "ui" / "panel.png", size=(64, 64), color=(80, 120, 160))
         _make_rgba_png(img_src / "ar" / "ar_alpha.png", size=(120, 120))
-        _make_rgb_png(img_src / "character" / "mob" / "fire" / "default" / "icon_mob_fire.png", size=(96, 96))
+        _make_rgb_png(
+            img_src / "character" / "mob" / "fire" / "default" / "icon_mob_fire.png",
+            size=(96, 96),
+        )
         _make_rgba_png(assets / "icon.png", size=(128, 128))
 
         idx_src = assets / "index"
         (idx_src / "characters.json").write_text(
             json.dumps(
                 {
-                    "hero": {"01": {"rarity": 5, "element": "fire", "weapon": "slash", "path": "character/hero/01"}},
+                    "hero": {
+                        "01": {
+                            "rarity": 5,
+                            "element": "fire",
+                            "weapon": "slash",
+                            "path": "character/hero/01",
+                        }
+                    },
                     "masanori": {
                         "01": {
                             "rarity": 5,
@@ -562,7 +671,14 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
                             "path": "character/masanori/01/default/icon_masanori01.png",
                         }
                     },
-                    "caitsith": {"01": {"rarity": 4, "element": "dark", "weapon": "magic", "path": "character/caitsith/01"}},
+                    "caitsith": {
+                        "01": {
+                            "rarity": 4,
+                            "element": "dark",
+                            "weapon": "magic",
+                            "path": "character/caitsith/01",
+                        }
+                    },
                 },
                 indent=2,
             )
@@ -573,8 +689,16 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
         (idx_src / "characters_lowstar.json").write_text(
             json.dumps(
                 {
-                    "goblin": {"rarity": 2, "weapon": "knock", "evil": {"path": "character/goblin/evil"}},
-                    "mob": {"rarity": 2, "weapon": "shoot", "fire": {"path": "character/mob/fire"}},
+                    "goblin": {
+                        "rarity": 2,
+                        "weapon": "knock",
+                        "evil": {"path": "character/goblin/evil"},
+                    },
+                    "mob": {
+                        "rarity": 2,
+                        "weapon": "shoot",
+                        "fire": {"path": "character/mob/fire"},
+                    },
                 },
                 indent=2,
             )
@@ -595,7 +719,11 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
             newline="\n",
         )
         (idx_src / "ui.json").write_text(
-            json.dumps({"community": {"agents": "fight/community/community_agents.png"}}, indent=2) + "\n",
+            json.dumps(
+                {"community": {"agents": "fight/community/community_agents.png"}},
+                indent=2,
+            )
+            + "\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -623,8 +751,14 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
         def_img = out_default / "resource" / "base" / "image"
         assert len(list((def_img / "character").rglob("*.jpg"))) == 0
         assert len(list((def_img / "ar").rglob("*.jpg"))) == 0
-        assert len(list((def_img / "character").rglob("*.png"))) + len(list((def_img / "ar").rglob("*.png"))) == 10
-        assert '"ar/ar_sample.png"' in (out_default / "index" / "ar.json").read_text(encoding="utf-8")
+        assert (
+            len(list((def_img / "character").rglob("*.png")))
+            + len(list((def_img / "ar").rglob("*.png")))
+            == 10
+        )
+        assert '"ar/ar_sample.png"' in (out_default / "index" / "ar.json").read_text(
+            encoding="utf-8"
+        )
 
         # Lean JPG staging checks
         img1 = out1 / "resource" / "base" / "image"
@@ -646,7 +780,9 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
                 im.load()
                 assert im.format == "JPEG"
                 assert im.mode == "RGB"
-                assert not im.info.get("progressive"), f"Expected baseline non-progressive JPEG: {rel}"
+                assert not im.info.get("progressive"), (
+                    f"Expected baseline non-progressive JPEG: {rel}"
+                )
 
         # UI templates and assets/icon.png remain lossless PNG byte-for-byte
         for ui_rel in (
@@ -658,7 +794,12 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
             "icon.png",
         ):
             assert (out1 / Path(*ui_rel.split("/"))).is_file()
-            assert hashlib.sha256((out1 / Path(*ui_rel.split("/"))).read_bytes()).hexdigest() == src_snapshot[ui_rel]
+            assert (
+                hashlib.sha256(
+                    (out1 / Path(*ui_rel.split("/"))).read_bytes()
+                ).hexdigest()
+                == src_snapshot[ui_rel]
+            )
 
         # Staged index JSONs rewritten to .jpg with LF newlines and zero .jpg.png
         for idx_name in ("characters.json", "characters_lowstar.json", "ar.json"):
@@ -672,12 +813,16 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
         assert ar_parsed["ar_alpha"]["path"] == "ar/ar_alpha.jpg"
 
         # Generated catalog_icons.json uses .jpg for characters/ar, keeps .png for UI, sorted & LF
-        cat_bytes = (out1 / "index" / haa_build.CATALOG_ICON_INDEX_FILENAME).read_bytes()
+        cat_bytes = (
+            out1 / "index" / haa_build.CATALOG_ICON_INDEX_FILENAME
+        ).read_bytes()
         assert b"\r\n" not in cat_bytes
         cat_text = cat_bytes.decode("utf-8")
         assert ".jpg.png" not in cat_text
         cat_data = json.loads(cat_text)
-        assert list(cat_data["characters"].keys()) == sorted(cat_data["characters"].keys())
+        assert list(cat_data["characters"].keys()) == sorted(
+            cat_data["characters"].keys()
+        )
         assert list(cat_data["ar"].keys()) == sorted(cat_data["ar"].keys())
         for rel in cat_data["characters"].values():
             assert rel.endswith(".jpg")
@@ -685,16 +830,28 @@ def test_haa_build_stage_assets_lean_jpg_avatars_tempdir():
         for rel in cat_data["ar"].values():
             assert rel.endswith(".jpg")
             assert (img1 / Path(*rel.split("/"))).is_file()
-        assert cat_data["communities"]["agents"] == "fight/community/community_agents.png"
-        assert cat_data["support_elements"]["fire"]["element"] == "fight/element/element_fire.png"
-        assert cat_data["support_elements"]["fire"]["support"] == "fight/support/support_fire.png"
+        assert (
+            cat_data["communities"]["agents"] == "fight/community/community_agents.png"
+        )
+        assert (
+            cat_data["support_elements"]["fire"]["element"]
+            == "fight/element/element_fire.png"
+        )
+        assert (
+            cat_data["support_elements"]["fire"]["support"]
+            == "fight/support/support_fire.png"
+        )
 
         # Repeatability / determinism across repeated runs
         assert (out1 / "index" / "catalog_icons.json").read_bytes() == (
             out2 / "index" / "catalog_icons.json"
         ).read_bytes()
-        assert (out1 / "index" / "ar.json").read_bytes() == (out2 / "index" / "ar.json").read_bytes()
-        assert haa_build.compute_assets_content_hash(out1) == haa_build.compute_assets_content_hash(out2)
+        assert (out1 / "index" / "ar.json").read_bytes() == (
+            out2 / "index" / "ar.json"
+        ).read_bytes()
+        assert haa_build.compute_assets_content_hash(
+            out1
+        ) == haa_build.compute_assets_content_hash(out2)
 
     assert not (REPO_ROOT / "dist").exists()
 
@@ -706,8 +863,12 @@ def test_haa_build_stage_assets_lean_jpg_avatars_real_repo_tempdir():
     if not (char_dir.is_dir() and ar_dir.is_dir()):
         pytest.skip("Real repo character/ar assets not present")
 
-    src_cat_hash = hashlib.sha256((repo_assets / "index" / "catalog_icons.json").read_bytes()).hexdigest()
-    src_ar_hash = hashlib.sha256((repo_assets / "index" / "ar.json").read_bytes()).hexdigest()
+    src_cat_hash = hashlib.sha256(
+        (repo_assets / "index" / "catalog_icons.json").read_bytes()
+    ).hexdigest()
+    src_ar_hash = hashlib.sha256(
+        (repo_assets / "index" / "ar.json").read_bytes()
+    ).hexdigest()
     expected_char_count = sum(1 for p in char_dir.rglob("*.png") if p.is_file())
     expected_ar_count = sum(1 for p in ar_dir.rglob("*.png") if p.is_file())
 
@@ -722,7 +883,9 @@ def test_haa_build_stage_assets_lean_jpg_avatars_real_repo_tempdir():
         lean_img = lean_staged / "resource" / "base" / "image"
         assert list((lean_img / "character").rglob("*.png")) == []
         assert list((lean_img / "ar").rglob("*.png")) == []
-        lean_char_jpgs = [p for p in (lean_img / "character").rglob("*.jpg") if p.is_file()]
+        lean_char_jpgs = [
+            p for p in (lean_img / "character").rglob("*.jpg") if p.is_file()
+        ]
         lean_ar_jpgs = [p for p in (lean_img / "ar").rglob("*.jpg") if p.is_file()]
         assert len(lean_char_jpgs) == expected_char_count
         assert len(lean_ar_jpgs) == expected_ar_count
@@ -734,18 +897,31 @@ def test_haa_build_stage_assets_lean_jpg_avatars_real_repo_tempdir():
             with Image.open(jpg_file) as im:
                 assert im.format == "JPEG"
                 assert im.mode == "RGB"
-                assert not im.info.get("progressive"), f"Expected baseline non-progressive JPEG: {jpg_file}"
-                assert min(im.size) >= 64, f"Unexpected <64px avatar JPEG: {jpg_file} ({im.size})"
+                assert not im.info.get("progressive"), (
+                    f"Expected baseline non-progressive JPEG: {jpg_file}"
+                )
+                assert min(im.size) >= 64, (
+                    f"Unexpected <64px avatar JPEG: {jpg_file} ({im.size})"
+                )
 
         # UI templates and icon.png remain untouched lossless PNG
-        assert hashlib.sha256((lean_staged / "icon.png").read_bytes()).hexdigest() == hashlib.sha256(
-            (repo_assets / "icon.png").read_bytes()
-        ).hexdigest()
-        assert hashlib.sha256((lean_img / "homepage").joinpath("btn_menu.png").read_bytes()).hexdigest() if (
-            lean_img / "homepage" / "btn_menu.png"
-        ).is_file() else True
-        for ui_png in sorted((repo_assets / "resource" / "base" / "image").rglob("*.png")):
-            rel_parts = ui_png.relative_to(repo_assets / "resource" / "base" / "image").parts
+        assert (
+            hashlib.sha256((lean_staged / "icon.png").read_bytes()).hexdigest()
+            == hashlib.sha256((repo_assets / "icon.png").read_bytes()).hexdigest()
+        )
+        assert (
+            hashlib.sha256(
+                (lean_img / "homepage").joinpath("btn_menu.png").read_bytes()
+            ).hexdigest()
+            if (lean_img / "homepage" / "btn_menu.png").is_file()
+            else True
+        )
+        for ui_png in sorted(
+            (repo_assets / "resource" / "base" / "image").rglob("*.png")
+        ):
+            rel_parts = ui_png.relative_to(
+                repo_assets / "resource" / "base" / "image"
+            ).parts
             if rel_parts[0] in ("character", "ar"):
                 continue
             staged_ui_png = lean_img.joinpath(*rel_parts)
@@ -761,7 +937,10 @@ def test_haa_build_stage_assets_lean_jpg_avatars_real_repo_tempdir():
         cat_text = cat_bytes.decode("utf-8")
         assert ".jpg.png" not in cat_text
         cat_data = json.loads(cat_text)
-        assert cat_data["characters"]["goblin:evil"] == "character/goblin/evil/skin1/icon_goblinevil01_skin1.jpg"
+        assert (
+            cat_data["characters"]["goblin:evil"]
+            == "character/goblin/evil/skin1/icon_goblinevil01_skin1.jpg"
+        )
         for rel in cat_data["characters"].values():
             assert rel.endswith(".jpg")
             assert (lean_img / Path(*rel.split("/"))).is_file()
@@ -769,11 +948,23 @@ def test_haa_build_stage_assets_lean_jpg_avatars_real_repo_tempdir():
             assert rel.endswith(".jpg")
             assert (lean_img / Path(*rel.split("/"))).is_file()
 
-        default_bytes = sum(p.stat().st_size for p in default_staged.rglob("*") if p.is_file())
-        lean_bytes = sum(p.stat().st_size for p in lean_staged.rglob("*") if p.is_file())
+        default_bytes = sum(
+            p.stat().st_size for p in default_staged.rglob("*") if p.is_file()
+        )
+        lean_bytes = sum(
+            p.stat().st_size for p in lean_staged.rglob("*") if p.is_file()
+        )
         assert lean_bytes < default_bytes
 
     # Repo source files untouched and zero dist/ residue
-    assert hashlib.sha256((repo_assets / "index" / "catalog_icons.json").read_bytes()).hexdigest() == src_cat_hash
-    assert hashlib.sha256((repo_assets / "index" / "ar.json").read_bytes()).hexdigest() == src_ar_hash
+    assert (
+        hashlib.sha256(
+            (repo_assets / "index" / "catalog_icons.json").read_bytes()
+        ).hexdigest()
+        == src_cat_hash
+    )
+    assert (
+        hashlib.sha256((repo_assets / "index" / "ar.json").read_bytes()).hexdigest()
+        == src_ar_hash
+    )
     assert not (REPO_ROOT / "dist").exists()

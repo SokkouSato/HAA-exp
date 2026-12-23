@@ -84,30 +84,50 @@ class FindTargetFilesContainmentTests(unittest.TestCase):
 
     def test_valid_relative_and_nested_paths_succeed(self):
         io_utils = self.data_io.IOUtils
-        self.assertEqual({"preset": "flat"}, io_utils.find_target_files(self.allowed_dir, "flat.json"))
+        self.assertEqual(
+            {"preset": "flat"},
+            io_utils.find_target_files(self.allowed_dir, "flat.json"),
+        )
         self.assertEqual(
             {"preset": "deep"},
             io_utils.find_target_files(self.allowed_dir, "nested/deep.json"),
         )
         # rglob fallback by filename inside allowed_dir
-        self.assertEqual({"preset": "deep"}, io_utils.find_target_files(self.allowed_dir, "deep.json"))
+        self.assertEqual(
+            {"preset": "deep"},
+            io_utils.find_target_files(self.allowed_dir, "deep.json"),
+        )
 
     def test_rejects_relative_traversal_paths(self):
         io_utils = self.data_io.IOUtils
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, "../outside_combat.json"))
         self.assertIsNone(
-            io_utils.find_target_files(self.allowed_dir, "nested/../../outside_combat.json")
+            io_utils.find_target_files(self.allowed_dir, "../outside_combat.json")
         )
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, r"..\outside_combat.json"))
+        self.assertIsNone(
+            io_utils.find_target_files(
+                self.allowed_dir, "nested/../../outside_combat.json"
+            )
+        )
+        self.assertIsNone(
+            io_utils.find_target_files(self.allowed_dir, r"..\outside_combat.json")
+        )
 
     def test_rejects_absolute_and_rooted_paths(self):
         io_utils = self.data_io.IOUtils
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, str(self.outside_combat)))
         self.assertIsNone(
-            io_utils.find_target_files(self.allowed_dir, "/abs/path/outside_combat.json")
+            io_utils.find_target_files(self.allowed_dir, str(self.outside_combat))
         )
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, r"C:\outside_combat.json"))
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, "C:outside_combat.json"))
+        self.assertIsNone(
+            io_utils.find_target_files(
+                self.allowed_dir, "/abs/path/outside_combat.json"
+            )
+        )
+        self.assertIsNone(
+            io_utils.find_target_files(self.allowed_dir, r"C:\outside_combat.json")
+        )
+        self.assertIsNone(
+            io_utils.find_target_files(self.allowed_dir, "C:outside_combat.json")
+        )
 
     def test_rejects_symlink_escapes_and_allows_internal_symlinks(self):
         io_utils = self.data_io.IOUtils
@@ -127,13 +147,21 @@ class FindTargetFilesContainmentTests(unittest.TestCase):
             self.skipTest(f"Symlinks not supported in this environment: {exc}")
 
         # Direct symlink to file outside allowed_dir must be rejected
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, "escape_link.json"))
+        self.assertIsNone(
+            io_utils.find_target_files(self.allowed_dir, "escape_link.json")
+        )
         # Symlink found via rglob pointing outside allowed_dir must be rejected
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, "rglob_escape.json"))
+        self.assertIsNone(
+            io_utils.find_target_files(self.allowed_dir, "rglob_escape.json")
+        )
         # File accessed through symlinked directory pointing outside allowed_dir must be rejected
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, "link_outside_dir/secret.json"))
+        self.assertIsNone(
+            io_utils.find_target_files(self.allowed_dir, "link_outside_dir/secret.json")
+        )
         # Broken symlink must return None without raising
-        self.assertIsNone(io_utils.find_target_files(self.allowed_dir, "broken_link.json"))
+        self.assertIsNone(
+            io_utils.find_target_files(self.allowed_dir, "broken_link.json")
+        )
         # Symlink pointing inside allowed_dir remains valid
         self.assertEqual(
             {"preset": "flat"},

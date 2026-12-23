@@ -31,7 +31,9 @@ DEFAULT_DIST = REPO_ROOT / "dist" / "HAA"
 DEFAULT_BASELINE_MANIFEST = REPO_ROOT / "tools" / "release_baseline.json"
 RESOURCE_STATE_FILENAME = "resource-version-state.json"
 
-_UPDATE_SEMVER_RE = re.compile(r"(\d+(?:\.\d+){1,3})(?:[-_.]?([A-Za-z][A-Za-z0-9.\-_]*))?")
+_UPDATE_SEMVER_RE = re.compile(
+    r"(\d+(?:\.\d+){1,3})(?:[-_.]?([A-Za-z][A-Za-z0-9.\-_]*))?"
+)
 _PRERELEASE_STAGE_RANKS = {
     "canary": 1,
     "nightly": 1,
@@ -109,9 +111,15 @@ def audit_bundle_structure(dist_root: Path, zip_path: Path | None = None) -> dic
             errors.append(f"Missing required file: {rel}")
 
     # Single-file updater check
-    updater_files = [p.name for p in (dist_root / "updater").iterdir() if p.is_file()] if (dist_root / "updater").is_dir() else []
+    updater_files = (
+        [p.name for p in (dist_root / "updater").iterdir() if p.is_file()]
+        if (dist_root / "updater").is_dir()
+        else []
+    )
     if updater_files != ["HAA.Updater.exe"]:
-        errors.append(f"updater/ must contain strictly 1 file (HAA.Updater.exe), found: {updater_files}")
+        errors.append(
+            f"updater/ must contain strictly 1 file (HAA.Updater.exe), found: {updater_files}"
+        )
 
     # 2. Forbidden asset gate
     forbidden_hits: list[str] = []
@@ -132,7 +140,11 @@ def audit_bundle_structure(dist_root: Path, zip_path: Path | None = None) -> dic
     # 3. filelist.txt completeness
     filelist = dist_root / "filelist.txt"
     if filelist.is_file():
-        listed = [ln.strip() for ln in filelist.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        listed = [
+            ln.strip()
+            for ln in filelist.read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
         for entry in listed:
             if ".." in entry.split("/") or entry.startswith("/") or ":" in entry:
                 errors.append(f"Unsafe filelist.txt entry: {entry}")
@@ -141,7 +153,9 @@ def audit_bundle_structure(dist_root: Path, zip_path: Path | None = None) -> dic
 
     # 4. Size gates
     if unpacked_mb > MAX_UNPACKED_MB:
-        errors.append(f"Unpacked bundle exceeds {MAX_UNPACKED_MB:.0f} MB gate: {unpacked_mb:.2f} MB")
+        errors.append(
+            f"Unpacked bundle exceeds {MAX_UNPACKED_MB:.0f} MB gate: {unpacked_mb:.2f} MB"
+        )
 
     zip_mb: float | None = None
     if zip_path is None:
@@ -150,7 +164,9 @@ def audit_bundle_structure(dist_root: Path, zip_path: Path | None = None) -> dic
     if zip_path and zip_path.is_file():
         zip_mb = zip_path.stat().st_size / (1024 * 1024)
         if zip_mb > MAX_ZIP_MB:
-            errors.append(f"ZIP archive exceeds {MAX_ZIP_MB:.0f} MB gate: {zip_mb:.2f} MB")
+            errors.append(
+                f"ZIP archive exceeds {MAX_ZIP_MB:.0f} MB gate: {zip_mb:.2f} MB"
+            )
 
     return {
         "file_count": len(all_files),
@@ -194,7 +210,9 @@ def run_isolated_smoke(dist_root: Path, capture_dir: Path | None = None) -> dict
                 f"STDOUT:\n{py_check.stdout}\nSTDERR:\n{py_check.stderr}"
             )
         if "| ERROR" in py_check.stderr:
-            raise RuntimeError(f"Unexpected ERROR logs during portable Agent import:\n{py_check.stderr}")
+            raise RuntimeError(
+                f"Unexpected ERROR logs during portable Agent import:\n{py_check.stderr}"
+            )
 
         # 1B. Verify shared root MaaFramework.dll + OCR models load base resource bundle cleanly
         res_check = subprocess.run(
@@ -230,9 +248,17 @@ def run_isolated_smoke(dist_root: Path, capture_dir: Path | None = None) -> dict
             ui_args.extend(["--capture-ui", str(capture_dir)])
 
         ui_proc = subprocess.run(ui_args, cwd=str(stage), env=ui_env, timeout=45)
-        report_text = report_file.read_text(encoding="utf-8") if report_file.is_file() else ""
-        if ui_proc.returncode != 0 or "STATUS=OK" not in report_text or "UNHANDLED_EXCEPTIONS=0" not in report_text:
-            raise RuntimeError(f"Portable HAA.exe --smoke-ui failed (rc={ui_proc.returncode}):\n{report_text}")
+        report_text = (
+            report_file.read_text(encoding="utf-8") if report_file.is_file() else ""
+        )
+        if (
+            ui_proc.returncode != 0
+            or "STATUS=OK" not in report_text
+            or "UNHANDLED_EXCEPTIONS=0" not in report_text
+        ):
+            raise RuntimeError(
+                f"Portable HAA.exe --smoke-ui failed (rc={ui_proc.returncode}):\n{report_text}"
+            )
 
         # 3. Surface captured screenshots (capture_dir is outside the temp stage, so it survives).
         if capture_dir is not None and capture_dir.is_dir():
@@ -319,7 +345,9 @@ def read_pe_product_version(exe_path: Path) -> str:
 
     lp_trans = ctypes.c_void_p()
     cb_trans = ctypes.c_uint(0)
-    if not version_dll.VerQueryValueW(buf, r"\VarFileInfo\Translation", ctypes.byref(lp_trans), ctypes.byref(cb_trans)):
+    if not version_dll.VerQueryValueW(
+        buf, r"\VarFileInfo\Translation", ctypes.byref(lp_trans), ctypes.byref(cb_trans)
+    ):
         raise ValueError(f"Translation table not found in {exe_path}")
     if cb_trans.value < 4:
         raise ValueError(f"Invalid translation table size in {exe_path}")
@@ -328,7 +356,9 @@ def read_pe_product_version(exe_path: Path) -> str:
     sub_block = f"\\StringFileInfo\\{lang:04x}{codepage:04x}\\ProductVersion"
     lp_val = ctypes.c_void_p()
     cb_val = ctypes.c_uint(0)
-    if not version_dll.VerQueryValueW(buf, sub_block, ctypes.byref(lp_val), ctypes.byref(cb_val)):
+    if not version_dll.VerQueryValueW(
+        buf, sub_block, ctypes.byref(lp_val), ctypes.byref(cb_val)
+    ):
         raise ValueError(f"ProductVersion entry not found in {exe_path}")
     return ctypes.wstring_at(lp_val, cb_val.value).rstrip("\x00").strip()
 
@@ -365,7 +395,9 @@ def _parse_sha256sums(sums_path: Path) -> dict[str, str]:
     return entries
 
 
-def _inspect_zip_assets(zf: zipfile.ZipFile, prefix: str, zip_label: str) -> tuple[str | None, str | None, str | None]:
+def _inspect_zip_assets(
+    zf: zipfile.ZipFile, prefix: str, zip_label: str
+) -> tuple[str | None, str | None, str | None]:
     """Returns (interface_version, content_hash, error)."""
     iface_entry = f"{prefix}interface.json"
     if iface_entry not in zf.namelist():
@@ -376,23 +408,33 @@ def _inspect_zip_assets(zf: zipfile.ZipFile, prefix: str, zip_label: str) -> tup
     for info in zf.infolist():
         if info.is_dir() or not info.filename.startswith(prefix):
             continue
-        rel = info.filename[len(prefix):]
+        rel = info.filename[len(prefix) :]
         if not rel or "__pycache__" in rel.split("/"):
             continue
         low_name = rel.rsplit("/", 1)[-1].lower()
-        if low_name in (".gitignore", RESOURCE_STATE_FILENAME) or low_name.endswith((".pyc", ".pyo")):
+        if low_name in (".gitignore", RESOURCE_STATE_FILENAME) or low_name.endswith(
+            (".pyc", ".pyo")
+        ):
             continue
         data = zf.read(info.filename)
         if rel == "interface.json":
             try:
                 parsed = json.loads(data.decode("utf-8"))
             except Exception as exc:
-                return None, None, f"{zip_label} has invalid JSON in {iface_entry}: {exc}"
+                return (
+                    None,
+                    None,
+                    f"{zip_label} has invalid JSON in {iface_entry}: {exc}",
+                )
             if not isinstance(parsed, dict):
                 return None, None, f"{zip_label} {iface_entry} is not a JSON object"
             raw_ver = str(parsed.get("version") or "").strip()
             if not raw_ver:
-                return None, None, f"{zip_label} {iface_entry} missing non-empty 'version'"
+                return (
+                    None,
+                    None,
+                    f"{zip_label} {iface_entry} missing non-empty 'version'",
+                )
             iface_ver = raw_ver
             canonical_obj = {k: v for k, v in parsed.items() if k != "version"}
             payload = json.dumps(
@@ -419,7 +461,9 @@ def _load_baseline_manifest(manifest_path: Path) -> dict:
         raise ValueError(f"Baseline manifest must be a JSON object: {manifest_path}")
     for key in ("software_version", "resource_version", "assets_content_hash"):
         if not isinstance(data.get(key), str) or not data[key].strip():
-            raise ValueError(f"Baseline manifest {manifest_path} missing required field: {key}")
+            raise ValueError(
+                f"Baseline manifest {manifest_path} missing required field: {key}"
+            )
     return data
 
 
@@ -481,7 +525,9 @@ def verify_release_candidate(
                     try:
                         exe_prod_ver = reader(exe_path)
                     except Exception as exc:
-                        errors.append(f"Failed to read ProductVersion from {full_zip_name} HAA/HAA.exe: {exc}")
+                        errors.append(
+                            f"Failed to read ProductVersion from {full_zip_name} HAA/HAA.exe: {exc}"
+                        )
                     else:
                         if not _product_version_matches(exe_prod_ver, cand_ver):
                             errors.append(
@@ -489,7 +535,9 @@ def verify_release_candidate(
                                 f"expected prefix {cand_ver!r}, got {exe_prod_ver!r}"
                             )
 
-            full_res_ver, full_assets_hash, asset_err = _inspect_zip_assets(zf, "HAA/assets/", full_zip_name)
+            full_res_ver, full_assets_hash, asset_err = _inspect_zip_assets(
+                zf, "HAA/assets/", full_zip_name
+            )
             if asset_err:
                 errors.append(asset_err)
     except zipfile.BadZipFile as exc:
@@ -502,17 +550,25 @@ def verify_release_candidate(
     res_zip_ver: str | None = None
     res_assets_hash: str | None = None
 
-    if expected_resource_version and full_res_ver and full_res_ver != expected_resource_version.strip():
+    if (
+        expected_resource_version
+        and full_res_ver
+        and full_res_ver != expected_resource_version.strip()
+    ):
         errors.append(
             f"Full ZIP interface.json version {full_res_ver!r} does not match expected resource version {expected_resource_version.strip()!r}"
         )
 
     if res_zip_path is None or not res_zip_path.is_file():
-        errors.append(f"Resource ZIP not found: {res_zip_path or '(unresolved resource version)'}")
+        errors.append(
+            f"Resource ZIP not found: {res_zip_path or '(unresolved resource version)'}"
+        )
     else:
         try:
             with zipfile.ZipFile(res_zip_path, "r") as rzf:
-                res_zip_ver, res_assets_hash, res_err = _inspect_zip_assets(rzf, "assets/", res_zip_name)
+                res_zip_ver, res_assets_hash, res_err = _inspect_zip_assets(
+                    rzf, "assets/", res_zip_name
+                )
                 if res_err:
                     errors.append(res_err)
         except zipfile.BadZipFile as exc:
@@ -566,13 +622,19 @@ def verify_release_candidate(
     # Simulated upgrade detection from baseline using UpdateService.CompareVersions rules.
     assets_changed = bool(full_assets_hash and full_assets_hash.lower() != base_hash)
     effective_res_ver = res_zip_ver or full_res_ver or ""
-    resource_update_detected = bool(effective_res_ver) and compare_versions(effective_res_ver, base_res) > 0
+    resource_update_detected = (
+        bool(effective_res_ver) and compare_versions(effective_res_ver, base_res) > 0
+    )
     if assets_changed and effective_res_ver and not resource_update_detected:
         errors.append(
             f"Assets changed relative to baseline ({base_hash[:16]}... -> {full_assets_hash[:16]}...), "
             f"but resource version {effective_res_ver!r} is not > baseline {base_res!r}"
         )
-    elif not assets_changed and effective_res_ver and compare_versions(effective_res_ver, base_res) < 0:
+    elif (
+        not assets_changed
+        and effective_res_ver
+        and compare_versions(effective_res_ver, base_res) < 0
+    ):
         errors.append(
             f"Resource version regressed below baseline: {effective_res_ver!r} < {base_res!r}"
         )
@@ -599,20 +661,35 @@ def verify_release_candidate(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify portable HAA bundle quality & runtime gates.")
+    parser = argparse.ArgumentParser(
+        description="Verify portable HAA bundle quality & runtime gates."
+    )
     parser.add_argument("--dist", type=Path, default=DEFAULT_DIST)
     parser.add_argument("--zip", type=Path, default=None)
     parser.add_argument("--skip-runtime", action="store_true")
     parser.add_argument("--capture-ui", type=Path, default=None)
-    parser.add_argument("--candidate-version", default=None, help="Verify release candidate ZIPs for X.Y.Z")
+    parser.add_argument(
+        "--candidate-version",
+        default=None,
+        help="Verify release candidate ZIPs for X.Y.Z",
+    )
     parser.add_argument(
         "--baseline-manifest",
         type=Path,
         default=DEFAULT_BASELINE_MANIFEST,
         help="Path to version-controlled release baseline manifest JSON",
     )
-    parser.add_argument("--dist-dir", type=Path, default=None, help="Directory holding candidate ZIPs and SHA256SUMS.txt")
-    parser.add_argument("--expected-resource-version", default=None, help="Optional expected resource version (e.g. v1.0.6)")
+    parser.add_argument(
+        "--dist-dir",
+        type=Path,
+        default=None,
+        help="Directory holding candidate ZIPs and SHA256SUMS.txt",
+    )
+    parser.add_argument(
+        "--expected-resource-version",
+        default=None,
+        help="Optional expected resource version (e.g. v1.0.6)",
+    )
     args = parser.parse_args(argv)
 
     if args.candidate_version is not None:
@@ -647,7 +724,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def _audit_and_run(args: argparse.Namespace) -> int:
     audit = audit_bundle_structure(args.dist, args.zip)
-    print(f"[AUDIT] files={audit['file_count']}, unpacked={audit['unpacked_mb']} MB, zip={audit['zip_mb']} MB")
+    print(
+        f"[AUDIT] files={audit['file_count']}, unpacked={audit['unpacked_mb']} MB, zip={audit['zip_mb']} MB"
+    )
     if audit["errors"]:
         for err in audit["errors"]:
             print(f"[FAIL] {err}")

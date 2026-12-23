@@ -19,7 +19,7 @@ _TEMPLATE_DIR_CACHE: dict[str, list[Path]] = {}
 class TraverseMatch(CustomRecognition):
     """
     遍历文件夹下的所有png/jpg模板, 支持输出所有匹配对象以及其对应的最可能模板
-    
+
     Args:
         pipeline输入参数要求:
         {
@@ -53,12 +53,19 @@ class TraverseMatch(CustomRecognition):
     }
     若未识别到则box返回None,detail返回None
     """
+
     def __init__(self):
         super().__init__()
         self.BASE_PATH = self._detect_image_base_dir()
-        self.CHAR_DATA = (resource_repo.get_char_data() if resource_repo else None) or data_io.read_data(proj_path.CHAR_FILE)
-        self.CHAR_LOWSTAR_DATA = (resource_repo.get_char_lowstar_data() if resource_repo else None) or data_io.read_data(proj_path.CHAR_LOWSTAR_FILE)
-        self.AR_DATA = (resource_repo.get_ar_data() if resource_repo else None) or data_io.read_data(proj_path.AR_FILE)
+        self.CHAR_DATA = (
+            resource_repo.get_char_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.CHAR_FILE)
+        self.CHAR_LOWSTAR_DATA = (
+            resource_repo.get_char_lowstar_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.CHAR_LOWSTAR_FILE)
+        self.AR_DATA = (
+            resource_repo.get_ar_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.AR_FILE)
         self.ELEMENTS = [
             "all",
             "dark",
@@ -109,14 +116,16 @@ class TraverseMatch(CustomRecognition):
         ]
         for prefix in removable_prefixes:
             if path_str.startswith(prefix):
-                path_str = path_str[len(prefix):]
+                path_str = path_str[len(prefix) :]
                 break
 
         try:
-            image_root_rel = self.BASE_PATH.relative_to(proj_path.PROJECT_ROOT).as_posix()
+            image_root_rel = self.BASE_PATH.relative_to(
+                proj_path.PROJECT_ROOT
+            ).as_posix()
             prefix = f"{image_root_rel}/"
             if path_str.startswith(prefix):
-                path_str = path_str[len(prefix):]
+                path_str = path_str[len(prefix) :]
         except ValueError:
             pass
 
@@ -142,7 +151,7 @@ class TraverseMatch(CustomRecognition):
         # 处理 custom_recognition_param，MAA 框架会自动转换为 JSON 字符串或字典
         param_raw = argv.custom_recognition_param
         param = {}
-        
+
         # 如果是字符串，进行 JSON 解析
         if isinstance(param_raw, str):
             if param_raw:
@@ -154,10 +163,10 @@ class TraverseMatch(CustomRecognition):
         elif isinstance(param_raw, dict):
             # 直接传字典时，MAA 会将其转换为字符串，所以这个分支可能不会执行
             param = param_raw
-            logger.info(f"param_raw 本身是字典")
+            logger.info("param_raw 本身是字典")
         else:
             logger.info(f"param_raw 类型: {type(param_raw)}")
-        
+
         char_name = param.get("name", None)
         char_id = param.get("id", None)
         if isinstance(param.get("id"), int):
@@ -168,7 +177,7 @@ class TraverseMatch(CustomRecognition):
         ar_mode = False
         ar_name = None
         char_element = None
-        
+
         logger.info(f"角色名: {char_name}, 角色ID: {char_id}")
 
         # 低星模式优先：有角色名、无角色ID、且提供了合法 element
@@ -182,11 +191,18 @@ class TraverseMatch(CustomRecognition):
 
         if lowstar_mode:
             template_path = self._resolve_image_path(
-                self.CHAR_LOWSTAR_DATA.get(char_name, {}).get(char_element, {}).get("path", "").strip().strip('"').strip("'")
+                self.CHAR_LOWSTAR_DATA.get(char_name, {})
+                .get(char_element, {})
+                .get("path", "")
+                .strip()
+                .strip('"')
+                .strip("'")
             )
         elif char_name and char_id:
             char_data = self.CHAR_DATA.get(char_name, {})
-            char_info = char_data.get(char_id, {}) if isinstance(char_data, dict) else {}
+            char_info = (
+                char_data.get(char_id, {}) if isinstance(char_data, dict) else {}
+            )
             raw_path = char_info.get("path", "") if isinstance(char_info, dict) else ""
             if not raw_path:
                 logger.error(f"角色索引或模板路径不存在: {char_name} {char_id}")
@@ -215,7 +231,7 @@ class TraverseMatch(CustomRecognition):
             else:
                 logger.info("未提供有效的 AR 数据")
                 return CustomRecognition.AnalyzeResult(box=None, detail=None)
-        
+
         match_detail = None
         template = None
 
@@ -244,7 +260,8 @@ class TraverseMatch(CustomRecognition):
             tpl_files = _TEMPLATE_DIR_CACHE.get(cache_key)
             if tpl_files is None:
                 tpl_files = sorted(
-                    p for p in template_path.rglob("*")
+                    p
+                    for p in template_path.rglob("*")
                     if p.is_file() and p.suffix.lower() in (".png", ".jpg")
                 )
                 _TEMPLATE_DIR_CACHE[cache_key] = tpl_files
@@ -258,27 +275,28 @@ class TraverseMatch(CustomRecognition):
                     "UtilsFeatureMatch",
                     argv.image,
                     pipeline_override={
-                        "UtilsFeatureMatch": {
-                            "recognition": {
-                                "param": fm_param
-                            }
-                        }
-                    }
+                        "UtilsFeatureMatch": {"recognition": {"param": fm_param}}
+                    },
                 )
 
                 if reco_result and reco_result.hit and reco_result.filtered_results:
                     min_count = 15 if single_target else 11
                     for fr in reco_result.filtered_results:
                         box = [fr.box[0], fr.box[1], fr.box[2], fr.box[3]]
-                        count = fr.count if hasattr(fr, 'count') else 0
+                        count = fr.count if hasattr(fr, "count") else 0
                         if count < min_count or fr.box[0] == 0:
                             logger.debug(f"{tpl_rel} 结果无效(count={count})，跳过")
                             continue
                         if single_target and count < 32:
                             try:
                                 from utils import avatar_identifier as _av_id
+
                                 if not _av_id.verify_character_portrait(
-                                    argv.image, box, char_name, char_id, char_element or ""
+                                    argv.image,
+                                    box,
+                                    char_name,
+                                    char_id,
+                                    char_element or "",
                                 ):
                                     logger.debug(
                                         f"{tpl_rel} 边框特征弱命中(count={count})但内框头像色彩不符，已拒绝误判"
@@ -287,12 +305,14 @@ class TraverseMatch(CustomRecognition):
                             except Exception:
                                 pass
                         logger.info(f"命中模板: {tpl_rel}，位置: {box}, 计数: {count}")
-                        all_hits.append({
-                            "template": str(tpl_rel),
-                            "skin": extract_skin_from_template(str(tpl_rel)),
-                            "box": box,
-                            "count": count,
-                        })
+                        all_hits.append(
+                            {
+                                "template": str(tpl_rel),
+                                "skin": extract_skin_from_template(str(tpl_rel)),
+                                "box": box,
+                                "count": count,
+                            }
+                        )
                     if single_target and any(h["count"] >= 40 for h in all_hits):
                         break
                 else:
@@ -353,11 +373,10 @@ class TraverseMatch(CustomRecognition):
                             "name": char_name,
                             "id": char_id,
                             "count": r["count"],
-                            "iffriend": False
+                            "iffriend": False,
                         }
                     return CustomRecognition.AnalyzeResult(
-                        box=[0, 0, 1, 1],
-                        detail=multi_detail
+                        box=[0, 0, 1, 1], detail=multi_detail
                     )
                 else:
                     # 图片中只有一个对象位置
@@ -369,8 +388,8 @@ class TraverseMatch(CustomRecognition):
                             "path": r["template"],
                             "name": char_name,
                             "id": char_id,
-                            "iffriend": False
-                        }
+                            "iffriend": False,
+                        },
                     )
             else:
                 logger.info("未找到任何匹配项")
@@ -399,9 +418,16 @@ class TraverseMatch(CustomRecognition):
             matched_box = None
             if ar_reco and getattr(ar_reco, "hit", False):
                 best_ar = getattr(ar_reco, "best_result", None)
-                raw_ar_box = getattr(best_ar, "box", None) or getattr(ar_reco, "box", None)
+                raw_ar_box = getattr(best_ar, "box", None) or getattr(
+                    ar_reco, "box", None
+                )
                 if raw_ar_box:
-                    matched_box = [int(raw_ar_box[0]), int(raw_ar_box[1]), int(raw_ar_box[2]), int(raw_ar_box[3])]
+                    matched_box = [
+                        int(raw_ar_box[0]),
+                        int(raw_ar_box[1]),
+                        int(raw_ar_box[2]),
+                        int(raw_ar_box[3]),
+                    ]
             if matched_box:
                 logger.info(f"找到 AR: {template}，位置: {matched_box}")
                 return CustomRecognition.AnalyzeResult(
@@ -409,17 +435,21 @@ class TraverseMatch(CustomRecognition):
                     detail={"path": str(template), "name": ar_name},
                 )
             return CustomRecognition.AnalyzeResult(box=None, detail=None)
-        
+
         else:
             logger.info(f"模板路径不存在: {template_path}")
-        
+
         return CustomRecognition.AnalyzeResult(
             box=match_detail.box if match_detail and match_detail.box else None,
-            detail={"path": str(template),
-                    "name": ar_name,
-                     } if match_detail and match_detail.box and ar_mode else None
+            detail={
+                "path": str(template),
+                "name": ar_name,
+            }
+            if match_detail and match_detail.box and ar_mode
+            else None,
         )
-    
+
+
 @AgentServer.custom_recognition("GroupAvatarInfo")
 class GroupAvatarInfo(CustomRecognition):
     """
@@ -444,15 +474,16 @@ class GroupAvatarInfo(CustomRecognition):
                 "name": str
             }
         }
-        
+
     Returns:
         若为单对象则box返回为对应的位置，detail返回为该对象的识别信息
         若为多对象则box返回[0,0,1,1]，detail返回为一个字典
         若未识别到则box返回None, detail返回None
     """
+
     def __init__(self):
         super().__init__()
-        self.ROI = [456, 21 , 965, 155] #块
+        self.ROI = [456, 21, 965, 155]  # 块
         self.DEAFAULT_PARAM_A = {
             "name": "kyouma",
             "id": 2,
@@ -462,7 +493,7 @@ class GroupAvatarInfo(CustomRecognition):
             "ATK": 0,
             "HP": 0,
             "AR": None,
-            "iffriend": True
+            "iffriend": True,
         }
         self.DEAFAULT_PARAM_B = {
             "name": "kyouma",
@@ -473,17 +504,16 @@ class GroupAvatarInfo(CustomRecognition):
             "SATK": 0,
             "SHP": 0,
             "AR": None,
-            "iffriend": True
+            "iffriend": True,
         }
-    
-    
+
     def analyze(
         self,
         context: Context,
         argv: CustomRecognition.AnalyzeArg,
     ) -> CustomRecognition.AnalyzeResult:
         param = json.loads(argv.custom_recognition_param)
-        
+
         # 处理参数：可能是字符串（JSON）或字典
         if isinstance(param, str):
             try:
@@ -492,14 +522,26 @@ class GroupAvatarInfo(CustomRecognition):
                 logger.info(f"无法解析参数: {e}，将使用默认参数")
                 param = self.DEAFAULT_PARAM_A
 
-        if param is None or (isinstance(param, dict) and not param.get("name") and not param.get("AR")):
+        if param is None or (
+            isinstance(param, dict) and not param.get("name") and not param.get("AR")
+        ):
             logger.debug("GroupAvatarInfo 未提供角色或 AR 筛选条件，跳过模板扫描")
             return CustomRecognition.AnalyzeResult(box=None, detail=None)
 
         if isinstance(param, dict):
-            if param.get("Level") or param.get("ATK") or param.get("HP") or param.get("Skill"):
+            if (
+                param.get("Level")
+                or param.get("ATK")
+                or param.get("HP")
+                or param.get("Skill")
+            ):
                 template_type = "A"
-            elif param.get("SLevel") or param.get("SATK") or param.get("SHP") or param.get("SSkill"):
+            elif (
+                param.get("SLevel")
+                or param.get("SATK")
+                or param.get("SHP")
+                or param.get("SSkill")
+            ):
                 template_type = "B"
             else:
                 template_type = "A"
@@ -516,21 +558,55 @@ class GroupAvatarInfo(CustomRecognition):
         output = {
             param["name"]: {
                 param["id"]: {
-                    "Level": param.get("Level", self.DEAFAULT_PARAM_A["Level"] if template_type == "A" else None),
-                    "SLevel": param.get("SLevel", self.DEAFAULT_PARAM_B["SLevel"] if template_type == "B" else None),
-                    "Skill": param.get("Skill", self.DEAFAULT_PARAM_A["Skill"]  if template_type == "A" else None),
-                    "SSkill": param.get("SSkill", self.DEAFAULT_PARAM_B["SSkill"] if template_type == "B" else None),
-                    "S.A.Lv": param.get("S.A.Lv", self.DEAFAULT_PARAM_B["S.A.Lv"] if template_type == "B" else self.DEAFAULT_PARAM_A["S.A.Lv"]),
-                    "ATK": param.get("ATK", self.DEAFAULT_PARAM_A["ATK"] if template_type == "A" else None),
-                    "SATK": param.get("SATK", self.DEAFAULT_PARAM_B["SATK"] if template_type == "B" else None),
-                    "HP": param.get("HP", self.DEAFAULT_PARAM_A["HP"] if template_type == "A" else None),
-                    "SHP": param.get("SHP", self.DEAFAULT_PARAM_B["SHP"] if template_type == "B" else None),
-                    "AR": {
-                        "name": param.get("AR", None),
-                        "matched": True
-                    },
+                    "Level": param.get(
+                        "Level",
+                        self.DEAFAULT_PARAM_A["Level"]
+                        if template_type == "A"
+                        else None,
+                    ),
+                    "SLevel": param.get(
+                        "SLevel",
+                        self.DEAFAULT_PARAM_B["SLevel"]
+                        if template_type == "B"
+                        else None,
+                    ),
+                    "Skill": param.get(
+                        "Skill",
+                        self.DEAFAULT_PARAM_A["Skill"]
+                        if template_type == "A"
+                        else None,
+                    ),
+                    "SSkill": param.get(
+                        "SSkill",
+                        self.DEAFAULT_PARAM_B["SSkill"]
+                        if template_type == "B"
+                        else None,
+                    ),
+                    "S.A.Lv": param.get(
+                        "S.A.Lv",
+                        self.DEAFAULT_PARAM_B["S.A.Lv"]
+                        if template_type == "B"
+                        else self.DEAFAULT_PARAM_A["S.A.Lv"],
+                    ),
+                    "ATK": param.get(
+                        "ATK",
+                        self.DEAFAULT_PARAM_A["ATK"] if template_type == "A" else None,
+                    ),
+                    "SATK": param.get(
+                        "SATK",
+                        self.DEAFAULT_PARAM_B["SATK"] if template_type == "B" else None,
+                    ),
+                    "HP": param.get(
+                        "HP",
+                        self.DEAFAULT_PARAM_A["HP"] if template_type == "A" else None,
+                    ),
+                    "SHP": param.get(
+                        "SHP",
+                        self.DEAFAULT_PARAM_B["SHP"] if template_type == "B" else None,
+                    ),
+                    "AR": {"name": param.get("AR", None), "matched": True},
                     "iffriend": True,
-                    "path": None
+                    "path": None,
                 }
             }
         }
@@ -547,26 +623,31 @@ class GroupAvatarInfo(CustomRecognition):
                             "custom_recognition": "TraverseMatch",
                             "custom_recognition_param": {
                                 "name": param["name"],
-                                "id": param["id"]
-                            }
-                        }
+                                "id": param["id"],
+                            },
+                        },
                     }
                 }
-            }
+            },
         )
-        
+
         # 统一处理 avatar.box：转换为 list 格式
         avatar_box = None
         if avatar and avatar.hit and avatar.box:
             try:
-                avatar_box = [avatar.box[0], avatar.box[1], avatar.box[2], avatar.box[3]]
+                avatar_box = [
+                    avatar.box[0],
+                    avatar.box[1],
+                    avatar.box[2],
+                    avatar.box[3],
+                ]
             except (IndexError, TypeError):
                 avatar_box = None
-        
+
         if not avatar or not avatar.hit or avatar_box is None:
             logger.info(f"未找到角色: {param['name']} {param['id']}")
             return CustomRecognition.AnalyzeResult(box=None, detail=None)
-        
+
         # 获取详细信息，best_result.detail 可能是 dict 或 JSON 字符串
         detail_dict = {}
         if avatar.best_result and avatar.best_result.detail:
@@ -579,10 +660,14 @@ class GroupAvatarInfo(CustomRecognition):
                 except (json.JSONDecodeError, TypeError):
                     detail_dict = {}
             logger.info(f"detail_dict 键列表: {list(detail_dict.keys())}")
-        
+
         # 判断是否为多结果（特征：box 为 [0,0,1,1]）
-        is_multi = (avatar_box[0] == 0 and avatar_box[1] == 0
-                and avatar_box[2] == 1 and avatar_box[3] == 1)
+        is_multi = (
+            avatar_box[0] == 0
+            and avatar_box[1] == 0
+            and avatar_box[2] == 1
+            and avatar_box[3] == 1
+        )
 
         # ===== 内部辅助函数：对单个 ROI 执行 OCR 并填充结果到 entry =====
         @staticmethod
@@ -599,14 +684,9 @@ class GroupAvatarInfo(CustomRecognition):
                     argv.image,
                     pipeline_override={
                         "UtilsOCR": {
-                            "recognition": {
-                                "param": {
-                                    "roi": ROI,
-                                    "expected": "\\d+"
-                                }
-                            }
+                            "recognition": {"param": {"roi": ROI, "expected": "\\d+"}}
                         }
-                    }
+                    },
                 )
                 if not res:
                     return
@@ -616,41 +696,76 @@ class GroupAvatarInfo(CustomRecognition):
 
                 for text in texts:
                     low_txt = str(text.text or "").lower()
-                    if "level" in low_txt or match_mgr.fuzzy_match(text.text, "Level", 0.8):
+                    if "level" in low_txt or match_mgr.fuzzy_match(
+                        text.text, "Level", 0.8
+                    ):
                         for num in nums:
-                            if (num.box[0] - text.box[0]) in range(65, 165) and (num.box[1] - text.box[1]) in range(-12, 12):
-                                levres = [_parse_int(temp) for temp in num.text.split("/")]
+                            if (num.box[0] - text.box[0]) in range(65, 165) and (
+                                num.box[1] - text.box[1]
+                            ) in range(-12, 12):
+                                levres = [
+                                    _parse_int(temp) for temp in num.text.split("/")
+                                ]
                                 if levres and levres[0] is not None:
                                     entry["Level"] = levres[0]
-                                    logger.debug(f"识别到等级: {levres[0]}，角色 {param['name']} {param['id']}")
+                                    logger.debug(
+                                        f"识别到等级: {levres[0]}，角色 {param['name']} {param['id']}"
+                                    )
                                 break
                         continue
-                    elif "skil" in low_txt or ".a.lv" in low_txt or "s.a" in low_txt or match_mgr.fuzzy_match(text.text, ["Skill/S.A.Lv", "SkilI/S.A.Lv"], 0.8):
+                    elif (
+                        "skil" in low_txt
+                        or ".a.lv" in low_txt
+                        or "s.a" in low_txt
+                        or match_mgr.fuzzy_match(
+                            text.text, ["Skill/S.A.Lv", "SkilI/S.A.Lv"], 0.8
+                        )
+                    ):
                         for num in nums:
-                            if (num.box[0] - text.box[0]) in range(65, 165) and (num.box[1] - text.box[1]) in range(-12, 12):
-                                skillres = [_parse_int(temp) for temp in num.text.split("/")]
-                                if len(skillres) >= 2 and skillres[0] is not None and skillres[1] is not None:
+                            if (num.box[0] - text.box[0]) in range(65, 165) and (
+                                num.box[1] - text.box[1]
+                            ) in range(-12, 12):
+                                skillres = [
+                                    _parse_int(temp) for temp in num.text.split("/")
+                                ]
+                                if (
+                                    len(skillres) >= 2
+                                    and skillres[0] is not None
+                                    and skillres[1] is not None
+                                ):
                                     entry["Skill"] = skillres[0]
                                     entry["S.A.Lv"] = skillres[1]
-                                    logger.debug(f"识别到技能: {skillres[0]}，S.A.Lv: {skillres[1]}，角色 {param['name']} {param['id']}")
+                                    logger.debug(
+                                        f"识别到技能: {skillres[0]}，S.A.Lv: {skillres[1]}，角色 {param['name']} {param['id']}"
+                                    )
                                 break
                         continue
                     elif "hp" in low_txt or match_mgr.fuzzy_match(text.text, "HP", 0.8):
                         for num in nums:
-                            if (num.box[0] - text.box[0]) in range(65, 165) and (num.box[1] - text.box[1]) in range(-12, 12):
+                            if (num.box[0] - text.box[0]) in range(65, 165) and (
+                                num.box[1] - text.box[1]
+                            ) in range(-12, 12):
                                 hpres = _parse_int(num.text)
                                 if hpres is not None:
                                     entry["HP"] = hpres
-                                    logger.debug(f"识别到 HP: {hpres}，角色 {param['name']} {param['id']}")
+                                    logger.debug(
+                                        f"识别到 HP: {hpres}，角色 {param['name']} {param['id']}"
+                                    )
                                 break
                         continue
-                    elif "atk" in low_txt or match_mgr.fuzzy_match(text.text, "ATK", 0.8):
+                    elif "atk" in low_txt or match_mgr.fuzzy_match(
+                        text.text, "ATK", 0.8
+                    ):
                         for num in nums:
-                            if (num.box[0] - text.box[0]) in range(65, 165) and (num.box[1] - text.box[1]) in range(-12, 12):
+                            if (num.box[0] - text.box[0]) in range(65, 165) and (
+                                num.box[1] - text.box[1]
+                            ) in range(-12, 12):
                                 atkres = _parse_int(num.text)
                                 if atkres is not None:
                                     entry["ATK"] = atkres
-                                    logger.debug(f"识别到 ATK: {atkres}，角色 {param['name']} {param['id']}")
+                                    logger.debug(
+                                        f"识别到 ATK: {atkres}，角色 {param['name']} {param['id']}"
+                                    )
                                 break
                         continue
 
@@ -662,26 +777,42 @@ class GroupAvatarInfo(CustomRecognition):
                         "UtilsOCR": {
                             "recognition": {
                                 "param": {
-                                    "roi": [ROI[0]+895, ROI[1]+15, ROI[2]-895, ROI[3]-15],
-                                    "expected": "\\d+"
+                                    "roi": [
+                                        ROI[0] + 895,
+                                        ROI[1] + 15,
+                                        ROI[2] - 895,
+                                        ROI[3] - 15,
+                                    ],
+                                    "expected": "\\d+",
                                 }
                             }
                         }
-                    }
+                    },
                 )
-                texts = sorted((getattr(res, "filtered_results", None) or []), key=lambda x: x.box[1])
+                texts = sorted(
+                    (getattr(res, "filtered_results", None) or []),
+                    key=lambda x: x.box[1],
+                )
                 if not texts:
                     return
                 slevel = _parse_int(texts[0].text)
                 if slevel is not None:
                     entry["SLevel"] = slevel
-                    logger.info(f"识别到种子等级: {slevel}，角色 {param['name']} {param['id']}")
+                    logger.info(
+                        f"识别到种子等级: {slevel}，角色 {param['name']} {param['id']}"
+                    )
                 entry["SSkill"] = int(texts[1].text)
-                logger.info(f"识别到种子技能: {texts[1].text}，角色 {param['name']} {param['id']}")
+                logger.info(
+                    f"识别到种子技能: {texts[1].text}，角色 {param['name']} {param['id']}"
+                )
                 entry["SHP"] = int(texts[2].text)
-                logger.info(f"识别到种子 HP: {texts[2].text}，角色 {param['name']} {param['id']}")
+                logger.info(
+                    f"识别到种子 HP: {texts[2].text}，角色 {param['name']} {param['id']}"
+                )
                 entry["SATK"] = int(texts[3].text)
-                logger.info(f"识别到种子 ATK: {texts[3].text}，角色 {param['name']} {param['id']}")
+                logger.info(
+                    f"识别到种子 ATK: {texts[3].text}，角色 {param['name']} {param['id']}"
+                )
 
         def _fill_ar(entry, character_box=None, card_roi=None):
             if param.get("AR"):
@@ -689,7 +820,11 @@ class GroupAvatarInfo(CustomRecognition):
                 ar_name = ar_raw.get("name") if isinstance(ar_raw, dict) else ar_raw
                 ar_param = {"AR": {"name": ar_name}}
                 target_roi = None
-                if isinstance(character_box, (list, tuple)) and len(character_box) == 4 and character_box[2] > 1:
+                if (
+                    isinstance(character_box, (list, tuple))
+                    and len(character_box) == 4
+                    and character_box[2] > 1
+                ):
                     target_roi = [
                         int(character_box[0]) + 116,
                         int(character_box[1]) - 6,
@@ -714,16 +849,18 @@ class GroupAvatarInfo(CustomRecognition):
                                 "param": {
                                     "custom_recognition": "TraverseMatch",
                                     "custom_recognition_param": ar_param,
-                                }
+                                },
                             }
                         }
-                    }
+                    },
                 )
                 entry["AR"] = {
                     "name": ar_name,
-                    "matched": bool(ar_result and ar_result.box)
+                    "matched": bool(ar_result and ar_result.box),
                 }
-                logger.info(f"AR 识别结果 {ar_name}: {'匹配' if ar_result and ar_result.box else '未匹配'}")
+                logger.info(
+                    f"AR 识别结果 {ar_name}: {'匹配' if ar_result and ar_result.box else '未匹配'}"
+                )
             else:
                 logger.debug("未指定 AR，跳过 AR 识别")
 
@@ -735,25 +872,67 @@ class GroupAvatarInfo(CustomRecognition):
                     continue
                 res_val = detail_dict[res_key]
                 res_box = res_val.get("box", [0, 0, 1, 1])
-                ROI = [res_box[0] - self.ROI[0], res_box[1] - self.ROI[1], self.ROI[2], self.ROI[3]]
+                ROI = [
+                    res_box[0] - self.ROI[0],
+                    res_box[1] - self.ROI[1],
+                    self.ROI[2],
+                    self.ROI[3],
+                ]
                 logger.info(f"多结果 {res_key}: ROI={ROI}, box={res_box}")
 
                 # 格式: charname/id/res_\d/entry
                 entry = {
-                    "Level": param.get("Level", self.DEAFAULT_PARAM_A["Level"] if template_type == "A" else None),
-                    "SLevel": param.get("SLevel", self.DEAFAULT_PARAM_B["SLevel"] if template_type == "B" else None),
-                    "Skill": param.get("Skill", self.DEAFAULT_PARAM_A["Skill"] if template_type == "A" else None),
-                    "SSkill": param.get("SSkill", self.DEAFAULT_PARAM_B["SSkill"] if template_type == "B" else None),
-                    "S.A.Lv": param.get("S.A.Lv", self.DEAFAULT_PARAM_B["S.A.Lv"] if template_type == "B" else self.DEAFAULT_PARAM_A["S.A.Lv"]),
-                    "ATK": param.get("ATK", self.DEAFAULT_PARAM_A["ATK"] if template_type == "A" else None),
-                    "SATK": param.get("SATK", self.DEAFAULT_PARAM_B["SATK"] if template_type == "B" else None),
-                    "HP": param.get("HP", self.DEAFAULT_PARAM_A["HP"] if template_type == "A" else None),
-                    "SHP": param.get("SHP", self.DEAFAULT_PARAM_B["SHP"] if template_type == "B" else None),
+                    "Level": param.get(
+                        "Level",
+                        self.DEAFAULT_PARAM_A["Level"]
+                        if template_type == "A"
+                        else None,
+                    ),
+                    "SLevel": param.get(
+                        "SLevel",
+                        self.DEAFAULT_PARAM_B["SLevel"]
+                        if template_type == "B"
+                        else None,
+                    ),
+                    "Skill": param.get(
+                        "Skill",
+                        self.DEAFAULT_PARAM_A["Skill"]
+                        if template_type == "A"
+                        else None,
+                    ),
+                    "SSkill": param.get(
+                        "SSkill",
+                        self.DEAFAULT_PARAM_B["SSkill"]
+                        if template_type == "B"
+                        else None,
+                    ),
+                    "S.A.Lv": param.get(
+                        "S.A.Lv",
+                        self.DEAFAULT_PARAM_B["S.A.Lv"]
+                        if template_type == "B"
+                        else self.DEAFAULT_PARAM_A["S.A.Lv"],
+                    ),
+                    "ATK": param.get(
+                        "ATK",
+                        self.DEAFAULT_PARAM_A["ATK"] if template_type == "A" else None,
+                    ),
+                    "SATK": param.get(
+                        "SATK",
+                        self.DEAFAULT_PARAM_B["SATK"] if template_type == "B" else None,
+                    ),
+                    "HP": param.get(
+                        "HP",
+                        self.DEAFAULT_PARAM_A["HP"] if template_type == "A" else None,
+                    ),
+                    "SHP": param.get(
+                        "SHP",
+                        self.DEAFAULT_PARAM_B["SHP"] if template_type == "B" else None,
+                    ),
                     "AR": {"name": param.get("AR", None), "matched": True},
                     "iffriend": True,
                     "path": res_val.get("path"),
-                    "skin": res_val.get("skin")
-                    ,"box": res_box
+                    "skin": res_val.get("skin"),
+                    "box": res_box,
                 }
 
                 _fill_ocr(entry, ROI)
@@ -761,8 +940,7 @@ class GroupAvatarInfo(CustomRecognition):
                 multi_output[res_key] = entry
 
             return CustomRecognition.AnalyzeResult(
-                box=[0, 0, 1, 1],
-                detail={param["name"]: {param["id"]: multi_output}}
+                box=[0, 0, 1, 1], detail={param["name"]: {param["id"]: multi_output}}
             )
 
         # ===== 单结果模式（保留原有逻辑）=====
@@ -779,22 +957,26 @@ class GroupAvatarInfo(CustomRecognition):
             "AR": output[param["name"]][param["id"]]["AR"],
             "iffriend": output[param["name"]][param["id"]]["iffriend"],
             "path": detail_dict.get("path") if detail_dict else None,
-            "box": avatar_box
+            "box": avatar_box,
         }
-        
+
         if detail_dict:
-            logger.info(f"找到角色: {detail_dict.get('name')} {detail_dict.get('id')}，位置: {avatar_box}, 路径: {detail_dict.get('path')}")
-        
+            logger.info(
+                f"找到角色: {detail_dict.get('name')} {detail_dict.get('id')}，位置: {avatar_box}, 路径: {detail_dict.get('path')}"
+            )
+
         # 用 avatar_box 计算 ROI
-        ROI = [avatar_box[0]-self.ROI[0], avatar_box[1]-self.ROI[1], self.ROI[2], self.ROI[3]]
+        ROI = [
+            avatar_box[0] - self.ROI[0],
+            avatar_box[1] - self.ROI[1],
+            self.ROI[2],
+            self.ROI[3],
+        ]
         logger.info(f"角色 {param['name']} {param['id']} 的 ROI: {ROI}")
-        
+
         _fill_ocr(single_entry, ROI)
         _fill_ar(single_entry, avatar_box, ROI)
-        
+
         output[param["name"]][param["id"]] = {"res_0": single_entry}
 
-        return CustomRecognition.AnalyzeResult(
-            box=ROI,
-            detail=output
-        )
+        return CustomRecognition.AnalyzeResult(box=ROI, detail=output)

@@ -1,4 +1,5 @@
 """Lightweight ctypes wrapper for haa_ocr_tiny.dll (PP-OCRv6 Tiny AVX2+FMA+F16C)."""
+
 from __future__ import annotations
 
 import atexit
@@ -69,7 +70,11 @@ def resolve_tiny_ocr_paths(env_dir: str | None = None) -> tuple[Path, Path, Path
                 keys = parent_keys
         if dll.is_file() and weights.is_file() and keys.is_file():
             return dll, weights, keys
-    return _DEFAULT_BUILD / _DLL_NAME, _DEFAULT_BUILD / _WEIGHTS_NAME, _NATIVE_DIR / _KEYS_NAME
+    return (
+        _DEFAULT_BUILD / _DLL_NAME,
+        _DEFAULT_BUILD / _WEIGHTS_NAME,
+        _NATIVE_DIR / _KEYS_NAME,
+    )
 
 
 DEFAULT_DLL, DEFAULT_WEIGHTS, DEFAULT_KEYS = resolve_tiny_ocr_paths()
@@ -100,7 +105,9 @@ def check_cpu_supported(dll_path: Path | str | None = None) -> bool:
     with _CPU_LOCK:
         if _CPU_SUPPORTED is not None:
             return _CPU_SUPPORTED
-        target_dll = Path(dll_path) if dll_path is not None else resolve_tiny_ocr_paths()[0]
+        target_dll = (
+            Path(dll_path) if dll_path is not None else resolve_tiny_ocr_paths()[0]
+        )
         if not target_dll.is_file():
             return False
         lib = ct.CDLL(str(target_dll))
@@ -147,7 +154,9 @@ def _resolve_width(h: int, w: int, width: int | None) -> int:
         width = max(96, ((min(320, scaled_w) + 15) // 16) * 16)
     width = int(width)
     if width < 16 or width > MAX_WIDTH or (width & 15) != 0:
-        raise ValueError(f"width must be a multiple of 16 in [16, {MAX_WIDTH}], got {width}")
+        raise ValueError(
+            f"width must be a multiple of 16 in [16, {MAX_WIDTH}], got {width}"
+        )
     return width
 
 
@@ -175,7 +184,9 @@ def preprocess_bgr(bgr: np.ndarray, width: int | None = None) -> np.ndarray:
     width = _resolve_width(h, w, width)
     rw = min(width, scaled_w)
     out = np.zeros((1, 3, 48, width), dtype=np.float32)
-    out[0, :, :, :rw] = _resize_bilinear(bgr, 48, rw).transpose(2, 0, 1) * (1.0 / 127.5) - 1.0
+    out[0, :, :, :rw] = (
+        _resize_bilinear(bgr, 48, rw).transpose(2, 0, 1) * (1.0 / 127.5) - 1.0
+    )
     return out
 
 
@@ -191,7 +202,9 @@ class TinyOcrEngine:
         self._handle = None
         self._lock = threading.Lock()
         if _CPU_SUPPORTED is False:
-            raise RuntimeError("CPU does not support required AVX2+FMA+F16C instructions (rc=-2)")
+            raise RuntimeError(
+                "CPU does not support required AVX2+FMA+F16C instructions (rc=-2)"
+            )
         if dll_path is None or weight_path is None or keys_path is None:
             def_dll, def_weights, def_keys = resolve_tiny_ocr_paths()
             if dll_path is None:
@@ -204,13 +217,25 @@ class TinyOcrEngine:
         self._lib.tiny_cpu_supported.restype = ct.c_int
         self._lib.tiny_create.argtypes = [ct.c_char_p, ct.c_int, ct.POINTER(ct.c_int)]
         self._lib.tiny_create.restype = ct.c_void_p
-        self._lib.tiny_run.argtypes = [ct.c_void_p, ct.c_void_p, ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p]
+        self._lib.tiny_run.argtypes = [
+            ct.c_void_p,
+            ct.c_void_p,
+            ct.c_int,
+            ct.c_int,
+            ct.c_void_p,
+            ct.c_void_p,
+        ]
         self._lib.tiny_run.restype = ct.c_int
         self._lib.tiny_run_bgr.argtypes = [
             ct.c_void_p,
-            ct.c_void_p, ct.c_int, ct.c_int, ct.c_int,
-            ct.c_int, ct.c_int,
-            ct.c_void_p, ct.c_void_p,
+            ct.c_void_p,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_void_p,
+            ct.c_void_p,
         ]
         self._lib.tiny_run_bgr.restype = ct.c_int
         self._lib.tiny_run_batch_bgr.argtypes = [
@@ -249,9 +274,13 @@ class TinyOcrEngine:
         with _CPU_LOCK:
             _CPU_SUPPORTED = supported
         if not supported:
-            raise RuntimeError("CPU does not support required AVX2+FMA+F16C instructions (rc=-2)")
+            raise RuntimeError(
+                "CPU does not support required AVX2+FMA+F16C instructions (rc=-2)"
+            )
         err = ct.c_int(0)
-        self._handle = self._lib.tiny_create(str(weight_path).encode("utf-8"), int(max_w), ct.byref(err))
+        self._handle = self._lib.tiny_create(
+            str(weight_path).encode("utf-8"), int(max_w), ct.byref(err)
+        )
         if not self._handle:
             if err.value == RC_UNSUPPORTED_CPU:
                 with _CPU_LOCK:
@@ -281,7 +310,7 @@ class TinyOcrEngine:
         chars: list[str] = []
         conf_sum = 0.0
         prev = 0
-        for cid, cf in zip(ids_list, conf_list):
+        for cid, cf in zip(ids_list, conf_list, strict=False):
             if cid and cid != prev:
                 chars.append(vocab[cid])
                 conf_sum += cf
@@ -290,20 +319,29 @@ class TinyOcrEngine:
             return "", 0.0
         return "".join(chars), conf_sum / len(chars)
 
-    def recognize_tensor(self, x: np.ndarray, digit_only: bool = False) -> tuple[str, float]:
+    def recognize_tensor(
+        self, x: np.ndarray, digit_only: bool = False
+    ) -> tuple[str, float]:
         x = np.ascontiguousarray(x, dtype=np.float32)
         if x.ndim != 4 or x.shape[:3] != (1, 3, 48):
             raise ValueError(f"Expected shape (1, 3, 48, W), got {x.shape}")
         w = int(x.shape[3])
         if w < 16 or w > MAX_WIDTH or (w & 15) != 0:
-            raise ValueError(f"width must be a multiple of 16 in [16, {MAX_WIDTH}], got {w}")
+            raise ValueError(
+                f"width must be a multiple of 16 in [16, {MAX_WIDTH}], got {w}"
+            )
         t = w // 8
         with self._lock:
             if self._handle is None:
                 raise RuntimeError("TinyOcrEngine has been closed")
             self._ensure_out_buffers(t)
             rc = self._lib.tiny_run(
-                self._handle, x.ctypes.data, w, 1 if digit_only else 0, self._ids.ctypes.data, self._conf.ctypes.data
+                self._handle,
+                x.ctypes.data,
+                w,
+                1 if digit_only else 0,
+                self._ids.ctypes.data,
+                self._conf.ctypes.data,
             )
             if rc == RC_REJECTED:
                 return "", 0.0
@@ -313,7 +351,9 @@ class TinyOcrEngine:
                 raise RuntimeError(f"tiny_run failed with error code {rc}")
             return self._decode_ctc(0, t)
 
-    def recognize_bgr(self, bgr: np.ndarray, width: int | None = None, digit_only: bool = False) -> tuple[str, float]:
+    def recognize_bgr(
+        self, bgr: np.ndarray, width: int | None = None, digit_only: bool = False
+    ) -> tuple[str, float]:
         arr, h, w, stride = _prepare_bgr_view(bgr)
         out_w = _resolve_width(h, w, width)
         t = out_w // 8
@@ -323,9 +363,14 @@ class TinyOcrEngine:
             self._ensure_out_buffers(t)
             rc = self._lib.tiny_run_bgr(
                 self._handle,
-                arr.ctypes.data, h, w, stride,
-                out_w, 1 if digit_only else 0,
-                self._ids.ctypes.data, self._conf.ctypes.data,
+                arr.ctypes.data,
+                h,
+                w,
+                stride,
+                out_w,
+                1 if digit_only else 0,
+                self._ids.ctypes.data,
+                self._conf.ctypes.data,
             )
             if rc == RC_REJECTED:
                 return "", 0.0
@@ -335,7 +380,9 @@ class TinyOcrEngine:
                 raise RuntimeError(f"tiny_run_bgr failed with error code {rc}")
             return self._decode_ctc(0, t)
 
-    def recognize(self, bgr: np.ndarray, width: int | None = None, digit_only: bool = False) -> tuple[str, float]:
+    def recognize(
+        self, bgr: np.ndarray, width: int | None = None, digit_only: bool = False
+    ) -> tuple[str, float]:
         return self.recognize_bgr(bgr, width=width, digit_only=digit_only)
 
     def recognize_batch_bgr(
@@ -357,14 +404,21 @@ class TinyOcrEngine:
         elif isinstance(width, Sequence) and not isinstance(width, (str, bytes)):
             if len(width) != n:
                 raise ValueError(f"Expected {n} widths, got {len(width)}")
-            out_ws = [_resolve_width(h, w, int(ow)) for (_, h, w, _), ow in zip(views, width)]
+            out_ws = [
+                _resolve_width(h, w, int(ow))
+                for (_, h, w, _), ow in zip(views, width, strict=False)
+            ]
         else:
             uni_w = _resolve_width(views[0][1], views[0][2], int(width))
             out_ws = [uni_w] * n
 
-        if isinstance(digit_only, Sequence) and not isinstance(digit_only, (str, bytes)):
+        if isinstance(digit_only, Sequence) and not isinstance(
+            digit_only, (str, bytes)
+        ):
             if len(digit_only) != n:
-                raise ValueError(f"Expected {n} digit_only flags, got {len(digit_only)}")
+                raise ValueError(
+                    f"Expected {n} digit_only flags, got {len(digit_only)}"
+                )
             dflags = [bool(d) for d in digit_only]
         else:
             dflags = [bool(digit_only)] * n
@@ -406,7 +460,9 @@ class TinyOcrEngine:
                     if rc != RC_OK:
                         if rc == RC_UNSUPPORTED_CPU:
                             _mark_cpu_unsupported()
-                        raise RuntimeError(f"tiny_run_batch_bgr_ex failed with error code {rc}")
+                        raise RuntimeError(
+                            f"tiny_run_batch_bgr_ex failed with error code {rc}"
+                        )
                     off = 0
                     for i in range(b):
                         ti = chunk_ws[i] // 8
@@ -446,13 +502,19 @@ class TinyOcrEngine:
                     if rc != RC_OK:
                         if rc == RC_UNSUPPORTED_CPU:
                             _mark_cpu_unsupported()
-                        raise RuntimeError(f"tiny_run_batch_bgr failed with error code {rc}")
+                        raise RuntimeError(
+                            f"tiny_run_batch_bgr failed with error code {rc}"
+                        )
                     for i in range(b):
                         if self._batch_rc[i] == RC_REJECTED:
                             results.append(("", 0.0))
                         else:
                             txt, cf = self._decode_ctc(i * t, t)
-                            if dflags[start + i] and not all_dig and (not txt or not txt.isdigit()):
+                            if (
+                                dflags[start + i]
+                                and not all_dig
+                                and (not txt or not txt.isdigit())
+                            ):
                                 results.append(("", 0.0))
                             else:
                                 results.append((txt, cf))
@@ -490,7 +552,9 @@ def get_engine(
 ) -> TinyOcrEngine:
     global _SINGLETON, _SINGLETON_KEY, _SINGLETON_ENV_DIR
     if _CPU_SUPPORTED is False:
-        raise RuntimeError("CPU does not support required AVX2+FMA+F16C instructions (rc=-2)")
+        raise RuntimeError(
+            "CPU does not support required AVX2+FMA+F16C instructions (rc=-2)"
+        )
     if dll_path is None or weight_path is None or keys_path is None:
         def_dll, def_weights, def_keys = resolve_tiny_ocr_paths()
         if dll_path is None:
@@ -499,7 +563,11 @@ def get_engine(
             weight_path = def_weights
         if keys_path is None:
             keys_path = def_keys
-    key = (str(Path(dll_path).resolve()), str(Path(weight_path).resolve()), str(Path(keys_path).resolve()))
+    key = (
+        str(Path(dll_path).resolve()),
+        str(Path(weight_path).resolve()),
+        str(Path(keys_path).resolve()),
+    )
     with _SINGLETON_LOCK:
         if _SINGLETON is None or _SINGLETON._handle is None or _SINGLETON_KEY != key:
             if _SINGLETON is not None:
@@ -513,7 +581,9 @@ def get_engine(
         return _SINGLETON
 
 
-def try_get_engine(max_w: int = 256, env_dir: str | None = None) -> TinyOcrEngine | None:
+def try_get_engine(
+    max_w: int = 256, env_dir: str | None = None
+) -> TinyOcrEngine | None:
     """Return cached TinyOcrEngine or None; permanently fast-returns None after rc=-2 without raising."""
     global _SINGLETON_ENV_DIR
     if _CPU_SUPPORTED is False:

@@ -69,10 +69,16 @@ class FlowerScreen(CustomRecognition):
     def analyze(self, context, argv):
         state = self.state
         box = None
-        if (argv.node_name == "Flower.Go0" and state["screen"] == "home"
-                and state["entry_visible"]):
+        if (
+            argv.node_name == "Flower.Go0"
+            and state["screen"] == "home"
+            and state["entry_visible"]
+        ):
             box = QUEST_BOX
-        elif argv.node_name in ("Flower.Go0.1", "Flower.Go1") and state["screen"] == "map":
+        elif (
+            argv.node_name in ("Flower.Go0.1", "Flower.Go1")
+            and state["screen"] == "map"
+        ):
             box = [650, 240, 160, 38]
         if box:
             state["matched"] = argv.node_name
@@ -100,38 +106,68 @@ class FlowerAction(CustomAction):
 
 
 class FlowerEntryTests(unittest.TestCase):
-    def replay(self, ignored_opens=0, failed_screen="home", screen="home",
-               entry_visible=True, stage="ATK"):
-        state = dict(screen=screen, ignored_opens=ignored_opens,
-                     failed_screen=failed_screen, entry_visible=entry_visible,
-                     opens=0, recoveries=0, matched=None, quest_clicks=[],
-                     selected=None, ready=False)
+    def replay(
+        self,
+        ignored_opens=0,
+        failed_screen="home",
+        screen="home",
+        entry_visible=True,
+        stage="ATK",
+    ):
+        state = dict(
+            screen=screen,
+            ignored_opens=ignored_opens,
+            failed_screen=failed_screen,
+            entry_visible=entry_visible,
+            opens=0,
+            recoveries=0,
+            matched=None,
+            quest_clicks=[],
+            selected=None,
+            ready=False,
+        )
         pipeline = json.loads(PIPELINE.read_text(encoding="utf-8"))
-        interface = json.loads((ROOT / "assets/interface.json").read_text(encoding="utf-8"))
-        case = next(case for case in interface["option"]["choose_stage_AP"]["cases"]
-                    if case.get("pipeline_override", {}).get("Flower.Go1", {}).get("next")
-                    == f"Flower.Select.{stage}")
+        interface = json.loads(
+            (ROOT / "assets/interface.json").read_text(encoding="utf-8")
+        )
+        case = next(
+            case
+            for case in interface["option"]["choose_stage_AP"]["cases"]
+            if case.get("pipeline_override", {}).get("Flower.Go1", {}).get("next")
+            == f"Flower.Select.{stage}"
+        )
         overrides = case["pipeline_override"]
         pipeline["Flower.Go1"].update(overrides["Flower.Go1"])
         entry = overrides["Combat.Entry"]["next"]
         for name in ("Global.Entry", "Global.AutoCombat.Entry"):
             pipeline[name] = {
-                "action": {"type": "Custom", "param": {"custom_action": "ReplayAction"}},
+                "action": {
+                    "type": "Custom",
+                    "param": {"custom_action": "ReplayAction"},
+                },
             }
         # Simulate only recognition and agent boundaries. Keep the real Click
         # targets, interface continuation and next/on_error/JumpBack/max_hit.
         for node in pipeline.values():
             if "recognition" in node:
                 node["recognition"] = {
-                    "type": "Custom", "param": {"custom_recognition": "ReplayScreen"},
+                    "type": "Custom",
+                    "param": {"custom_recognition": "ReplayScreen"},
                 }
-            node.update(pre_delay=0, post_delay=0, pre_wait_freezes=0,
-                        post_wait_freezes=0, timeout=20, rate_limit=1)
+            node.update(
+                pre_delay=0,
+                post_delay=0,
+                pre_wait_freezes=0,
+                post_wait_freezes=0,
+                timeout=20,
+                rate_limit=1,
+            )
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
             (bundle / "pipeline/flower.json").write_text(
-                json.dumps(pipeline), encoding="utf-8")
+                json.dumps(pipeline), encoding="utf-8"
+            )
             resource = Resource()
             resource.register_custom_recognition("ReplayScreen", FlowerScreen(state))
             resource.register_custom_action("ReplayAction", FlowerAction(state))

@@ -95,8 +95,11 @@ class DungeonScreen(CustomRecognition):
                 templates = [templates]
             if "map/changemap.png" in templates and screen == "map":
                 hit = ("map", MAP_BOX)
-            elif ("homepage/quest_off.png" in templates and screen == "home"
-                  and self.state["entry_visible"]):
+            elif (
+                "homepage/quest_off.png" in templates
+                and screen == "home"
+                and self.state["entry_visible"]
+            ):
                 hit = ("quest", QUEST_BOX)
         elif kind == "TestHome" and screen == "home":
             hit = ("home", [757, 604, 92, 83])
@@ -105,9 +108,11 @@ class DungeonScreen(CustomRecognition):
             texts = {
                 "map": [(header, [1166, 422, 90, 25], "map")],
                 "quests": [(back, [32, 20, 65, 40], "back")],
-                "dungeons": [(back, [32, 20, 65, 40], "back"),
-                             (header, [1028, 10, 200, 45], "selector"),
-                             ("異境花园", [274, 308, 150, 42], "stage")],
+                "dungeons": [
+                    (back, [32, 20, 65, 40], "back"),
+                    (header, [1028, 10, 200, 45], "selector"),
+                    ("異境花园", [274, 308, 150, 42], "stage"),
+                ],
             }.get(screen, [])
             patterns = params["expected"]
             if isinstance(patterns, str):
@@ -115,8 +120,13 @@ class DungeonScreen(CustomRecognition):
             rx, ry, rw, rh = params.get("roi", [0, 0, 1280, 720])
             for text, box, matched_kind in texts:
                 x, y, w, h = box
-                if (rx <= x and ry <= y and x + w <= rx + rw and y + h <= ry + rh
-                        and any(re.search(pattern, text) for pattern in patterns)):
+                if (
+                    rx <= x
+                    and ry <= y
+                    and x + w <= rx + rw
+                    and y + h <= ry + rh
+                    and any(re.search(pattern, text) for pattern in patterns)
+                ):
                     hit = (matched_kind, box)
                     break
         if hit:
@@ -141,37 +151,79 @@ class DungeonAction(CustomAction):
 
 
 class DungeonEntryTests(unittest.TestCase):
-    def replay(self, screen="home", ignored_opens=0, opened_screen="map",
-               entry_visible=True, open_dialog=False, ignored_map_opens=0,
-               loading_frames=0, language="base"):
-        state = dict(screen=screen, ignored_opens=ignored_opens,
-                     opened_screen=opened_screen, entry_visible=entry_visible,
-                     open_dialog=open_dialog, matched=None, clicks=[],
-                     opens=0, recoveries=0, matched_kind=None,
-                     ignored_map_opens=ignored_map_opens, map_opens=0,
-                     loading_frames=loading_frames, language=language,
-                     selected=False, consumer_screens=[])
-        source = json.loads((ROOT / "assets/resource/base/pipeline/combat/dungeon.json")
-                            .read_text(encoding="utf-8"))
-        names = {"Dungeon.Entry", "Dungeon.Change1", "Dungeon.Change1.1",
-                 "Dungeon.Change2", "Dungeon.OpenMap", "Dungeon.WaitForSelector",
-                 "Dungeon.Activity.Entry", "Dungeon.Activity.Choice"}
-        pipeline = {name: node for name, node in source.items()
-                    if name in names or name.startswith("Dungeon.Recover")}
+    def replay(
+        self,
+        screen="home",
+        ignored_opens=0,
+        opened_screen="map",
+        entry_visible=True,
+        open_dialog=False,
+        ignored_map_opens=0,
+        loading_frames=0,
+        language="base",
+    ):
+        state = dict(
+            screen=screen,
+            ignored_opens=ignored_opens,
+            opened_screen=opened_screen,
+            entry_visible=entry_visible,
+            open_dialog=open_dialog,
+            matched=None,
+            clicks=[],
+            opens=0,
+            recoveries=0,
+            matched_kind=None,
+            ignored_map_opens=ignored_map_opens,
+            map_opens=0,
+            loading_frames=loading_frames,
+            language=language,
+            selected=False,
+            consumer_screens=[],
+        )
+        source = json.loads(
+            (ROOT / "assets/resource/base/pipeline/combat/dungeon.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        names = {
+            "Dungeon.Entry",
+            "Dungeon.Change1",
+            "Dungeon.Change1.1",
+            "Dungeon.Change2",
+            "Dungeon.OpenMap",
+            "Dungeon.WaitForSelector",
+            "Dungeon.Activity.Entry",
+            "Dungeon.Activity.Choice",
+        }
+        pipeline = {
+            name: node
+            for name, node in source.items()
+            if name in names or name.startswith("Dungeon.Recover")
+        }
         if language != "base":
-            overlay = json.loads((ROOT / "assets/resource" / language
-                                  / "pipeline/combat/dungeon.json").read_text(encoding="utf-8"))
+            overlay = json.loads(
+                (
+                    ROOT / "assets/resource" / language / "pipeline/combat/dungeon.json"
+                ).read_text(encoding="utf-8")
+            )
             for name, node in overlay.items():
                 if name in pipeline and "recognition" in node:
-                    pipeline[name]["recognition"]["param"].update(node["recognition"]["param"])
+                    pipeline[name]["recognition"]["param"].update(
+                        node["recognition"]["param"]
+                    )
         # Retain the interface producer's actual continuation. A successful
         # input dispatch must not advance it while the city map is still open.
-        interface = json.loads((ROOT / "assets/interface.json").read_text(encoding="utf-8"))
+        interface = json.loads(
+            (ROOT / "assets/interface.json").read_text(encoding="utf-8")
+        )
         overrides = interface["option"]["custom_stage_dungeon"]["pipeline_override"]
         pipeline["Dungeon.Change2"].update(overrides["Dungeon.Change2"])
-        pattern = overrides["Dungeon.Activity.Choice"]["recognition"]["param"]["expected"]
+        pattern = overrides["Dungeon.Activity.Choice"]["recognition"]["param"][
+            "expected"
+        ]
         pipeline["Dungeon.Activity.Choice"]["recognition"]["param"]["expected"] = (
-            pattern.format(**{"自定义关卡": "花园"}))
+            pattern.format(**{"自定义关卡": "花园"})
+        )
         # End at the stage-selection boundary, before any quest can launch.
         pipeline["Dungeon.Activity.Choice"]["next"] = []
         pipeline["Dungeon.Activity.Choice"]["on_error"] = []
@@ -181,27 +233,36 @@ class DungeonEntryTests(unittest.TestCase):
         pipeline["Global.HomePage"] = {"recognition": {"type": "TestHome"}}
         for name in ("Dungeon.Entry", "Dungeon.Activity.Entry"):
             pipeline[name]["action"] = {
-                "type": "Custom", "param": {"custom_action": "ReplayAction"},
+                "type": "Custom",
+                "param": {"custom_action": "ReplayAction"},
             }
         for node in pipeline.values():
             # DirectHit is the real bounded transition-page wait primitive; keep
             # it native instead of replacing it with the screen recognition stub.
             if "recognition" in node and node["recognition"].get("type") != "DirectHit":
                 node["recognition"] = {
-                    "type": "Custom", "param": {
+                    "type": "Custom",
+                    "param": {
                         "custom_recognition": "ReplayScreen",
                         "custom_recognition_param": node["recognition"],
                     },
                 }
         # Keep production Click targets and next/on_error/JumpBack/max_hit.
         for node in pipeline.values():
-            node.update(pre_delay=0, post_delay=0, pre_wait_freezes=0,
-                        post_wait_freezes=0, timeout=20, rate_limit=1)
+            node.update(
+                pre_delay=0,
+                post_delay=0,
+                pre_wait_freezes=0,
+                post_wait_freezes=0,
+                timeout=20,
+                rate_limit=1,
+            )
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
             (bundle / "pipeline/dungeon.json").write_text(
-                json.dumps(pipeline), encoding="utf-8")
+                json.dumps(pipeline), encoding="utf-8"
+            )
             resource = Resource()
             resource.register_custom_recognition("ReplayScreen", DungeonScreen(state))
             resource.register_custom_action("ReplayAction", DungeonAction(state))
@@ -256,9 +317,15 @@ class DungeonEntryTests(unittest.TestCase):
         state, succeeded = self.replay(opened_screen="quests")
         self.assertTrue(succeeded, state)
         self.assertEqual(state["screen"], "dungeons")
-        self.assertEqual([name for name, _, _ in state["clicks"]],
-                         ["Dungeon.Change1", "Dungeon.Change1.1", "Dungeon.OpenMap",
-                          "Dungeon.Activity.Choice"])
+        self.assertEqual(
+            [name for name, _, _ in state["clicks"]],
+            [
+                "Dungeon.Change1",
+                "Dungeon.Change1.1",
+                "Dungeon.OpenMap",
+                "Dungeon.Activity.Choice",
+            ],
+        )
 
     def test_starting_on_map_skips_home_entry(self):
         state, succeeded = self.replay(screen="map")

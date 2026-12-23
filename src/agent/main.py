@@ -1,3 +1,4 @@
+import importlib
 import sys
 import os
 import re
@@ -35,6 +36,7 @@ def _append_bootstrap_error(title: str, detail: str) -> None:
 # 最早期路径注入 —— 必须在任何 agent 内部模块导入前完成
 # ---------------------------------------------------------------------------
 
+
 def _ensure_agent_import_paths() -> None:
     """确保 agent/ 和项目根目录在 sys.path 中，使 from utils.logger 等导入可用。"""
     agent_path = Path(__file__).resolve().parent
@@ -51,7 +53,7 @@ _ensure_agent_import_paths()
 # 日志系统（在 sys.path 就绪后初始化）
 # ---------------------------------------------------------------------------
 
-from utils.logger import logger
+logger = importlib.import_module("utils.logger").logger
 
 
 def _detect_internal_python_version(internal_path: Path) -> Optional[Tuple[int, int]]:
@@ -78,7 +80,11 @@ def _probe_python_version(python_exec: str) -> Optional[Tuple[int, int, str]]:
     """探测解释器版本，返回 (major, minor, executable)。"""
     try:
         proc = subprocess.run(
-            [python_exec, "-c", "import sys;print(sys.version_info[0],sys.version_info[1],sys.executable)"],
+            [
+                python_exec,
+                "-c",
+                "import sys;print(sys.version_info[0],sys.version_info[1],sys.executable)",
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -168,6 +174,7 @@ def _relaunch_with_python(python_exec: str) -> None:
     args = [python_exec, str(Path(__file__).resolve()), *sys.argv[1:]]
     os.execve(python_exec, args, env)
 
+
 # 为打包目录与源码目录同时注入运行时路径，避免找不到 maa 模块
 def _setup_runtime_paths() -> Tuple[Optional[Tuple[int, int]], bool]:
     agent_path = Path(__file__).resolve().parent
@@ -178,7 +185,9 @@ def _setup_runtime_paths() -> Tuple[Optional[Tuple[int, int]], bool]:
     internal_injected = False
 
     # 共享唯一份 MaaFramework 原生 DLL（打包目录下直接位于应用根）
-    if (project_root / "MaaAgentServer.dll").is_file() or (project_root / "MaaFramework.dll").is_file():
+    if (project_root / "MaaAgentServer.dll").is_file() or (
+        project_root / "MaaFramework.dll"
+    ).is_file():
         os.environ.setdefault("MAAFW_BINARY_PATH", str(project_root))
         if hasattr(os, "add_dll_directory"):
             try:
@@ -273,7 +282,7 @@ except ImportError as exc:
 logger.debug("MAA 框架导入成功")
 
 # 导入 custom 包，触发所有 @AgentServer 装饰器注册
-import custom  # noqa: F401
+importlib.import_module("custom")
 logger.debug("所有 custom action/recognition 已注册")
 
 

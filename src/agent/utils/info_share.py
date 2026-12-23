@@ -53,9 +53,21 @@ def _native_handle_key(owner: object) -> int | None:
 
 
 DEFAULT_IGNORE_LIST = [
-    "ATK", "DEF", "HP", "SP", "CD", "Energy", "Shield",
-    "Damage", "Heal", "Buff", "Debuff", "进行度", "進行度",
-    "COMPELETED", "x100",
+    "ATK",
+    "DEF",
+    "HP",
+    "SP",
+    "CD",
+    "Energy",
+    "Shield",
+    "Damage",
+    "Heal",
+    "Buff",
+    "Debuff",
+    "进行度",
+    "進行度",
+    "COMPELETED",
+    "x100",
 ]
 
 
@@ -115,11 +127,15 @@ class InfoShare(SessionState):
     ) -> None:
         super().__init__()
         self._lock = threading.RLock()
-        self._sessions: weakref.WeakKeyDictionary[object, SessionState] = weakref.WeakKeyDictionary()
+        self._sessions: weakref.WeakKeyDictionary[object, SessionState] = (
+            weakref.WeakKeyDictionary()
+        )
         self._unhashable_weak_sessions: dict[int, tuple[weakref.ref, SessionState]] = {}
         self._handle_sessions: OrderedDict[int, SessionState] = OrderedDict()
         self._owned_handle_refs: dict[int, weakref.ref] = {}
-        self._fallback_sessions: OrderedDict[int, tuple[object, SessionState]] = OrderedDict()
+        self._fallback_sessions: OrderedDict[int, tuple[object, SessionState]] = (
+            OrderedDict()
+        )
         self._max_handle_sessions = max(1, int(max_handle_sessions))
         self._max_fallback_sessions = max(1, int(max_fallback_sessions))
 
@@ -147,7 +163,9 @@ class InfoShare(SessionState):
         if getattr(owner, "_own", False):
             self_ref = weakref.ref(self)
 
-            def _evict_owned_handle(dead_ref, _key=handle_key, _self_ref=self_ref) -> None:
+            def _evict_owned_handle(
+                dead_ref, _key=handle_key, _self_ref=self_ref
+            ) -> None:
                 inst = _self_ref()
                 if inst is None:
                     return
@@ -157,7 +175,9 @@ class InfoShare(SessionState):
                         inst._handle_sessions.pop(_key, None)
 
             try:
-                self._owned_handle_refs[handle_key] = weakref.ref(owner, _evict_owned_handle)
+                self._owned_handle_refs[handle_key] = weakref.ref(
+                    owner, _evict_owned_handle
+                )
             except TypeError:
                 pass
 
@@ -306,9 +326,13 @@ class InfoShare(SessionState):
         with self._lock:
             self._prune_dead_unhashable_locked()
             removed_sessions: list[SessionState] = list(self._sessions.values())
-            removed_sessions.extend(session for _, session in self._unhashable_weak_sessions.values())
+            removed_sessions.extend(
+                session for _, session in self._unhashable_weak_sessions.values()
+            )
             removed_sessions.extend(self._handle_sessions.values())
-            removed_sessions.extend(session for _, session in self._fallback_sessions.values())
+            removed_sessions.extend(
+                session for _, session in self._fallback_sessions.values()
+            )
 
             self._sessions.clear()
             self._unhashable_weak_sessions.clear()
@@ -453,10 +477,14 @@ class InfoShareAction(CustomAction):
                         logger.info(f"类型匹配, 更新 {key} 的值为 {value}")
                         setattr(session, key, value)
                     else:
-                        logger.warning(f"类型不匹配, 无法更新 {key} 的值. 期望类型: {type(raw_value)}, 实际类型: {type(value)}")
+                        logger.warning(
+                            f"类型不匹配, 无法更新 {key} 的值. 期望类型: {type(raw_value)}, 实际类型: {type(value)}"
+                        )
 
                 else:
                     logger.warning(f"SessionState 中不存在键 {key}, 无法更新")
         else:
-            logger.warning(f"参数格式错误, 接收到 InfoShareAction 参数: {param}, 类型为: {type(param)}")
+            logger.warning(
+                f"参数格式错误, 接收到 InfoShareAction 参数: {param}, 类型为: {type(param)}"
+            )
         return True

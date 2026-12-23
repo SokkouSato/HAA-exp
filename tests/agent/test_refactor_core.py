@@ -17,7 +17,10 @@ class DataIOStateIsolationTests(unittest.TestCase):
             config_file = root / "config" / "config.json"
             state_file = root / "data" / "state.json"
             config_file.parent.mkdir(parents=True, exist_ok=True)
-            config_file.write_text('{"Theme": "Dark", "MAH": {"weekly_missions": {"m1": 1}}}', encoding="utf-8")
+            config_file.write_text(
+                '{"Theme": "Dark", "MAH": {"weekly_missions": {"m1": 1}}}',
+                encoding="utf-8",
+            )
 
             fake_proj = NS(
                 DATA_DIR=root / "data",
@@ -32,7 +35,9 @@ class DataIOStateIsolationTests(unittest.TestCase):
             self.assertTrue(mod.IOUtils.write_app_state("resources", {"Stone": 42}))
             self.assertTrue(state_file.is_file())
             self.assertEqual(
-                json.loads(state_file.read_text(encoding="utf-8"))["HAA"]["resources"]["Stone"],
+                json.loads(state_file.read_text(encoding="utf-8"))["HAA"]["resources"][
+                    "Stone"
+                ],
                 42,
             )
             # config.json must remain untouched.
@@ -46,10 +51,15 @@ class DataIOStateIsolationTests(unittest.TestCase):
             root = Path(directory)
             state_file = root / "data" / "state.json"
             state_file.parent.mkdir(parents=True, exist_ok=True)
-            state_file.write_text(json.dumps({
-                "Theme": "Dark",
-                "MAH": {"weekly_missions": {"legacy": 1}},
-            }), encoding="utf-8")
+            state_file.write_text(
+                json.dumps(
+                    {
+                        "Theme": "Dark",
+                        "MAH": {"weekly_missions": {"legacy": 1}},
+                    }
+                ),
+                encoding="utf-8",
+            )
             fake_proj = NS(
                 DATA_DIR=root / "data",
                 CONFIG_FILE=str(root / "config" / "config.json"),
@@ -58,7 +68,9 @@ class DataIOStateIsolationTests(unittest.TestCase):
             )
             mod = load_agent_module("agent/utils/data_io.py", proj_path=fake_proj)
 
-            self.assertEqual(mod.IOUtils.read_app_state("weekly_missions"), {"legacy": 1})
+            self.assertEqual(
+                mod.IOUtils.read_app_state("weekly_missions"), {"legacy": 1}
+            )
             self.assertTrue(mod.IOUtils.write_app_state("resources", {"Stone": 42}))
             saved = json.loads(state_file.read_text(encoding="utf-8"))
             self.assertEqual(saved["Theme"], "Dark")
@@ -69,7 +81,9 @@ class DataIOStateIsolationTests(unittest.TestCase):
             # 新旧节同时存在时以 HAA 为准，避免继续读取遗留副本。
             saved["HAA"]["weekly_missions"] = {"current": 2}
             state_file.write_text(json.dumps(saved), encoding="utf-8")
-            self.assertEqual(mod.IOUtils.read_app_state("weekly_missions"), {"current": 2})
+            self.assertEqual(
+                mod.IOUtils.read_app_state("weekly_missions"), {"current": 2}
+            )
 
     def test_corrupted_json_is_never_silently_wiped(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -93,7 +107,11 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
     def test_resource_record_guards_partial_ocr_and_stops_timer(self):
         timeout_mgr = Mock(check_timeout=Mock(return_value=False))
         data_io = Mock(read_app_state=Mock(return_value={}))
-        mod = load_agent_module("agent/custom/action/resource_record.py", timeout_mgr=timeout_mgr, data_io=data_io)
+        mod = load_agent_module(
+            "agent/custom/action/resource_record.py",
+            timeout_mgr=timeout_mgr,
+            data_io=data_io,
+        )
         action = mod.ResourceRecord()
         argv = NS(
             node_name="ResourceRecord.AP",
@@ -106,22 +124,37 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
     def test_mission_logic_stops_monitoring_when_returning_false(self):
         timeout_mgr = Mock(check_timeout=Mock(return_value=False))
         shared = NS(is_first_run=False, show_support=False)
-        mod = load_agent_module("agent/custom/action/missions_logic.py", timeout_mgr=timeout_mgr, info_share=shared)
-        self.assertFalse(mod.MissionLogic().run(Mock(), NS(node_name="CheckWeeklyMissions.Stop")))
+        mod = load_agent_module(
+            "agent/custom/action/missions_logic.py",
+            timeout_mgr=timeout_mgr,
+            info_share=shared,
+        )
+        self.assertFalse(
+            mod.MissionLogic().run(Mock(), NS(node_name="CheckWeeklyMissions.Stop"))
+        )
         timeout_mgr.stop_monitoring.assert_called_once_with("CheckWeeklyMissions.Stop")
 
     def test_quest_select_early_hit_avoids_blind_startup_swipes(self):
         timeout_mgr = Mock(check_timeout=Mock(return_value=False))
-        mod = load_agent_module("agent/custom/action/quest_select.py", timeout_mgr=timeout_mgr)
+        mod = load_agent_module(
+            "agent/custom/action/quest_select.py", timeout_mgr=timeout_mgr
+        )
         ctx = Mock()
         ctx.tasker.stopping = False
         hit = NS(box=[600, 200, 200, 40], text="Test Quest [上級]")
-        ctx.run_recognition.return_value = NS(best_result=hit, filtered_results=[hit], all_results=[hit])
+        ctx.run_recognition.return_value = NS(
+            best_result=hit, filtered_results=[hit], all_results=[hit]
+        )
         ctx.run_action.return_value = NS(success=True)
 
         ok = mod.QuestSelect().run(
             ctx,
-            NS(node_name="DailyRes.Test", custom_action_param=json.dumps({"name": "Test Quest", "difficulty": "上級"})),
+            NS(
+                node_name="DailyRes.Test",
+                custom_action_param=json.dumps(
+                    {"name": "Test Quest", "difficulty": "上級"}
+                ),
+            ),
         )
         self.assertTrue(ok)
         # Only the click action should have run; zero blind UtilsSwipe calls!
@@ -130,12 +163,16 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         timeout_mgr.stop_monitoring.assert_called_once_with("DailyRes.Test")
 
     def test_combat_drink_observes_session_reset_without_stale_init_cache(self):
-        shared = NS(IGNORE_LIST=[], drink_times={"All": 0, "Half": 0, "Mini": 0, "Ranpoil": 0})
+        shared = NS(
+            IGNORE_LIST=[], drink_times={"All": 0, "Half": 0, "Mini": 0, "Ranpoil": 0}
+        )
         mod = load_agent_module(
             "agent/custom/action/combat_drink.py",
             info_share=shared,
             proj_path=NS(AUTO_COMBAT_DIR="unused"),
-            act_mgr=Mock(detect_lang=Mock(return_value="cn"), task_succeeded=lambda r: True),
+            act_mgr=Mock(
+                detect_lang=Mock(return_value="cn"), task_succeeded=lambda r: True
+            ),
         )
         action = mod.CombatDrink()
         shared.drink_times["All"] = 1
@@ -155,7 +192,9 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         action = mod.AutoCombat()
         ctx = Mock()
         ctx.tasker.stopping = False
-        ctx.run_recognition.return_value = NS(best_result=None, filtered_results=[], all_results=[])
+        ctx.run_recognition.return_value = NS(
+            best_result=None, filtered_results=[], all_results=[]
+        )
         ctx.run_action.return_value = NS(success=True)
         action._detect_complete = Mock(return_value=False)
 
@@ -186,19 +225,33 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
 
     def test_declarative_action_params_work_without_node_name_coupling(self):
         info_mod = load_agent_module("agent/utils/info_share.py")
-        counter_mod = load_agent_module("agent/custom/action/counter.py", info_share=info_mod.info_share)
+        counter_mod = load_agent_module(
+            "agent/custom/action/counter.py", info_share=info_mod.info_share
+        )
         ctx = NS(tasker=NS(id="t1"))
-        argv = NS(node_name="Arbitrary.CustomNode", custom_action_param=json.dumps({"target": 2}))
+        argv = NS(
+            node_name="Arbitrary.CustomNode",
+            custom_action_param=json.dumps({"target": 2}),
+        )
         self.assertTrue(counter_mod.Counter().run(ctx, argv))
         self.assertEqual(info_mod.get_session_state(ctx).counter, 2)
-        reset_argv = NS(node_name="Arbitrary.ResetNode", custom_action_param=json.dumps({"target": 2, "reset": True}))
+        reset_argv = NS(
+            node_name="Arbitrary.ResetNode",
+            custom_action_param=json.dumps({"target": 2, "reset": True}),
+        )
         self.assertTrue(counter_mod.Counter().run(ctx, reset_argv))
         self.assertEqual(info_mod.get_session_state(ctx).counter, 1)
 
-        mission_mod = load_agent_module("agent/custom/action/missions_logic.py", info_share=info_mod.info_share)
+        mission_mod = load_agent_module(
+            "agent/custom/action/missions_logic.py", info_share=info_mod.info_share
+        )
         info_mod.get_session_state(ctx).combat_set = True
         ok = mission_mod.MissionLogic().run(
-            ctx, NS(node_name="Unrelated.Node", custom_action_param=json.dumps({"op": "reset_battle"}))
+            ctx,
+            NS(
+                node_name="Unrelated.Node",
+                custom_action_param=json.dumps({"op": "reset_battle"}),
+            ),
         )
         self.assertTrue(ok)
         self.assertFalse(info_mod.get_session_state(ctx).combat_set)
@@ -210,9 +263,12 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             "agent/custom/action/select_support.py",
             info_share=shared,
             act_mgr=helper.act_mgr,
-            proj_path=NS(AUTO_COMBAT_DIR="unused", UI_FILE="unused", CHAR_FILE="unused"),
+            proj_path=NS(
+                AUTO_COMBAT_DIR="unused", UI_FILE="unused", CHAR_FILE="unused"
+            ),
         )
         action = mod.SelectSupport()
+
         # Simulate scan stopping on page=9 while target card is at page index 2 (swipe_time=2) -> delta = -1
         def fake_scan(context, *args):
             action.raw_box = [100, 200, 40, 40]
@@ -226,11 +282,19 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         action._scan_and_select_support = fake_scan
         ctx = Mock()
         ctx.run_action.return_value = NS(success=True)
-        ok = action._run(ctx, NS(node_name="Global.AutoCombat.SelectSupport", custom_action_param=json.dumps({"name": "k", "id": 1})))
+        ok = action._run(
+            ctx,
+            NS(
+                node_name="Global.AutoCombat.SelectSupport",
+                custom_action_param=json.dumps({"name": "k", "id": 1}),
+            ),
+        )
         self.assertTrue(ok)
         # Only 1 backward swipe instead of 3 up + 2 down = 5 swipes, followed by live re-location before click.
         self.assertEqual(ctx.run_action.call_count, 1)
-        swipe_param = ctx.run_action.call_args.kwargs["pipeline_override"]["UtilsSwipe"]["action"]["param"]
+        swipe_param = ctx.run_action.call_args.kwargs["pipeline_override"][
+            "UtilsSwipe"
+        ]["action"]["param"]
         self.assertEqual(swipe_param["begin"], [500, 180, 5, 5])
         self.assertEqual(swipe_param["end"], [500, 640, 5, 5])
         action._relocate_selected_box.assert_called_once_with(ctx)
@@ -245,7 +309,9 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         stopping_ctx.tasker.controller.post_screencap.assert_not_called()
         stopping_ctx.run_action.assert_not_called()
 
-    def test_quest_select_rechecks_after_expanding_folder_and_exits_on_bottom_stall(self):
+    def test_quest_select_rechecks_after_expanding_folder_and_exits_on_bottom_stall(
+        self,
+    ):
         from types import SimpleNamespace
 
         mod = load_agent_module("agent/custom/action/quest_select.py")
@@ -263,7 +329,10 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         )
         qs._click_box = Mock()
         qs._swipe_list = Mock()
-        argv = SimpleNamespace(node_name="DailyRes.Coin.Entry", custom_action_param='{"name":"金币","difficulty":["（1）"]}')
+        argv = SimpleNamespace(
+            node_name="DailyRes.Coin.Entry",
+            custom_action_param='{"name":"金币","difficulty":["（1）"]}',
+        )
         self.assertTrue(qs.run(ctx, argv))
         qs._swipe_list.assert_not_called()
         self.assertEqual(qs._click_box.call_args_list[0].args[1], header.box)
@@ -271,21 +340,41 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
 
         qs2 = mod.QuestSelect()
         qs2._scroll_to_top_smart = Mock(return_value=None)
-        empty = SimpleNamespace(filtered_results=[], all_results=[SimpleNamespace(text="到底了")])
+        empty = SimpleNamespace(
+            filtered_results=[], all_results=[SimpleNamespace(text="到底了")]
+        )
         qs2._recognize_quests = Mock(return_value=empty)
         qs2._swipe_list = Mock()
         self.assertFalse(qs2.run(ctx, argv))
         self.assertLessEqual(qs2._swipe_list.call_count, 3)
 
     def test_stage_d_pipeline_navigation_and_settlement_contracts(self):
-        root = Path(__file__).resolve().parents[2] / "assets" / "resource" / "base" / "pipeline" / "combat"
+        root = (
+            Path(__file__).resolve().parents[2]
+            / "assets"
+            / "resource"
+            / "base"
+            / "pipeline"
+            / "combat"
+        )
         daily = json.loads((root / "daily_resources.json").read_text(encoding="utf-8"))
-        self.assertEqual(daily["DailyRes.Go0"]["action"]["param"]["target"], [1190, 635, 24, 20])
+        self.assertEqual(
+            daily["DailyRes.Go0"]["action"]["param"]["target"], [1190, 635, 24, 20]
+        )
         self.assertIn("DailyRes.Recover", daily["DailyRes.Go0"]["on_error"])
         gcombat = json.loads((root / "global_combat.json").read_text(encoding="utf-8"))
-        self.assertEqual(gcombat["Global.AutoCombat.BackSupport"]["recognition"]["param"]["roi"], [680, 476, 355, 125])
-        self.assertGreaterEqual(gcombat["Global.AutoCombat.BackSupport"]["recognition"]["param"]["count"], 500)
-        self.assertIn("[JumpBack]Global.AutoCombat.FirstClearExit", gcombat["Global.AutoCombat.Back0"]["next"])
+        self.assertEqual(
+            gcombat["Global.AutoCombat.BackSupport"]["recognition"]["param"]["roi"],
+            [680, 476, 355, 125],
+        )
+        self.assertGreaterEqual(
+            gcombat["Global.AutoCombat.BackSupport"]["recognition"]["param"]["count"],
+            500,
+        )
+        self.assertIn(
+            "[JumpBack]Global.AutoCombat.FirstClearExit",
+            gcombat["Global.AutoCombat.Back0"]["next"],
+        )
 
     def test_action_context_stepped_probe_schedule_and_early_exit(self):
         from types import SimpleNamespace
@@ -300,8 +389,8 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         self.assertEqual(observed, list(expected) + [1.0, 1.0])
 
         ctx = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
-        ctx.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(
-            status=SimpleNamespace(succeeded=True)
+        ctx.tasker.controller.post_screencap.return_value.wait.return_value = (
+            SimpleNamespace(status=SimpleNamespace(succeeded=True))
         )
         ctx.tasker.controller.cached_image = "frame"
 
@@ -314,15 +403,22 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         with patch.object(mod.time, "sleep") as sleep_mock:
             res = ActionContext.probe_until(ctx, probe)
         self.assertEqual(res, "ready")
-        self.assertEqual([c.args[0] for c in sleep_mock.call_args_list], [0.1, 0.1, 0.1, 0.1, 0.1, 0.5])
+        self.assertEqual(
+            [c.args[0] for c in sleep_mock.call_args_list],
+            [0.1, 0.1, 0.1, 0.1, 0.1, 0.5],
+        )
 
-        ctx_stopping = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
+        ctx_stopping = SimpleNamespace(
+            tasker=SimpleNamespace(stopping=False, controller=Mock())
+        )
 
         def stop_on_sleep(_sec):
             ctx_stopping.tasker.stopping = True
 
         with patch.object(mod.time, "sleep", side_effect=stop_on_sleep):
-            self.assertIsNone(ActionContext.probe_until(ctx_stopping, lambda _img: "never"))
+            self.assertIsNone(
+                ActionContext.probe_until(ctx_stopping, lambda _img: "never")
+            )
 
     def test_stage_e_consumer_stepped_probe_and_stopping(self):
         from types import SimpleNamespace
@@ -330,24 +426,36 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
 
         go_back_mod = load_agent_module("agent/custom/action/go_back.py")
         gb = go_back_mod.GoBack()
-        ctx_gb = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
-        ctx_gb.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(status=SimpleNamespace(succeeded=True))
+        ctx_gb = SimpleNamespace(
+            tasker=SimpleNamespace(stopping=False, controller=Mock())
+        )
+        ctx_gb.tasker.controller.post_screencap.return_value.wait.return_value = (
+            SimpleNamespace(status=SimpleNamespace(succeeded=True))
+        )
         ctx_gb.tasker.controller.cached_image = "img"
         # Frame 1-2: LOADING x2 (sleeps 0.1, 0.1) -> Frame 3: Back clickable (resets attempt) -> Frame 4: LOADING (sleeps 0.1) -> Frame 5: done
         empty_res = SimpleNamespace(best_result=None)
         back_hit = SimpleNamespace(best_result=SimpleNamespace(box=[10, 10, 40, 40]))
-        loading_hit = SimpleNamespace(best_result=SimpleNamespace(box=[10, 580, 100, 40]))
+        loading_hit = SimpleNamespace(
+            best_result=SimpleNamespace(box=[10, 580, 100, 40])
+        )
         ctx_gb.run_recognition = Mock(
             side_effect=[
-                empty_res, loading_hit,
-                empty_res, loading_hit,
+                empty_res,
+                loading_hit,
+                empty_res,
+                loading_hit,
                 back_hit,
-                empty_res, loading_hit,
-                empty_res, empty_res,
+                empty_res,
+                loading_hit,
+                empty_res,
+                empty_res,
             ]
         )
         ctx_gb.run_action = Mock(return_value=SimpleNamespace(success=True))
-        argv = SimpleNamespace(node_name="Global.GoBackToHomePage", custom_action_param='["返回"]')
+        argv = SimpleNamespace(
+            node_name="Global.GoBackToHomePage", custom_action_param='["返回"]'
+        )
         with patch.object(go_back_mod.time, "sleep") as gb_sleep:
             self.assertTrue(gb.run(ctx_gb, argv))
         self.assertEqual([c.args[0] for c in gb_sleep.call_args_list], [0.1, 0.1, 0.1])
@@ -370,19 +478,35 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         ac._detect_complete = fake_detect
         with patch.object(combat_mod.time, "sleep") as ac_sleep:
             self.assertTrue(ac._wait_for_complete(ctx_ac, max_wait=30))
-        self.assertEqual([c.args[0] for c in ac_sleep.call_args_list], [0.1, 0.1, 0.1, 0.1, 0.1, 0.5])
+        self.assertEqual(
+            [c.args[0] for c in ac_sleep.call_args_list], [0.1, 0.1, 0.1, 0.1, 0.1, 0.5]
+        )
 
     def test_stage_e_pipeline_wait_freezes_and_rate_limit_contract(self):
-        base = Path(__file__).resolve().parents[2] / "assets" / "resource" / "base" / "pipeline"
+        base = (
+            Path(__file__).resolve().parents[2]
+            / "assets"
+            / "resource"
+            / "base"
+            / "pipeline"
+        )
         utils_data = json.loads((base / "Utils.json").read_text(encoding="utf-8"))
         for key in ("UtilsClick", "UtilsSwipe"):
             wf = utils_data[key]["pre_wait_freezes"]
             self.assertIsInstance(wf, dict, f"{key}.pre_wait_freezes must be dict")
             self.assertLessEqual(wf["time"], 200)
             self.assertLessEqual(wf["rate_limit"], 200)
-        self.assertGreaterEqual(utils_data["UtilsSwipe"]["action"]["param"]["end_hold"], 200)
+        self.assertGreaterEqual(
+            utils_data["UtilsSwipe"]["action"]["param"]["end_hold"], 200
+        )
 
-        for rel in ("global.json", "combat/global_combat.json", "combat/daily_resources.json", "combat/flower.json", "combat/dungeon.json"):
+        for rel in (
+            "global.json",
+            "combat/global_combat.json",
+            "combat/daily_resources.json",
+            "combat/flower.json",
+            "combat/dungeon.json",
+        ):
             data = json.loads((base / rel).read_text(encoding="utf-8"))
             for node_name, node in data.items():
                 if not isinstance(node, dict):
@@ -390,8 +514,16 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
                 for wf_key in ("pre_wait_freezes", "post_wait_freezes"):
                     if wf_key in node:
                         wf = node[wf_key]
-                        self.assertIsInstance(wf, dict, f"{rel}:{node_name}.{wf_key} should specify rate_limit dict")
-                        self.assertIn("rate_limit", wf, f"{rel}:{node_name}.{wf_key} missing explicit rate_limit")
+                        self.assertIsInstance(
+                            wf,
+                            dict,
+                            f"{rel}:{node_name}.{wf_key} should specify rate_limit dict",
+                        )
+                        self.assertIn(
+                            "rate_limit",
+                            wf,
+                            f"{rel}:{node_name}.{wf_key} missing explicit rate_limit",
+                        )
                         self.assertLessEqual(wf["rate_limit"], 250)
 
     def test_auto_combat_and_quest_select_live_regression_fixes(self):
@@ -404,8 +536,12 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             proj_path=SimpleNamespace(AUTO_COMBAT_DIR="unused"),
         )
         ac = combat_mod.AutoCombat()
-        ctx_ac = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
-        ctx_ac.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(succeeded=True)
+        ctx_ac = SimpleNamespace(
+            tasker=SimpleNamespace(stopping=False, controller=Mock())
+        )
+        ctx_ac.tasker.controller.post_screencap.return_value.wait.return_value = (
+            SimpleNamespace(succeeded=True)
+        )
         ctx_ac.tasker.controller.cached_image = "img"
         empty = SimpleNamespace(filtered_results=[], all_results=[], best_result=None)
         continue_hit = SimpleNamespace(
@@ -414,7 +550,9 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             best_result=SimpleNamespace(box=[1026, 617, 217, 68], text="继续"),
         )
         # settings, back, menu -> empty; then _detect_complete -> MENU(empty), TOUCH(empty), back_res("继续") hit
-        ctx_ac.run_recognition = Mock(side_effect=[empty, empty, empty, empty, empty, continue_hit])
+        ctx_ac.run_recognition = Mock(
+            side_effect=[empty, empty, empty, empty, empty, continue_hit]
+        )
         self.assertTrue(ac._enable_options(ctx_ac, "Global.AutoCombat"))
         self.assertTrue(ac.if_complete)
 
@@ -443,15 +581,21 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         )
         empty = SimpleNamespace(filtered_results=[], all_results=[], best_result=None)
         defeat_hit = SimpleNamespace(
-            filtered_results=[SimpleNamespace(box=[400, 200, 400, 80], text="GAME OVER")],
+            filtered_results=[
+                SimpleNamespace(box=[400, 200, 400, 80], text="GAME OVER")
+            ],
             all_results=[SimpleNamespace(box=[400, 200, 400, 80], text="GAME OVER")],
             best_result=SimpleNamespace(box=[400, 200, 400, 80], text="GAME OVER"),
         )
 
         # Case 1: 战败/复活弹窗 -> 立即识别失败并向上返回 False，禁止判定为胜利结算
         ac_defeat = combat_mod.AutoCombat()
-        ctx_defeat = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
-        ctx_defeat.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(succeeded=True)
+        ctx_defeat = SimpleNamespace(
+            tasker=SimpleNamespace(stopping=False, controller=Mock())
+        )
+        ctx_defeat.tasker.controller.post_screencap.return_value.wait.return_value = (
+            SimpleNamespace(succeeded=True)
+        )
         ctx_defeat.tasker.controller.cached_image = "img"
         # MENU(empty), complete(empty), back(empty), defeat(hit)
         ctx_defeat.run_recognition = Mock(side_effect=[empty, empty, empty, defeat_hit])
@@ -462,8 +606,12 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
 
         # Case 2: 手动撤退返回至含顶部「返回」的选关界面 -> 连续确认2帧后返回 False 终止
         ac_exit = combat_mod.AutoCombat()
-        ctx_exit = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
-        ctx_exit.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(succeeded=True)
+        ctx_exit = SimpleNamespace(
+            tasker=SimpleNamespace(stopping=False, controller=Mock())
+        )
+        ctx_exit.tasker.controller.post_screencap.return_value.wait.return_value = (
+            SimpleNamespace(succeeded=True)
+        )
         ctx_exit.tasker.controller.cached_image = "img"
         back_top_hit = SimpleNamespace(
             filtered_results=[SimpleNamespace(box=[20, 20, 70, 40], text="返回")],
@@ -472,10 +620,22 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         )
         # frame 1: menu(empty), complete(empty), back(empty), defeat(empty), quest_return(empty), top_back(hit) -> confirm 1
         # frame 2: menu(empty), complete(empty), back(empty), defeat(empty), quest_return(empty), top_back(hit) -> confirm 2 -> if_failed
-        ctx_exit.run_recognition = Mock(side_effect=[
-            empty, empty, empty, empty, empty, back_top_hit,
-            empty, empty, empty, empty, empty, back_top_hit,
-        ])
+        ctx_exit.run_recognition = Mock(
+            side_effect=[
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                back_top_hit,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                back_top_hit,
+            ]
+        )
         with patch.object(combat_mod.time, "sleep"):
             self.assertFalse(ac_exit._wait_for_complete(ctx_exit, max_wait=5))
         self.assertTrue(ac_exit.if_failed)
@@ -494,7 +654,9 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         ac = combat_mod.AutoCombat()
         empty = SimpleNamespace(filtered_results=[], all_results=[], best_result=None)
         retreat_hit = SimpleNamespace(
-            best_result=SimpleNamespace(box=[300, 430, 680, 88], text="撤退（将失去AP）")
+            best_result=SimpleNamespace(
+                box=[300, 430, 680, 88], text="撤退（将失去AP）"
+            )
         )
         back_top_hit = SimpleNamespace(
             best_result=SimpleNamespace(box=[20, 20, 80, 40], text="返回")
@@ -502,13 +664,20 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         clicked = []
         ctx = SimpleNamespace(
             tasker=SimpleNamespace(stopping=False, controller=Mock()),
-            run_recognition=Mock(side_effect=[
-                retreat_hit,      # step 0: sees retreat button on defeat revive dialog -> clicks it
-                empty, back_top_hit,  # step 1: no retreat button -> top Back visible -> done!
-            ]),
-            run_action=Mock(side_effect=lambda name, box=None, **kw: clicked.append((name, box))),
+            run_recognition=Mock(
+                side_effect=[
+                    retreat_hit,  # step 0: sees retreat button on defeat revive dialog -> clicks it
+                    empty,
+                    back_top_hit,  # step 1: no retreat button -> top Back visible -> done!
+                ]
+            ),
+            run_action=Mock(
+                side_effect=lambda name, box=None, **kw: clicked.append((name, box))
+            ),
         )
-        ctx.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(succeeded=True)
+        ctx.tasker.controller.post_screencap.return_value.wait.return_value = (
+            SimpleNamespace(succeeded=True)
+        )
         ctx.tasker.controller.cached_image = "img"
 
         with patch.object(combat_mod.time, "sleep"):
@@ -518,7 +687,13 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         self.assertEqual(clicked[0][1], [300, 430, 680, 88])
 
     def test_non_startup_entries_auto_recover_home_quickly_without_long_timeouts(self):
-        base = Path(__file__).resolve().parents[2] / "assets" / "resource" / "base" / "pipeline"
+        base = (
+            Path(__file__).resolve().parents[2]
+            / "assets"
+            / "resource"
+            / "base"
+            / "pipeline"
+        )
         gl = json.loads((base / "global.json").read_text(encoding="utf-8"))
         self.assertLessEqual(gl["Global.HomePage"]["timeout"], 5000)
         self.assertIn("Global.GoBackToHomePage", gl["Global.GoBackToHomePage"]["next"])
@@ -529,17 +704,29 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             gl["Global.Entry"]["next"].index("Global.GoBackToHomePage"),
         )
 
-        daily = json.loads((base / "combat" / "daily_resources.json").read_text(encoding="utf-8"))
-        flower = json.loads((base / "combat" / "flower.json").read_text(encoding="utf-8"))
-        activity = json.loads((base / "combat" / "activity.json").read_text(encoding="utf-8"))
-        dungeon = json.loads((base / "combat" / "dungeon.json").read_text(encoding="utf-8"))
-        freeq = json.loads((base / "combat" / "free_quests.json").read_text(encoding="utf-8"))
+        daily = json.loads(
+            (base / "combat" / "daily_resources.json").read_text(encoding="utf-8")
+        )
+        flower = json.loads(
+            (base / "combat" / "flower.json").read_text(encoding="utf-8")
+        )
+        activity = json.loads(
+            (base / "combat" / "activity.json").read_text(encoding="utf-8")
+        )
+        dungeon = json.loads(
+            (base / "combat" / "dungeon.json").read_text(encoding="utf-8")
+        )
+        freeq = json.loads(
+            (base / "combat" / "free_quests.json").read_text(encoding="utf-8")
+        )
 
         self.assertIn("[JumpBack]DailyRes.RecoverHome", daily["DailyRes.Entry"]["next"])
         self.assertLessEqual(daily["DailyRes.Go0.1"]["timeout"], 5000)
         self.assertIn("[JumpBack]Flower.RecoverHome", flower["Flower.Entry"]["next"])
         self.assertLessEqual(flower["Flower.Go0.1"]["timeout"], 5000)
-        self.assertIn("[JumpBack]Activity.RecoverHome", activity["Activity.Entry"]["next"])
+        self.assertIn(
+            "[JumpBack]Activity.RecoverHome", activity["Activity.Entry"]["next"]
+        )
         self.assertIn("[JumpBack]Dungeon.RecoverHome", dungeon["Dungeon.Entry"]["next"])
         self.assertLessEqual(dungeon["Dungeon.Change2"]["timeout"], 4000)
         self.assertLessEqual(dungeon["Dungeon.OpenMap"]["timeout"], 4000)
@@ -549,7 +736,14 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
 
-        shared = SimpleNamespace(auto_combat_mode=True, combat_set=True, speed=4, if_first_battle=False, combat_mode=0, current_lang="cn")
+        shared = SimpleNamespace(
+            auto_combat_mode=True,
+            combat_set=True,
+            speed=4,
+            if_first_battle=False,
+            combat_mode=0,
+            current_lang="cn",
+        )
         combat_mod = load_agent_module(
             "agent/custom/action/auto_combat.py",
             info_share=shared,
@@ -558,7 +752,9 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         )
         ac = combat_mod.AutoCombat()
         ctx = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=Mock()))
-        ctx.tasker.controller.post_screencap.return_value.wait.return_value = SimpleNamespace(succeeded=True)
+        ctx.tasker.controller.post_screencap.return_value.wait.return_value = (
+            SimpleNamespace(succeeded=True)
+        )
         ctx.tasker.controller.cached_image = "img"
         empty = SimpleNamespace(filtered_results=[], all_results=[], best_result=None)
         ctx.run_recognition = Mock(return_value=empty)
@@ -583,13 +779,21 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         ac._enable_options = Mock(return_value=True)
         combat_mod.logger.info.reset_mock()
         with patch.object(combat_mod.time, "sleep") as sleep_mock:
-            argv = SimpleNamespace(node_name="Global.AutoCombat", custom_action_param="")
+            argv = SimpleNamespace(
+                node_name="Global.AutoCombat", custom_action_param=""
+            )
             self.assertTrue(ac.run(ctx, argv))
-        self.assertEqual([c.args[0] for c in sleep_mock.call_args_list], [1.0, 1.0, 1.0])
-        info_msgs = [str(c.args[0]) for c in combat_mod.logger.info.call_args_list if c.args]
+        self.assertEqual(
+            [c.args[0] for c in sleep_mock.call_args_list], [1.0, 1.0, 1.0]
+        )
+        info_msgs = [
+            str(c.args[0]) for c in combat_mod.logger.info.call_args_list if c.args
+        ]
         self.assertEqual(sum("自动战斗模式运行中" in m for m in info_msgs), 1)
 
-    def test_quest_select_snapshot_texts_prefers_all_results_and_handles_fallbacks(self):
+    def test_quest_select_snapshot_texts_prefers_all_results_and_handles_fallbacks(
+        self,
+    ):
         mod = load_agent_module("agent/custom/action/quest_select.py")
         qs = mod.QuestSelect
 
@@ -606,7 +810,9 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         self.assertEqual(qs._snapshot_texts(empty_all), ("回退过滤结果",))
 
         self.assertEqual(qs._snapshot_texts(None), ())
-        self.assertEqual(qs._snapshot_texts(NS(filtered_results=[], all_results=[])), ())
+        self.assertEqual(
+            qs._snapshot_texts(NS(filtered_results=[], all_results=[])), ()
+        )
 
     def test_quest_select_top_scroll_stall_reuses_first_ocr_once_per_step(self):
         mod = load_agent_module("agent/custom/action/quest_select.py")
@@ -643,7 +849,9 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         self.assertEqual(ctx.tasker.controller.post_screencap.call_count, 3)
         for call in ctx.run_recognition.call_args_list:
             self.assertEqual(call.args[0], "UtilsOCR")
-            expected = call.kwargs["pipeline_override"]["UtilsOCR"]["recognition"]["param"]["expected"]
+            expected = call.kwargs["pipeline_override"]["UtilsOCR"]["recognition"][
+                "param"
+            ]["expected"]
             self.assertNotEqual(expected, [""])
 
     def test_quest_select_main_loop_empty_stall_reuses_first_ocr_once_per_step(self):
@@ -674,7 +882,9 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
         self.assertEqual(ctx.tasker.controller.post_screencap.call_count, 3)
         for call in ctx.run_recognition.call_args_list:
             self.assertEqual(call.args[0], "UtilsOCR")
-            expected = call.kwargs["pipeline_override"]["UtilsOCR"]["recognition"]["param"]["expected"]
+            expected = call.kwargs["pipeline_override"]["UtilsOCR"]["recognition"][
+                "param"
+            ]["expected"]
             self.assertNotEqual(expected, [""])
 
 

@@ -30,7 +30,10 @@ class CombatScreen(CustomRecognition):
         self.state = state
 
     def analyze(self, context, argv):
-        if self.state["screen"] == "loading" and time.monotonic() >= self.state["ready_at"]:
+        if (
+            self.state["screen"] == "loading"
+            and time.monotonic() >= self.state["ready_at"]
+        ):
             self.state["screen"] = "battle"
         expected = {
             PREFIX: "battle",
@@ -68,30 +71,57 @@ class CombatAction(CustomAction):
 
 
 class CombatReentryTests(unittest.TestCase):
-    def replay(self, entry, loading_seconds=0.4, drink_success=True,
-               loading_label=True, needs_drink=False):
+    def replay(
+        self,
+        entry,
+        loading_seconds=0.4,
+        drink_success=True,
+        loading_label=True,
+        needs_drink=False,
+    ):
         initial_screen = "results" if entry == PREFIX + ".Replay" else "drink"
-        state = dict(screen=initial_screen, ready_at=float("inf"),
-                     loading_seconds=loading_seconds, drink_success=drink_success,
-                     loading_label=loading_label, needs_drink=needs_drink,
-                     resumed=False, exited=False, visited=[])
-        pipeline = json.loads((ROOT / "assets/resource/base/pipeline/combat/global_combat.json")
-                              .read_text(encoding="utf-8"))
+        state = dict(
+            screen=initial_screen,
+            ready_at=float("inf"),
+            loading_seconds=loading_seconds,
+            drink_success=drink_success,
+            loading_label=loading_label,
+            needs_drink=needs_drink,
+            resumed=False,
+            exited=False,
+            visited=[],
+        )
+        pipeline = json.loads(
+            (
+                ROOT / "assets/resource/base/pipeline/combat/global_combat.json"
+            ).read_text(encoding="utf-8")
+        )
         pipeline["Global.GoBackToHomePage"] = {}
-        for name, node in pipeline.items():
+        for _name, node in pipeline.items():
             # Retain the real routing and relative timeout budgets. Recognition
             # supplies only the expected screen; no test runs a real battle.
-            node.update(timeout=max(1, node.get("timeout", 20000) // 100),
-                        rate_limit=10, pre_delay=0, post_delay=0,
-                        pre_wait_freezes=0, post_wait_freezes=0)
+            node.update(
+                timeout=max(1, node.get("timeout", 20000) // 100),
+                rate_limit=10,
+                pre_delay=0,
+                post_delay=0,
+                pre_wait_freezes=0,
+                post_wait_freezes=0,
+            )
             recognition = node.get("recognition", "DirectHit")
-            kind = recognition.get("type") if isinstance(recognition, dict) else recognition
+            kind = (
+                recognition.get("type")
+                if isinstance(recognition, dict)
+                else recognition
+            )
             if kind != "DirectHit":
                 node["recognition"] = {
-                    "type": "Custom", "param": {"custom_recognition": "CombatScreen"}
+                    "type": "Custom",
+                    "param": {"custom_recognition": "CombatScreen"},
                 }
             node["action"] = {
-                "type": "Custom", "param": {"custom_action": "CombatAction"}
+                "type": "Custom",
+                "param": {"custom_action": "CombatAction"},
             }
         # Stop at the two meaningful outcomes instead of fighting/exiting.
         for name in (PREFIX, PREFIX + ".Back0"):
@@ -101,7 +131,9 @@ class CombatReentryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
-            (bundle / "pipeline/combat.json").write_text(json.dumps(pipeline), encoding="utf-8")
+            (bundle / "pipeline/combat.json").write_text(
+                json.dumps(pipeline), encoding="utf-8"
+            )
             resource = Resource()
             resource.register_custom_recognition("CombatScreen", CombatScreen(state))
             resource.register_custom_action("CombatAction", CombatAction(state))

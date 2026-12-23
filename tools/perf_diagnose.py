@@ -127,7 +127,9 @@ def _summarize_events(
 
     stages: dict[str, dict[str, Any]] = {}
     for stage_name, evs in sorted(by_stage.items()):
-        backends = sorted({str(e.get("backend") or "") for e in evs if str(e.get("backend") or "")})
+        backends = sorted(
+            {str(e.get("backend") or "") for e in evs if str(e.get("backend") or "")}
+        )
         stats = _aggregate_bucket(evs)
         stages[stage_name] = {
             **stats,
@@ -176,7 +178,10 @@ def diagnose_trace(
                     ),
                 }
             )
-        if max_private_mb_delta is not None and st["private_mb_delta"] > max_private_mb_delta:
+        if (
+            max_private_mb_delta is not None
+            and st["private_mb_delta"] > max_private_mb_delta
+        ):
             alerts.append(
                 {
                     "stage": stage_name,
@@ -401,7 +406,9 @@ def _emit_json(payload: dict[str, Any]) -> None:
             sys.stdout.reconfigure(encoding="utf-8")
         except Exception:
             pass
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sys.stdout.write(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -412,7 +419,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.baseline:
             candidate = args.candidate or args.trace
             if not candidate:
-                _emit_json({"status": "error", "error": "Missing candidate trace path for --baseline mode."})
+                _emit_json(
+                    {
+                        "status": "error",
+                        "error": "Missing candidate trace path for --baseline mode.",
+                    }
+                )
                 return 1
             report, code = compare_traces(
                 args.baseline,

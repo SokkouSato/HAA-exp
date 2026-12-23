@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 from pathlib import Path
 import subprocess
@@ -14,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DIR = REPO_ROOT / "tools"
 sys.path.insert(0, str(TOOLS_DIR))
 
-import check_fr_dp_matrix
+check_fr_dp_matrix = importlib.import_module("check_fr_dp_matrix")
 
 MATRIX_PATH = REPO_ROOT / "docs" / "architecture" / "fr_dp_matrix.json"
 BASELINE_PATH = REPO_ROOT / "docs" / "architecture" / "fr_dp_baseline.json"

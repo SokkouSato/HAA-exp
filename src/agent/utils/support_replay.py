@@ -161,7 +161,9 @@ def _sanitize_candidates_and_selected(
             tab_name = str(raw.get("tab") or "")
             if "_scan_page" in raw and raw.get("_scan_page") is not None:
                 scan_page = _to_index_int(raw.get("_scan_page"), 0)
-            elif isinstance(raw.get("pos"), int) and not isinstance(raw.get("pos"), bool):
+            elif isinstance(raw.get("pos"), int) and not isinstance(
+                raw.get("pos"), bool
+            ):
                 scan_page = max(0, int(raw["pos"]) // 3)
             else:
                 scan_page = 0
@@ -195,17 +197,23 @@ def _sanitize_candidates_and_selected(
         return sanitized_list, dict(matched)
 
     sel_page = _to_index_int(
-        selected.get("page_index") if selected.get("page_index") is not None else selected.get("_scan_page"),
+        selected.get("page_index")
+        if selected.get("page_index") is not None
+        else selected.get("_scan_page"),
         0,
     )
     if selected.get("slot_index") is not None:
         sel_slot = _to_index_int(selected.get("slot_index"), 0)
-    elif isinstance(selected.get("pos"), int) and not isinstance(selected.get("pos"), bool):
+    elif isinstance(selected.get("pos"), int) and not isinstance(
+        selected.get("pos"), bool
+    ):
         sel_slot = max(0, int(selected["pos"]) % 3)
     else:
         sel_slot = 0
 
-    return sanitized_list, _sanitize_card(selected, page_index=sel_page, slot_index=sel_slot)
+    return sanitized_list, _sanitize_card(
+        selected, page_index=sel_page, slot_index=sel_slot
+    )
 
 
 def _append_jsonl_line(dump_path: str, payload: dict[str, Any]) -> None:

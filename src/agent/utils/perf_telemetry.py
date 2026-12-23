@@ -205,8 +205,12 @@ class _SpanHandle:
 class _Span:
     __slots__ = ("_handle", "_t0")
 
-    def __init__(self, stage: str, backend: str = "", meta: dict[str, Any] | None = None):
-        self._handle = _SpanHandle(str(stage or ""), str(backend or ""), dict(meta) if meta else {})
+    def __init__(
+        self, stage: str, backend: str = "", meta: dict[str, Any] | None = None
+    ):
+        self._handle = _SpanHandle(
+            str(stage or ""), str(backend or ""), dict(meta) if meta else {}
+        )
         self._t0 = 0.0
 
     def __enter__(self) -> _SpanHandle:
@@ -221,7 +225,9 @@ class _Span:
             elapsed_ms = max(0.0, (time.perf_counter() - self._t0) * 1000.0)
             ok = self._handle.ok if exc_type is None else False
             if exc_type is not None and "error" not in self._handle.meta:
-                self._handle.meta["error"] = getattr(exc_type, "__name__", str(exc_type))
+                self._handle.meta["error"] = getattr(
+                    exc_type, "__name__", str(exc_type)
+                )
             record(
                 self._handle.stage,
                 elapsed_ms,
@@ -338,28 +344,40 @@ def summarize() -> dict[str, dict[str, Any]]:
         return {}
 
 
-def _encode_bounded_summary(summary: dict[str, dict[str, Any]], max_bytes: int) -> bytes:
+def _encode_bounded_summary(
+    summary: dict[str, dict[str, Any]], max_bytes: int
+) -> bytes:
     """Serialize summary compactly and trim lowest-count entries if exceeding max_bytes."""
-    raw = json.dumps(summary, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
+    raw = json.dumps(
+        summary, ensure_ascii=False, separators=(",", ":"), default=str
+    ).encode("utf-8")
     if len(raw) <= max_bytes:
         return raw
 
     ordered = sorted(
         summary.items(),
-        key=lambda item: (-int(item[1].get("count", 0)), -float(item[1].get("max_ms", 0.0)), item[0]),
+        key=lambda item: (
+            -int(item[1].get("count", 0)),
+            -float(item[1].get("max_ms", 0.0)),
+            item[0],
+        ),
     )
     bounded: dict[str, dict[str, Any]] = {}
     for key, val in ordered:
         candidate = dict(bounded)
         candidate[key] = val
-        encoded = json.dumps(candidate, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
+        encoded = json.dumps(
+            candidate, ensure_ascii=False, separators=(",", ":"), default=str
+        ).encode("utf-8")
         if len(encoded) <= max_bytes:
             bounded = candidate
         elif bounded:
             break
     if not bounded:
         return b"{}"
-    return json.dumps(bounded, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
+    return json.dumps(
+        bounded, ensure_ascii=False, separators=(",", ":"), default=str
+    ).encode("utf-8")
 
 
 def write_summary_json(path: str | os.PathLike[str], *, max_bytes: int = 4096) -> bool:

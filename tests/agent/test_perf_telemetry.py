@@ -79,8 +79,12 @@ class PerfTelemetryCoreTests(unittest.TestCase):
             perf_telemetry.record("no_io", 1.25, backend="tiny_dll", fallback=False)
             self.assertFalse(trace_file.exists())
 
-            with patch.dict(os.environ, {perf_telemetry.TRACE_ENV_VAR: str(trace_file)}):
-                with perf_telemetry.span("select_support_page_scan", backend="tiny_dll") as sp:
+            with patch.dict(
+                os.environ, {perf_telemetry.TRACE_ENV_VAR: str(trace_file)}
+            ):
+                with perf_telemetry.span(
+                    "select_support_page_scan", backend="tiny_dll"
+                ) as sp:
                     sp.set(cards_found=3, fallback=False)
                 perf_telemetry.record(
                     "select_support_page_scan",
@@ -95,7 +99,15 @@ class PerfTelemetryCoreTests(unittest.TestCase):
             lines = trace_file.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(lines), 2)
 
-            expected_keys = {"ts", "stage", "backend", "elapsed_ms", "private_mb", "ok", "meta"}
+            expected_keys = {
+                "ts",
+                "stage",
+                "backend",
+                "elapsed_ms",
+                "private_mb",
+                "ok",
+                "meta",
+            }
             parsed = [json.loads(line) for line in lines]
             for ev in parsed:
                 self.assertEqual(set(ev.keys()), expected_keys)
@@ -117,12 +129,18 @@ class PerfTelemetryCoreTests(unittest.TestCase):
             self.assertTrue(parsed[1]["meta"]["fallback"])
 
             summary = perf_telemetry.summarize()
-            self.assertEqual(summary["select_support_page_scan/tiny_dll"]["fallback_count"], 0)
-            self.assertEqual(summary["select_support_page_scan/utils_ocr"]["fallback_count"], 1)
+            self.assertEqual(
+                summary["select_support_page_scan/tiny_dll"]["fallback_count"], 0
+            )
+            self.assertEqual(
+                summary["select_support_page_scan/utils_ocr"]["fallback_count"], 1
+            )
             # Summary itself must be JSON-serializable for AI Agent consumption
             json.dumps(summary)
 
-    def test_windows_private_memory_real_readout_and_non_windows_degradation(self) -> None:
+    def test_windows_private_memory_real_readout_and_non_windows_degradation(
+        self,
+    ) -> None:
         mem_info = perf_telemetry.get_process_memory_info()
         if os.name == "nt":
             self.assertGreater(mem_info["private_mb"], 0.0)
@@ -159,7 +177,9 @@ class PerfTelemetryCoreTests(unittest.TestCase):
             0.1,
             f"span() overhead p50={p50_ms:.5f} ms exceeded 0.1 ms (p95={p95_ms:.5f} ms)",
         )
-        self.assertEqual(len(perf_telemetry.get_recent_events()), perf_telemetry.MAX_EVENTS)
+        self.assertEqual(
+            len(perf_telemetry.get_recent_events()), perf_telemetry.MAX_EVENTS
+        )
 
     def test_telemetry_exceptions_never_break_business_flow(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -174,7 +194,9 @@ class PerfTelemetryCoreTests(unittest.TestCase):
             ro_file.write_text("", encoding="utf-8")
             os.chmod(ro_file, stat.S_IREAD)
             try:
-                with patch.dict(os.environ, {perf_telemetry.TRACE_ENV_VAR: str(ro_file)}):
+                with patch.dict(
+                    os.environ, {perf_telemetry.TRACE_ENV_VAR: str(ro_file)}
+                ):
                     with perf_telemetry.span("readonly_trace", backend="tiny_dll"):
                         ok_val = "still_running"
                     self.assertEqual(ok_val, "still_running")
@@ -188,7 +210,11 @@ class PerfTelemetryCoreTests(unittest.TestCase):
                 self.assertIsNotNone(ev)
 
         # 4) Internal memory reader raising must not break span()
-        with patch.object(perf_telemetry, "_read_process_memory_pair_mb", side_effect=RuntimeError("mem fail")):
+        with patch.object(
+            perf_telemetry,
+            "_read_process_memory_pair_mb",
+            side_effect=RuntimeError("mem fail"),
+        ):
             with perf_telemetry.span("mem_fail_span", backend="noop"):
                 business_ok = True
             self.assertTrue(business_ok)
@@ -204,14 +230,18 @@ class PerfTelemetryCoreTests(unittest.TestCase):
         self.assertEqual(evs[0]["meta"].get("error"), "ValueError")
 
     def test_safe_span_never_raises_and_degrades_cleanly(self) -> None:
-        with perf_telemetry.safe_span("safe_ok", backend="tiny_dll", fallback=False) as sp:
+        with perf_telemetry.safe_span(
+            "safe_ok", backend="tiny_dll", fallback=False
+        ) as sp:
             sp.set(cards_found=4)
         evs = perf_telemetry.get_recent_events(stage="safe_ok")
         self.assertEqual(len(evs), 1)
         self.assertEqual(evs[0]["meta"]["cards_found"], 4)
 
         # Even if span() itself fails, safe_span() must yield a working noop handle
-        with patch.object(perf_telemetry, "span", side_effect=RuntimeError("span init fail")):
+        with patch.object(
+            perf_telemetry, "span", side_effect=RuntimeError("span init fail")
+        ):
             with perf_telemetry.safe_span("safe_broken", backend="tiny_dll") as sp:
                 sp.set(backend="fallback", ok=False)
                 flow_ok = True
@@ -280,7 +310,11 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
         fake_tiny = NS(try_get_engine=Mock(return_value=fake_engine))
         app_state = {}
         fake_data_io = Mock(
-            read_app_state=Mock(side_effect=lambda _k, default=None: dict(app_state) if app_state else (default or {})),
+            read_app_state=Mock(
+                side_effect=lambda _k, default=None: (
+                    dict(app_state) if app_state else (default or {})
+                )
+            ),
             write_app_state=Mock(side_effect=lambda _k, val: app_state.update(val)),
         )
         mod = load_agent_module(
@@ -315,7 +349,11 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
         self.assertTrue(events[1]["meta"]["fallback"])
 
     def test_combat_drink_emits_tiny_and_fallback_telemetry(self) -> None:
-        shared = NS(current_lang="cn", IGNORE_LIST=[], drink_times=dict(All=0, Half=0, Mini=0, Ranpoil=0))
+        shared = NS(
+            current_lang="cn",
+            IGNORE_LIST=[],
+            drink_times=dict(All=0, Half=0, Mini=0, Ranpoil=0),
+        )
         fake_engine = Mock()
         fake_engine.recognize_batch_bgr.return_value = [
             ("使用转光石，体力+72（剩余89个）", 0.96),
@@ -328,7 +366,9 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
             "agent/custom/action/combat_drink.py",
             info_share=shared,
             proj_path=NS(AUTO_COMBAT_DIR="unused"),
-            act_mgr=Mock(detect_lang=Mock(return_value="cn"), task_succeeded=lambda t: True),
+            act_mgr=Mock(
+                detect_lang=Mock(return_value="cn"), task_succeeded=lambda t: True
+            ),
             tiny_ocr_ctypes=fake_tiny,
             perf_telemetry=perf_telemetry,
         )
@@ -339,7 +379,9 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
         ocr_items = [
             NS(text="使用半体力补充液，体力+36（剩余5个）", box=[445, 428, 410, 32]),
         ]
-        ctx.run_recognition.return_value = NS(filtered_results=ocr_items, all_results=ocr_items)
+        ctx.run_recognition.return_value = NS(
+            filtered_results=ocr_items, all_results=ocr_items
+        )
 
         # 1) CN Tiny DLL fast path
         inv_tiny = action._scan_stamina_dialog(ctx, lang="cn")
@@ -369,7 +411,12 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
             "agent/custom/action/select_support.py",
             info_share=shared,
             act_mgr=helper.act_mgr,
-            proj_path=NS(AUTO_COMBAT_DIR="unused", UI_FILE="unused", CHAR_FILE="unused", IMAGE_DIR=Path("unused")),
+            proj_path=NS(
+                AUTO_COMBAT_DIR="unused",
+                UI_FILE="unused",
+                CHAR_FILE="unused",
+                IMAGE_DIR=Path("unused"),
+            ),
             perf_telemetry=perf_telemetry,
         )
         action = mod.SelectSupport()
@@ -383,21 +430,41 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
         # 1) Page scan: tiny_dll fast path vs utils_ocr fallback
         fake_fast = NS(
             is_tiny_ocr_available=Mock(return_value=True),
-            scan_page_numbers_fast=Mock(return_value={
-                "fallback_required": False,
-                "cards": [
-                    {"Level": 80, "HP": 12000, "ATK": 9500, "band_y": [180, 315], "box": [730, 202, 220, 90], "fingerprint": "F0"},
-                    {"Level": 75, "HP": 10000, "ATK": 8200, "band_y": [340, 475], "box": [730, 362, 220, 90], "fingerprint": "F1"},
-                ],
-                "timings_ms": {"total": 4.2},
-            }),
+            scan_page_numbers_fast=Mock(
+                return_value={
+                    "fallback_required": False,
+                    "cards": [
+                        {
+                            "Level": 80,
+                            "HP": 12000,
+                            "ATK": 9500,
+                            "band_y": [180, 315],
+                            "box": [730, 202, 220, 90],
+                            "fingerprint": "F0",
+                        },
+                        {
+                            "Level": 75,
+                            "HP": 10000,
+                            "ATK": 8200,
+                            "band_y": [340, 475],
+                            "box": [730, 362, 220, 90],
+                            "fingerprint": "F1",
+                        },
+                    ],
+                    "timings_ms": {"total": 4.2},
+                }
+            ),
         )
         with patch.object(mod, "support_fast_scan", fake_fast):
             cards, _ = action._scan_live_page_cards(ctx, frame, None, "water", 0, 0)
         self.assertEqual(len(cards), 2)
 
         # Fallback path when tiny_dll requests fallback
-        fake_fast.scan_page_numbers_fast.return_value = {"fallback_required": True, "cards": [], "reason": "low_conf"}
+        fake_fast.scan_page_numbers_fast.return_value = {
+            "fallback_required": True,
+            "cards": [],
+            "reason": "low_conf",
+        }
         ctx.run_recognition.return_value = NS(
             all_results=[
                 NS(text="P1", box=[50, 195, 60, 24]),
@@ -426,30 +493,50 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
         # 2) Avatar / AR enrichment: v2_avatar vs sift_fallback
         fake_avatar = NS(
             load_v2_index=Mock(return_value={"ready": True}),
-            identify_support_card=Mock(return_value={
-                "character_name": "kyouma",
-                "character_id": 2,
-                "character_element": "fire",
-                "ar_name": "",
-                "element_unknown": False,
-            }),
+            identify_support_card=Mock(
+                return_value={
+                    "character_name": "kyouma",
+                    "character_id": 2,
+                    "character_element": "fire",
+                    "ar_name": "",
+                    "element_unknown": False,
+                }
+            ),
         )
-        cards_v2 = [{"_band": [180, 315], "character_name": "", "ar_name": "", "element": ""}]
+        cards_v2 = [
+            {"_band": [180, 315], "character_name": "", "ar_name": "", "element": ""}
+        ]
         with patch.object(mod, "avatar_identifier", fake_avatar):
             action._enrich_cards_with_character_and_ar(
-                ctx, frame, cards_v2, [{"name": "kyouma", "variant_id": 2}], set(), "AND"
+                ctx,
+                frame,
+                cards_v2,
+                [{"name": "kyouma", "variant_id": 2}],
+                set(),
+                "AND",
             )
 
         # SIFT fallback when v2 index unavailable
         fake_avatar.load_v2_index.return_value = None
-        ctx.run_recognition.return_value = NS(hit=True, box=[500, 220, 80, 80], best_result=NS(detail={}))
-        cards_sift = [{"_band": [180, 315], "character_name": "", "ar_name": "", "element": ""}]
+        ctx.run_recognition.return_value = NS(
+            hit=True, box=[500, 220, 80, 80], best_result=NS(detail={})
+        )
+        cards_sift = [
+            {"_band": [180, 315], "character_name": "", "ar_name": "", "element": ""}
+        ]
         with patch.object(mod, "avatar_identifier", fake_avatar):
             action._enrich_cards_with_character_and_ar(
-                ctx, frame, cards_sift, [{"name": "kyouma", "variant_id": 2}], set(), "AND"
+                ctx,
+                frame,
+                cards_sift,
+                [{"name": "kyouma", "variant_id": 2}],
+                set(),
+                "AND",
             )
 
-        avatar_events = perf_telemetry.get_recent_events(stage="select_support_avatar_ar")
+        avatar_events = perf_telemetry.get_recent_events(
+            stage="select_support_avatar_ar"
+        )
         self.assertEqual(len(avatar_events), 2)
         self.assertEqual(avatar_events[0]["backend"], "v2_avatar")
         self.assertEqual(avatar_events[0]["meta"]["cards_found"], 1)
@@ -462,17 +549,28 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
         fake_fast.scan_page_numbers_fast.return_value = {
             "fallback_required": False,
             "cards": [
-                {"Level": 85, "HP": 13000, "ATK": 9900, "band_y": [180, 315], "box": [730, 202, 220, 90], "fingerprint": "WIN"},
+                {
+                    "Level": 85,
+                    "HP": 13000,
+                    "ATK": 9900,
+                    "band_y": [180, 315],
+                    "box": [730, 202, 220, 90],
+                    "fingerprint": "WIN",
+                },
             ],
             "timings_ms": {"total": 3.5},
         }
-        rule_param = json.dumps({
-            "rule": {
-                "filters": [{"field": "ATK", "op": "gte", "value": 8000}],
-                "sort": {"mode": "atk"},
+        rule_param = json.dumps(
+            {
+                "rule": {
+                    "filters": [{"field": "ATK", "op": "gte", "value": 8000}],
+                    "sort": {"mode": "atk"},
+                }
             }
-        })
-        argv = NS(node_name="Global.AutoCombat.SelectSupport", custom_action_param=rule_param)
+        )
+        argv = NS(
+            node_name="Global.AutoCombat.SelectSupport", custom_action_param=rule_param
+        )
         with (
             patch.object(mod, "support_fast_scan", fake_fast),
             patch.object(action, "_click_support_tab", return_value=True),
@@ -494,7 +592,9 @@ class ActionTelemetryIntegrationTests(unittest.TestCase):
         self.assertIn("select_support_avatar_ar/v2_avatar", summary)
         self.assertIn("select_support_avatar_ar/sift_fallback", summary)
 
-    def test_action_degrades_safely_when_perf_telemetry_missing_from_utils(self) -> None:
+    def test_action_degrades_safely_when_perf_telemetry_missing_from_utils(
+        self,
+    ) -> None:
         fake_data_io = Mock(
             read_app_state=Mock(return_value={}),
             write_app_state=Mock(),
@@ -519,7 +619,9 @@ class PerfDiagnoseCliTests(unittest.TestCase):
 
     @staticmethod
     def _write_jsonl(path: Path, events: list[dict]) -> None:
-        lines = [json.dumps(ev, ensure_ascii=False, separators=(",", ":")) for ev in events]
+        lines = [
+            json.dumps(ev, ensure_ascii=False, separators=(",", ":")) for ev in events
+        ]
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def _run_tool(self, *args: str) -> tuple[int, dict]:
@@ -538,14 +640,37 @@ class PerfDiagnoseCliTests(unittest.TestCase):
             tmp = Path(tmpdir)
             healthy_path = tmp / "healthy.jsonl"
             healthy_events = [
-                {"ts": 1.0 + i, "stage": "select_support_page_scan", "backend": "tiny_dll", "elapsed_ms": 4.0 + (i % 3), "private_mb": 100.0 + i * 0.1, "ok": True, "meta": {"fallback": False}}
+                {
+                    "ts": 1.0 + i,
+                    "stage": "select_support_page_scan",
+                    "backend": "tiny_dll",
+                    "elapsed_ms": 4.0 + (i % 3),
+                    "private_mb": 100.0 + i * 0.1,
+                    "ok": True,
+                    "meta": {"fallback": False},
+                }
                 for i in range(9)
             ] + [
-                {"ts": 10.0, "stage": "select_support_page_scan", "backend": "utils_ocr", "elapsed_ms": 45.0, "private_mb": 101.2, "ok": True, "meta": {"fallback": True}}
+                {
+                    "ts": 10.0,
+                    "stage": "select_support_page_scan",
+                    "backend": "utils_ocr",
+                    "elapsed_ms": 45.0,
+                    "private_mb": 101.2,
+                    "ok": True,
+                    "meta": {"fallback": True},
+                }
             ]
             self._write_jsonl(healthy_path, healthy_events)
 
-            code, report = self._run_tool(str(healthy_path), "--max-fallback-rate", "0.30", "--max-p50-ms", "20", "--json")
+            code, report = self._run_tool(
+                str(healthy_path),
+                "--max-fallback-rate",
+                "0.30",
+                "--max-p50-ms",
+                "20",
+                "--json",
+            )
             self.assertEqual(code, 0)
             self.assertEqual(report["mode"], "single")
             self.assertEqual(report["status"], "ok")
@@ -560,15 +685,38 @@ class PerfDiagnoseCliTests(unittest.TestCase):
             # Exceed fallback_rate (>0.30) and p50_ms (>20) -> exit code 2 with explicit alerts
             bad_path = tmp / "bad.jsonl"
             bad_events = [
-                {"ts": 1.0 + i, "stage": "combat_drink_parse", "backend": "tiny_dll", "elapsed_ms": 25.0, "private_mb": 110.0, "ok": True, "meta": {"fallback": False}}
+                {
+                    "ts": 1.0 + i,
+                    "stage": "combat_drink_parse",
+                    "backend": "tiny_dll",
+                    "elapsed_ms": 25.0,
+                    "private_mb": 110.0,
+                    "ok": True,
+                    "meta": {"fallback": False},
+                }
                 for i in range(4)
             ] + [
-                {"ts": 5.0 + i, "stage": "combat_drink_parse", "backend": "utils_ocr", "elapsed_ms": 60.0, "private_mb": 115.0 + i, "ok": True, "meta": {"fallback": True}}
+                {
+                    "ts": 5.0 + i,
+                    "stage": "combat_drink_parse",
+                    "backend": "utils_ocr",
+                    "elapsed_ms": 60.0,
+                    "private_mb": 115.0 + i,
+                    "ok": True,
+                    "meta": {"fallback": True},
+                }
                 for i in range(6)
             ]
             self._write_jsonl(bad_path, bad_events)
 
-            code, alert_report = self._run_tool(str(bad_path), "--max-fallback-rate", "0.30", "--max-p50-ms", "20", "--json")
+            code, alert_report = self._run_tool(
+                str(bad_path),
+                "--max-fallback-rate",
+                "0.30",
+                "--max-p50-ms",
+                "20",
+                "--json",
+            )
             self.assertEqual(code, 2)
             self.assertEqual(alert_report["status"], "alert")
             alert_metrics = {a["metric"] for a in alert_report["alerts"]}
@@ -582,15 +730,39 @@ class PerfDiagnoseCliTests(unittest.TestCase):
             cand_reg_path = tmp / "cand_reg.jsonl"
 
             base_events = [
-                {"ts": 1.0 + i, "stage": "resource_record", "backend": "tiny_dll", "elapsed_ms": 10.0, "private_mb": 120.0, "ok": True, "meta": {"fallback": False}}
+                {
+                    "ts": 1.0 + i,
+                    "stage": "resource_record",
+                    "backend": "tiny_dll",
+                    "elapsed_ms": 10.0,
+                    "private_mb": 120.0,
+                    "ok": True,
+                    "meta": {"fallback": False},
+                }
                 for i in range(10)
             ]
             cand_ok_events = [
-                {"ts": 1.0 + i, "stage": "resource_record", "backend": "tiny_dll", "elapsed_ms": 11.0, "private_mb": 121.0, "ok": True, "meta": {"fallback": False}}
+                {
+                    "ts": 1.0 + i,
+                    "stage": "resource_record",
+                    "backend": "tiny_dll",
+                    "elapsed_ms": 11.0,
+                    "private_mb": 121.0,
+                    "ok": True,
+                    "meta": {"fallback": False},
+                }
                 for i in range(10)
             ]
             cand_reg_events = [
-                {"ts": 1.0 + i, "stage": "resource_record", "backend": "tiny_dll", "elapsed_ms": 18.0, "private_mb": 135.0, "ok": True, "meta": {"fallback": False}}
+                {
+                    "ts": 1.0 + i,
+                    "stage": "resource_record",
+                    "backend": "tiny_dll",
+                    "elapsed_ms": 18.0,
+                    "private_mb": 135.0,
+                    "ok": True,
+                    "meta": {"fallback": False},
+                }
                 for i in range(10)
             ]
             self._write_jsonl(base_path, base_events)
@@ -598,7 +770,12 @@ class PerfDiagnoseCliTests(unittest.TestCase):
             self._write_jsonl(cand_reg_path, cand_reg_events)
 
             code, ok_report = self._run_tool(
-                "--baseline", str(base_path), str(cand_ok_path), "--max-p50-regression-pct", "20", "--json"
+                "--baseline",
+                str(base_path),
+                str(cand_ok_path),
+                "--max-p50-regression-pct",
+                "20",
+                "--json",
             )
             self.assertEqual(code, 0)
             self.assertEqual(ok_report["mode"], "compare")
@@ -610,13 +787,20 @@ class PerfDiagnoseCliTests(unittest.TestCase):
             self.assertAlmostEqual(diff_ok["fallback_rate_delta"], 0.0, places=4)
 
             code, reg_report = self._run_tool(
-                "--baseline", str(base_path), str(cand_reg_path), "--max-p50-regression-pct", "20", "--json"
+                "--baseline",
+                str(base_path),
+                str(cand_reg_path),
+                "--max-p50-regression-pct",
+                "20",
+                "--json",
             )
             self.assertEqual(code, 2)
             self.assertEqual(reg_report["status"], "regression")
             self.assertTrue(len(reg_report["alerts"]) >= 1)
             self.assertEqual(reg_report["alerts"][0]["metric"], "p50_delta_pct")
-            self.assertAlmostEqual(reg_report["stages"]["resource_record"]["p50_delta_pct"], 80.0, places=2)
+            self.assertAlmostEqual(
+                reg_report["stages"]["resource_record"]["p50_delta_pct"], 80.0, places=2
+            )
 
 
 if __name__ == "__main__":

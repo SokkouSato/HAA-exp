@@ -1,4 +1,5 @@
 """Reward recovery through announcements and home navigation."""
+
 import json
 from pathlib import Path
 import tempfile
@@ -38,12 +39,19 @@ class RouteScreen(CustomRecognition):
 
     def analyze(self, context, argv):
         screen = self.state["screen"]
-        if ((screen == "web" and argv.node_name == "Global.AnnouncementWebClose")
-                or (screen == "menu" and argv.node_name in (
-                    "Global.AnnouncementListCollapse", "Global.HomePage"))
-                or (screen == "back" and argv.node_name == "Global.GoBackToHomePage")
-                or (screen == "home" and argv.node_name in (
-                    "Global.HomePage", "Reward.Click", "Reward.Gift"))):
+        if (
+            (screen == "web" and argv.node_name == "Global.AnnouncementWebClose")
+            or (
+                screen == "menu"
+                and argv.node_name
+                in ("Global.AnnouncementListCollapse", "Global.HomePage")
+            )
+            or (screen == "back" and argv.node_name == "Global.GoBackToHomePage")
+            or (
+                screen == "home"
+                and argv.node_name in ("Global.HomePage", "Reward.Click", "Reward.Gift")
+            )
+        ):
             return [40, 540, 60, 30]
         return None
 
@@ -57,7 +65,10 @@ class RouteAction(CustomAction):
         self.state["actions"].append(argv.node_name)
         if argv.node_name == "Global.AnnouncementWebClose":
             self.state["screen"] = self.state.get("after_web", "home")
-        elif argv.node_name in ("Global.GoBackToHomePage", "Global.AnnouncementListCollapse"):
+        elif argv.node_name in (
+            "Global.GoBackToHomePage",
+            "Global.AnnouncementListCollapse",
+        ):
             self.state["screen"] = "home"
         return True
 
@@ -84,32 +95,58 @@ class RewardRecoveryTests(unittest.TestCase):
         return succeeded
 
     def replay_entry(self, screen, after_back=False, expanded=False):
-        state = {"screen": screen, "actions": [], "after_web": "menu" if expanded else "home"}
+        state = {
+            "screen": screen,
+            "actions": [],
+            "after_web": "menu" if expanded else "home",
+        }
         pipeline = {}
         for filename in ("reward.json", "global.json", "startup.json"):
-            pipeline.update(json.loads((ROOT / "assets/resource/base/pipeline" / filename)
-                                       .read_text(encoding="utf-8")))
+            pipeline.update(
+                json.loads(
+                    (ROOT / "assets/resource/base/pipeline" / filename).read_text(
+                        encoding="utf-8"
+                    )
+                )
+            )
         for node in pipeline.values():
             if "recognition" in node:
-                node["recognition"] = {"type": "Custom", "param": {
-                    "custom_recognition": "RouteScreen"}}
+                node["recognition"] = {
+                    "type": "Custom",
+                    "param": {"custom_recognition": "RouteScreen"},
+                }
             if node.get("action", {}).get("type") in ("Click", "Custom", "StartApp"):
-                node["action"] = {"type": "Custom", "param": {"custom_action": "RouteAction"}}
-            node.update(pre_delay=0, post_delay=0, pre_wait_freezes=0,
-                        post_wait_freezes=0, timeout=20, rate_limit=1)
+                node["action"] = {
+                    "type": "Custom",
+                    "param": {"custom_action": "RouteAction"},
+                }
+            node.update(
+                pre_delay=0,
+                post_delay=0,
+                pre_wait_freezes=0,
+                post_wait_freezes=0,
+                timeout=20,
+                rate_limit=1,
+            )
         pipeline["Reward.Click"]["next"] = []
         pipeline["Reward.Gift"]["next"] = []
         self.assertEqual(pipeline["Reward.Entry"]["next"], ["Reward.Claim.Entry"])
         entry = "Reward.Entry"
         if after_back:
             entry = "Replay.AfterBack"
-            pipeline[entry] = {"next": pipeline["Reward.Back"]["next"],
-                               "timeout": 20, "rate_limit": 1,
-                               "pre_delay": 0, "post_delay": 0}
+            pipeline[entry] = {
+                "next": pipeline["Reward.Back"]["next"],
+                "timeout": 20,
+                "rate_limit": 1,
+                "pre_delay": 0,
+                "post_delay": 0,
+            }
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
-            (bundle / "pipeline/recovery.json").write_text(json.dumps(pipeline), encoding="utf-8")
+            (bundle / "pipeline/recovery.json").write_text(
+                json.dumps(pipeline), encoding="utf-8"
+            )
             resource = Resource()
             resource.register_custom_recognition("RouteScreen", RouteScreen(state))
             resource.register_custom_action("RouteAction", RouteAction(state))
@@ -119,38 +156,85 @@ class RewardRecoveryTests(unittest.TestCase):
         return state["actions"]
 
     def test_web_announcement_closes_and_resumes_reward_entry(self):
-        self.assertEqual(self.replay_entry("web"), ["Global.AnnouncementWebClose", "Reward.Click"])
+        self.assertEqual(
+            self.replay_entry("web"), ["Global.AnnouncementWebClose", "Reward.Click"]
+        )
 
     def test_entry_recovers_before_the_missions_button_is_visible(self):
-        self.assertEqual(self.replay_entry("back"), ["Global.GoBackToHomePage", "Reward.Click"])
+        self.assertEqual(
+            self.replay_entry("back"), ["Global.GoBackToHomePage", "Reward.Click"]
+        )
 
     def test_web_announcement_after_back_resumes_at_gift(self):
-        self.assertEqual(self.replay_entry("web", after_back=True),
-                         ["Global.AnnouncementWebClose", "Reward.Gift"])
+        self.assertEqual(
+            self.replay_entry("web", after_back=True),
+            ["Global.AnnouncementWebClose", "Reward.Gift"],
+        )
 
     def test_web_close_also_collapses_the_list_covering_missions(self):
-        self.assertEqual(self.replay_entry("web", expanded=True),
-                         ["Global.AnnouncementWebClose", "Global.AnnouncementListCollapse",
-                          "Reward.Click"])
+        self.assertEqual(
+            self.replay_entry("web", expanded=True),
+            [
+                "Global.AnnouncementWebClose",
+                "Global.AnnouncementListCollapse",
+                "Reward.Click",
+            ],
+        )
 
     def test_weekly_missions_off_home_returns_and_clicks_open(self):
         state = {"screen": "back", "actions": []}
         pipeline = {}
-        for filename in ("weekly/check_weekly_missions.json", "weekly/show_supporter_screen.json", "global.json", "startup.json"):
-            pipeline.update(json.loads((ROOT / "assets/resource/base/pipeline" / filename).read_text(encoding="utf-8")))
+        for filename in (
+            "weekly/check_weekly_missions.json",
+            "weekly/show_supporter_screen.json",
+            "global.json",
+            "startup.json",
+        ):
+            pipeline.update(
+                json.loads(
+                    (ROOT / "assets/resource/base/pipeline" / filename).read_text(
+                        encoding="utf-8"
+                    )
+                )
+            )
         for node in pipeline.values():
             if "recognition" in node:
-                node["recognition"] = {"type": "Custom", "param": {"custom_recognition": "RouteScreen"}}
+                node["recognition"] = {
+                    "type": "Custom",
+                    "param": {"custom_recognition": "RouteScreen"},
+                }
             if node.get("action", {}).get("type") in ("Click", "Custom", "StartApp"):
-                node["action"] = {"type": "Custom", "param": {"custom_action": "RouteAction"}}
-            node.update(pre_delay=0, post_delay=0, pre_wait_freezes=0, post_wait_freezes=0, timeout=20, rate_limit=1)
+                node["action"] = {
+                    "type": "Custom",
+                    "param": {"custom_action": "RouteAction"},
+                }
+            node.update(
+                pre_delay=0,
+                post_delay=0,
+                pre_wait_freezes=0,
+                post_wait_freezes=0,
+                timeout=20,
+                rate_limit=1,
+            )
 
         class WeeklyScreen(CustomRecognition):
             def analyze(self, context, argv):
                 scr = state["screen"]
-                if ((scr == "back" and argv.node_name == "Global.GoBackToHomePage")
-                        or (scr == "home" and argv.node_name in ("Global.HomePage", "CheckWeeklyMissions.OpenMissionInterface"))
-                        or (scr == "weekly" and argv.node_name == "CheckWeeklyMissions.WeeklySelected")):
+                if (
+                    (scr == "back" and argv.node_name == "Global.GoBackToHomePage")
+                    or (
+                        scr == "home"
+                        and argv.node_name
+                        in (
+                            "Global.HomePage",
+                            "CheckWeeklyMissions.OpenMissionInterface",
+                        )
+                    )
+                    or (
+                        scr == "weekly"
+                        and argv.node_name == "CheckWeeklyMissions.WeeklySelected"
+                    )
+                ):
                     return [40, 540, 60, 30]
                 return None
 
@@ -167,14 +251,21 @@ class RewardRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
-            (bundle / "pipeline/weekly.json").write_text(json.dumps(pipeline), encoding="utf-8")
+            (bundle / "pipeline/weekly.json").write_text(
+                json.dumps(pipeline), encoding="utf-8"
+            )
             resource = Resource()
             resource.register_custom_recognition("RouteScreen", WeeklyScreen())
             resource.register_custom_action("RouteAction", WeeklyAction())
             self.assertTrue(resource.post_bundle(bundle).wait().status.succeeded)
             controller = FrameController(np.zeros((720, 1280, 3), dtype=np.uint8))
-            self.assertTrue(self.run_task(resource, controller, "CheckWeeklyMissions.Entry"))
-        self.assertEqual(state["actions"], ["Global.GoBackToHomePage", "CheckWeeklyMissions.OpenMissionInterface"])
+            self.assertTrue(
+                self.run_task(resource, controller, "CheckWeeklyMissions.Entry")
+            )
+        self.assertEqual(
+            state["actions"],
+            ["Global.GoBackToHomePage", "CheckWeeklyMissions.OpenMissionInterface"],
+        )
 
 
 if __name__ == "__main__":

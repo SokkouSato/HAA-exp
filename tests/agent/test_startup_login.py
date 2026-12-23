@@ -131,7 +131,10 @@ def _load_startup_global_raw(bundle: str) -> dict:
         RESOURCE_ROOT / "base" / "pipeline" / "startup.json",
         RESOURCE_ROOT / "base" / "pipeline" / "global.json",
     ):
-        data = json.loads(rel.read_text(encoding="utf-8-sig"), object_pairs_hook=_reject_duplicate_keys)
+        data = json.loads(
+            rel.read_text(encoding="utf-8-sig"),
+            object_pairs_hook=_reject_duplicate_keys,
+        )
         merged = deep_merge(merged, data)
 
     if bundle != "base":
@@ -371,7 +374,9 @@ class StartupLoginRewardTests(unittest.TestCase):
             self.assertFalse(timed_out.is_set(), f"{bundle}: timed out: {state}")
 
         self.assertTrue(succeeded, f"{bundle}: task failed: {state}")
-        self.assertEqual(state["screen"], "home", f"{bundle}: did not reach home: {state}")
+        self.assertEqual(
+            state["screen"], "home", f"{bundle}: did not reach home: {state}"
+        )
         return state
 
     def test_all_four_bundles_load_cleanly_in_maaframework(self):
@@ -396,12 +401,16 @@ class StartupLoginRewardTests(unittest.TestCase):
                 self.assertEqual(len(all_of), 2)
                 title_expected = all_of[0]["recognition"]["param"]["expected"]
                 ok_expected = all_of[1]["recognition"]["param"]["expected"]
-                self.assertIn(LOCALE_SAMPLES[bundle]["canonical_ok_token"], title_expected)
+                self.assertIn(
+                    LOCALE_SAMPLES[bundle]["canonical_ok_token"], title_expected
+                )
                 self.assertIn("OK", ok_expected)
 
                 header_node = resource.get_node_data("Global.LoginReward.Header")
                 header_expected = header_node["recognition"]["param"]["expected"]
-                self.assertIn(LOCALE_SAMPLES[bundle]["canonical_header_token"], header_expected)
+                self.assertIn(
+                    LOCALE_SAMPLES[bundle]["canonical_header_token"], header_expected
+                )
 
     def test_node_reference_closure_and_reachability_from_startup_entry(self):
         for bundle in BUNDLES:
@@ -436,7 +445,11 @@ class StartupLoginRewardTests(unittest.TestCase):
                     "Global.LoginReward.Header",
                     "Global.HomePage",
                 ):
-                    self.assertIn(required, visited, f"{bundle}: {required} unreachable from Startup.Entry")
+                    self.assertIn(
+                        required,
+                        visited,
+                        f"{bundle}: {required} unreachable from Startup.Entry",
+                    )
 
     def test_login_reward_ok_precedes_daily_reward_and_closes_loop(self):
         for bundle in BUNDLES:
@@ -449,27 +462,59 @@ class StartupLoginRewardTests(unittest.TestCase):
                     "Global.LoginReward",
                     "Global.LoginReward.Header",
                 ):
-                    next_names = [_strip_edge_prefix(e) for e in nodes[router].get("next", [])]
-                    self.assertIn("Global.LoginReward.Ok", next_names, f"{bundle}:{router}")
-                    self.assertIn("Global.LoginReward", next_names, f"{bundle}:{router}")
-                    self.assertIn("Global.LoginReward.Header", next_names, f"{bundle}:{router}")
+                    next_names = [
+                        _strip_edge_prefix(e) for e in nodes[router].get("next", [])
+                    ]
+                    self.assertIn(
+                        "Global.LoginReward.Ok", next_names, f"{bundle}:{router}"
+                    )
+                    self.assertIn(
+                        "Global.LoginReward", next_names, f"{bundle}:{router}"
+                    )
+                    self.assertIn(
+                        "Global.LoginReward.Header", next_names, f"{bundle}:{router}"
+                    )
                     idx_ok = next_names.index("Global.LoginReward.Ok")
                     idx_get = next_names.index("Global.LoginReward")
                     idx_hdr = next_names.index("Global.LoginReward.Header")
-                    self.assertLess(idx_ok, idx_get, f"{bundle}:{router} must check OK modal before GET!")
-                    self.assertLess(idx_ok, idx_hdr, f"{bundle}:{router} must check OK modal before Header!")
+                    self.assertLess(
+                        idx_ok,
+                        idx_get,
+                        f"{bundle}:{router} must check OK modal before GET!",
+                    )
+                    self.assertLess(
+                        idx_ok,
+                        idx_hdr,
+                        f"{bundle}:{router} must check OK modal before Header!",
+                    )
 
                 for reward_node in (
                     "Global.LoginReward.Ok",
                     "Global.LoginReward",
                     "Global.LoginReward.Header",
                 ):
-                    next_names = [_strip_edge_prefix(e) for e in nodes[reward_node]["next"]]
-                    on_error_names = [_strip_edge_prefix(e) for e in nodes[reward_node]["on_error"]]
-                    self.assertIn("Global.HomePage", next_names, f"{bundle}:{reward_node}")
-                    self.assertIn("Global.AnnouncementShutdown", next_names, f"{bundle}:{reward_node}")
-                    self.assertIn("Global.AnnouncementWebClose", next_names, f"{bundle}:{reward_node}")
-                    self.assertIn("Global.Entry", on_error_names, f"{bundle}:{reward_node}")
+                    next_names = [
+                        _strip_edge_prefix(e) for e in nodes[reward_node]["next"]
+                    ]
+                    on_error_names = [
+                        _strip_edge_prefix(e) for e in nodes[reward_node]["on_error"]
+                    ]
+                    self.assertIn(
+                        "Global.HomePage", next_names, f"{bundle}:{reward_node}"
+                    )
+                    self.assertIn(
+                        "Global.AnnouncementShutdown",
+                        next_names,
+                        f"{bundle}:{reward_node}",
+                    )
+                    self.assertIn(
+                        "Global.AnnouncementWebClose",
+                        next_names,
+                        f"{bundle}:{reward_node}",
+                    )
+                    self.assertIn(
+                        "Global.Entry", on_error_names, f"{bundle}:{reward_node}"
+                    )
 
     def test_click_targets_and_rois_avoid_greeting_and_announcement_danger_zones(self):
         for bundle in BUNDLES:
@@ -493,7 +538,9 @@ class StartupLoginRewardTests(unittest.TestCase):
                 self.assertTrue(_rect_contains(get_roi, IMG4_DAY7_GET_BOX))
                 daily_target = tuple(daily_node["action"]["param"]["target"])
                 self.assertFalse(_rects_overlap(daily_target, GREETING_BUTTON_ZONE))
-                self.assertFalse(_rects_overlap(daily_target, TOP_LEFT_ANNOUNCEMENT_ZONE))
+                self.assertFalse(
+                    _rects_overlap(daily_target, TOP_LEFT_ANNOUNCEMENT_ZONE)
+                )
                 self.assertFalse(_rects_overlap(daily_target, BOTTOM_NAV_ZONE))
 
                 # 3. Global.LoginReward.Header ROI (must stay above 图 1 modal title y>=135) & safe click target
@@ -524,14 +571,23 @@ class StartupLoginRewardTests(unittest.TestCase):
                 clicked_nodes = [name for name, _, _ in state["clicks"]]
                 self.assertEqual(
                     clicked_nodes,
-                    ["Global.LoginReward.Ok", "Global.LoginReward", "Global.AnnouncementShutdown"],
+                    [
+                        "Global.LoginReward.Ok",
+                        "Global.LoginReward",
+                        "Global.AnnouncementShutdown",
+                    ],
                 )
                 self.assertEqual(state["starts"], 0)
                 # Verify every click coordinate avoids greeting button and top-left announcement
                 for name, cx, cy in state["clicks"]:
                     pt = (cx, cy, 1, 1)
-                    self.assertFalse(_rects_overlap(pt, GREETING_BUTTON_ZONE), (bundle, name, cx, cy))
-                    self.assertFalse(_rects_overlap(pt, TOP_LEFT_ANNOUNCEMENT_ZONE), (bundle, name, cx, cy))
+                    self.assertFalse(
+                        _rects_overlap(pt, GREETING_BUTTON_ZONE), (bundle, name, cx, cy)
+                    )
+                    self.assertFalse(
+                        _rects_overlap(pt, TOP_LEFT_ANNOUNCEMENT_ZONE),
+                        (bundle, name, cx, cy),
+                    )
 
     def test_replay_global_entry_recovers_from_sprint_ok_modal_directly_to_home(self):
         """Reproduces 图 2 where Dungeon/next task enters Global.Entry while 图 1 modal is on screen."""
@@ -564,7 +620,9 @@ class StartupLoginRewardTests(unittest.TestCase):
                 self.assertEqual(clicked_nodes, ["Global.LoginReward.Header"])
                 _, cx, cy = state["clicks"][0]
                 self.assertFalse(_rects_overlap((cx, cy, 1, 1), GREETING_BUTTON_ZONE))
-                self.assertFalse(_rects_overlap((cx, cy, 1, 1), TOP_LEFT_ANNOUNCEMENT_ZONE))
+                self.assertFalse(
+                    _rects_overlap((cx, cy, 1, 1), TOP_LEFT_ANNOUNCEMENT_ZONE)
+                )
 
 
 if __name__ == "__main__":

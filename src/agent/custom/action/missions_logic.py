@@ -63,4 +63,3 @@ class MissionLogic(CustomAction):
             return True
         finally:
             timeout_mgr.stop_monitoring(argv.node_name)
-    

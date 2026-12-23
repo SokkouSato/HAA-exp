@@ -19,7 +19,9 @@ def _make_bgr_frame(*, homepage: bool = False) -> np.ndarray:
 
 
 class RealFrameScreen:
-    def __init__(self, frames, *, recognitions=None, action_transitions=None, action_success=True):
+    def __init__(
+        self, frames, *, recognitions=None, action_transitions=None, action_success=True
+    ):
         self.frames = list(frames)
         self.frame_idx = 0
         self.recognitions = recognitions or {}
@@ -28,7 +30,9 @@ class RealFrameScreen:
         self.recognized_entries = []
         self.actions = []
         self.tasks = []
-        self.controller = SimpleNamespace(post_screencap=self.capture, cached_image=None)
+        self.controller = SimpleNamespace(
+            post_screencap=self.capture, cached_image=None
+        )
         self.tasker = SimpleNamespace(controller=self.controller, stopping=False)
 
     def capture(self):
@@ -45,7 +49,9 @@ class RealFrameScreen:
             return handler(image, pipeline_override)
         return SimpleNamespace(best_result=None, hit=False)
 
-    def run_action(self, entry, box=(0, 0, 0, 0), reco_detail="", pipeline_override=None):
+    def run_action(
+        self, entry, box=(0, 0, 0, 0), reco_detail="", pipeline_override=None
+    ):
         self.actions.append((entry, box))
         transition = self.action_transitions.get(entry)
         if callable(transition):
@@ -67,7 +73,9 @@ class ReturnScreen:
         self.screen = "loading" if loading_frames else "dungeon-list"
         self.back_checked_on = []
         self.clicked = 0
-        self.controller = SimpleNamespace(post_screencap=self.capture, cached_image=None)
+        self.controller = SimpleNamespace(
+            post_screencap=self.capture, cached_image=None
+        )
         self.tasker = SimpleNamespace(controller=self.controller, stopping=False)
 
     def capture(self):
@@ -85,7 +93,9 @@ class ReturnScreen:
         else:
             self.back_checked_on.append(image)
             hit = image == "dungeon-list"
-        return SimpleNamespace(best_result=SimpleNamespace(box=[32, 45, 64, 36]) if hit else None)
+        return SimpleNamespace(
+            best_result=SimpleNamespace(box=[32, 45, 64, 36]) if hit else None
+        )
 
     def run_action(self, *args, **kwargs):
         self.clicked += 1
@@ -97,7 +107,9 @@ class ReturnScreen:
 class GoBackTests(unittest.TestCase):
     def setUp(self):
         self.module = load_agent_module("agent/custom/action/go_back.py")
-        self.argv = SimpleNamespace(node_name="Global.GoBackToHomePage", custom_action_param='"返回"')
+        self.argv = SimpleNamespace(
+            node_name="Global.GoBackToHomePage", custom_action_param='"返回"'
+        )
 
     def run_action(self, screen):
         with patch.object(self.module.time, "sleep"), redirect_stdout(io.StringIO()):
@@ -111,12 +123,14 @@ class GoBackTests(unittest.TestCase):
         self.assertEqual(screen.screen, "home")
         # LOADING 是高频轮询状态，所有提示均走 DEBUG，INFO 只保留最终返回结果。
         loading_infos = [
-            call for call in self.module.logger.info.call_args_list
+            call
+            for call in self.module.logger.info.call_args_list
             if call.args and "加载" in str(call.args[0])
         ]
         self.assertEqual(loading_infos, [])
         loading_debugs = [
-            call for call in self.module.logger.debug.call_args_list
+            call
+            for call in self.module.logger.debug.call_args_list
             if call.args and "加载" in str(call.args[0])
         ]
         self.assertTrue(loading_debugs)
@@ -131,7 +145,9 @@ class GoBackTests(unittest.TestCase):
         self.module.timeout_mgr.check_timeout.side_effect = [False, False, True]
         self.assertFalse(self.run_action(screen))
         self.assertEqual(screen.clicked, 0)
-        self.module.timeout_mgr.stop_monitoring.assert_called_once_with(self.argv.node_name)
+        self.module.timeout_mgr.stop_monitoring.assert_called_once_with(
+            self.argv.node_name
+        )
 
     def test_cancelled_task_does_not_click(self):
         screen = ReturnScreen(loading_frames=0)
@@ -144,10 +160,15 @@ class GoBackTests(unittest.TestCase):
         self.assertFalse(self.run_action(screen))
         self.assertEqual(screen.clicked, 15)
 
-    def test_real_frame_unrecognized_blocking_modal_returns_false_with_zero_clicks(self):
+    def test_real_frame_unrecognized_blocking_modal_returns_false_with_zero_clicks(
+        self,
+    ):
         modal_frame = _make_bgr_frame(homepage=False)
         screen = RealFrameScreen([modal_frame])
-        with patch.object(self.module.time, "sleep") as sleep_mock, redirect_stdout(io.StringIO()):
+        with (
+            patch.object(self.module.time, "sleep") as sleep_mock,
+            redirect_stdout(io.StringIO()),
+        ):
             ok = self.module.GoBack().run(screen, self.argv)
         self.assertFalse(ok)
         self.assertEqual(screen.actions, [])
@@ -158,7 +179,9 @@ class GoBackTests(unittest.TestCase):
             sleep_mock.call_count,
             self.module.GoBack.MAX_SETTLE_RECHECKS,
         )
-        self.module.timeout_mgr.stop_monitoring.assert_called_once_with(self.argv.node_name)
+        self.module.timeout_mgr.stop_monitoring.assert_called_once_with(
+            self.argv.node_name
+        )
 
     def test_real_frame_back_click_followed_by_unrecognized_modal_returns_false(self):
         sub_frame = _make_bgr_frame(homepage=False)
@@ -168,9 +191,12 @@ class GoBackTests(unittest.TestCase):
             [sub_frame, sub_frame, modal_frame],
             recognitions={
                 "UtilsOCR": lambda image, override: (
-                    SimpleNamespace(best_result=SimpleNamespace(box=[32, 45, 64, 36], text="返回"))
+                    SimpleNamespace(
+                        best_result=SimpleNamespace(box=[32, 45, 64, 36], text="返回")
+                    )
                     if image is sub_frame
-                    and override["UtilsOCR"]["recognition"]["param"]["expected"] != "LOADING"
+                    and override["UtilsOCR"]["recognition"]["param"]["expected"]
+                    != "LOADING"
                     else SimpleNamespace(best_result=None)
                 )
             },
@@ -178,11 +204,16 @@ class GoBackTests(unittest.TestCase):
         self.assertFalse(self.run_action(screen))
         self.assertEqual([a[0] for a in screen.actions], ["UtilsClick"])
 
-    def test_real_frame_blank_transition_recovers_to_homepage_during_settle_recheck(self):
+    def test_real_frame_blank_transition_recovers_to_homepage_during_settle_recheck(
+        self,
+    ):
         blank_frame = _make_bgr_frame(homepage=False)
         home_frame = _make_bgr_frame(homepage=True)
         screen = RealFrameScreen([blank_frame, home_frame])
-        with patch.object(self.module.time, "sleep") as sleep_mock, redirect_stdout(io.StringIO()):
+        with (
+            patch.object(self.module.time, "sleep") as sleep_mock,
+            redirect_stdout(io.StringIO()),
+        ):
             ok = self.module.GoBack().run(screen, self.argv)
         self.assertTrue(ok)
         self.assertEqual(screen.actions, [])
@@ -198,7 +229,9 @@ class GoBackTests(unittest.TestCase):
             [modal_frame],
             recognitions={
                 "Global.LoginReward.Ok": lambda image, _override: (
-                    SimpleNamespace(hit=True, best_result=SimpleNamespace(box=[540, 420, 180, 70]))
+                    SimpleNamespace(
+                        hit=True, best_result=SimpleNamespace(box=[540, 420, 180, 70])
+                    )
                     if image is modal_frame
                     else SimpleNamespace(hit=False, best_result=None)
                 ),
@@ -208,7 +241,9 @@ class GoBackTests(unittest.TestCase):
             },
         )
         self.assertTrue(self.run_action(screen))
-        self.assertEqual(screen.actions, [("Global.LoginReward.Ok", [540, 420, 180, 70])])
+        self.assertEqual(
+            screen.actions, [("Global.LoginReward.Ok", [540, 420, 180, 70])]
+        )
 
     def test_real_frame_dismisses_network_error_modal_and_confirms_homepage(self):
         error_frame = _make_bgr_frame(homepage=False)
@@ -217,30 +252,40 @@ class GoBackTests(unittest.TestCase):
             [error_frame],
             recognitions={
                 "Global.NetworkError": lambda image, _override: (
-                    SimpleNamespace(hit=True, best_result=SimpleNamespace(box=[400, 300, 480, 60]))
+                    SimpleNamespace(
+                        hit=True, best_result=SimpleNamespace(box=[400, 300, 480, 60])
+                    )
                     if image is error_frame
                     else SimpleNamespace(hit=False, best_result=None)
                 ),
                 "Global.GetRidOfNetworkError": lambda image, _override: (
-                    SimpleNamespace(hit=True, best_result=SimpleNamespace(box=[560, 460, 160, 60]))
+                    SimpleNamespace(
+                        hit=True, best_result=SimpleNamespace(box=[560, 460, 160, 60])
+                    )
                     if image is error_frame
                     else SimpleNamespace(hit=False, best_result=None)
                 ),
             },
             action_transitions={
-                "Global.GetRidOfNetworkError": lambda s: s.frames.__setitem__(0, home_frame),
+                "Global.GetRidOfNetworkError": lambda s: s.frames.__setitem__(
+                    0, home_frame
+                ),
             },
         )
         self.assertTrue(self.run_action(screen))
-        self.assertEqual(screen.actions, [("Global.GetRidOfNetworkError", [560, 460, 160, 60])])
+        self.assertEqual(
+            screen.actions, [("Global.GetRidOfNetworkError", [560, 460, 160, 60])]
+        )
 
     def test_real_frame_persistent_modal_is_bounded_and_returns_false(self):
         modal_frame = _make_bgr_frame(homepage=False)
         screen = RealFrameScreen(
             [modal_frame],
             recognitions={
-                "Global.AnnouncementShutdown": lambda _image, _override: SimpleNamespace(
-                    hit=True, best_result=SimpleNamespace(box=[540, 560, 180, 60])
+                "Global.AnnouncementShutdown": lambda _image, _override: (
+                    SimpleNamespace(
+                        hit=True, best_result=SimpleNamespace(box=[540, 560, 180, 60])
+                    )
                 ),
             },
         )
@@ -258,13 +303,23 @@ class GoBackTests(unittest.TestCase):
             [loading_frame, sub_frame, sub_frame, home_frame],
             recognitions={
                 "UtilsOCR": lambda image, override: (
-                    SimpleNamespace(best_result=SimpleNamespace(box=[30, 620, 120, 30], text="LOADING"))
+                    SimpleNamespace(
+                        best_result=SimpleNamespace(
+                            box=[30, 620, 120, 30], text="LOADING"
+                        )
+                    )
                     if image is loading_frame
-                    and override["UtilsOCR"]["recognition"]["param"]["expected"] == "LOADING"
+                    and override["UtilsOCR"]["recognition"]["param"]["expected"]
+                    == "LOADING"
                     else (
-                        SimpleNamespace(best_result=SimpleNamespace(box=[32, 45, 64, 36], text="返回"))
+                        SimpleNamespace(
+                            best_result=SimpleNamespace(
+                                box=[32, 45, 64, 36], text="返回"
+                            )
+                        )
                         if image is sub_frame
-                        and override["UtilsOCR"]["recognition"]["param"]["expected"] != "LOADING"
+                        and override["UtilsOCR"]["recognition"]["param"]["expected"]
+                        != "LOADING"
                         else SimpleNamespace(best_result=None)
                     )
                 )

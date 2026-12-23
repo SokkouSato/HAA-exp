@@ -45,7 +45,11 @@ WEEKLY_MISSION_TEMPLATES: dict[str, dict[str, dict[str, Any]]] = {
         "エネミーを累計100体倒す": {"current": 0, "target": 100, "completed": False},
         "クエストを5回クリアする": {"current": 0, "target": 5, "completed": False},
         "クエストを10回クリアする": {"current": 0, "target": 10, "completed": False},
-        "ウィークリーミッションを9個クリアする": {"current": 0, "target": 9, "completed": False},
+        "ウィークリーミッションを9個クリアする": {
+            "current": 0,
+            "target": 9,
+            "completed": False,
+        },
     },
     "tw": {
         "顯示協助者編組畫面": {"current": 0, "target": 1, "completed": False},
@@ -60,7 +64,11 @@ WEEKLY_MISSION_TEMPLATES: dict[str, dict[str, dict[str, Any]]] = {
         "完成每周任務9個": {"current": 0, "target": 9, "completed": False},
     },
     "en": {
-        "Display the Change Support Member screen.": {"current": 0, "target": 1, "completed": False},
+        "Display the Change Support Member screen.": {
+            "current": 0,
+            "target": 1,
+            "completed": False,
+        },
         "Clear 3 dungeon quests": {"current": 0, "target": 3, "completed": False},
         "Use 100 stamina points": {"current": 0, "target": 100, "completed": False},
         "Use 300 stamina points": {"current": 0, "target": 300, "completed": False},
