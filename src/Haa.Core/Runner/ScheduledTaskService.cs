@@ -602,6 +602,9 @@ public sealed class ScheduledTaskService : IDisposable
     /// Asynchronously synchronizes Windows Task Scheduler tasks (`HAA_Schedule_1`..`HAA_Schedule_8`)
     /// using `/Create /F /TN ... /XML &lt;tempXml&gt;` (with `&lt;WakeToRun&gt;true&lt;/WakeToRun&gt;`) for enabled slots
     /// and `/Delete /TN ... /F` for disabled slots or when `WakeComputerAndLaunch` is disabled.
+    /// When <paramref name="previousSyncedSchedule"/> is provided, only slots whose effective wake state
+    /// changed are reconciled. Runs required slot operations concurrently up to <paramref name="maxConcurrency"/>
+    /// while returning results in deterministic slot order (1..8).
     /// Validates exit codes and stderr/stdout strictly.
     /// </summary>
     public static async Task<WakeTaskSyncResult> SyncWindowsWakeTasksAsync(
@@ -609,7 +612,9 @@ public sealed class ScheduledTaskService : IDisposable
         string exePath,
         IScheduledTaskCommandRunner? commandRunner = null,
         CancellationToken ct = default,
-        TimeSpan? commandTimeout = null)
+        TimeSpan? commandTimeout = null,
+        ScheduleConfig? previousSyncedSchedule = null,
+        int maxConcurrency = 1)
     {
         ArgumentNullException.ThrowIfNull(schedule);
         schedule.EnsureSlotCount();
@@ -626,81 +631,81 @@ public sealed class ScheduledTaskService : IDisposable
             return new WakeTaskSyncResult(false, msg, createdTasks, deletedTasks, [msg]);
         }
 
+        bool canDiff = previousSyncedSchedule is not null
+            && previousSyncedSchedule.Slots is not null
+            && previousSyncedSchedule.Slots.Count == schedule.Slots.Count;
+
+        var slotsToReconcile = new List<int>(schedule.Slots.Count);
         for (int i = 0; i < schedule.Slots.Count; i++)
         {
-            ct.ThrowIfCancellationRequested();
-            var taskName = $"HAA_Schedule_{i + 1}";
-            var slot = schedule.Slots[i];
+            if (canDiff && IsSlotWakeStateUnchanged(previousSyncedSchedule!, schedule, i))
+                continue;
+            slotsToReconcile.Add(i);
+        }
 
-            if (!schedule.WakeComputerAndLaunch || !slot.Enabled)
+        if (slotsToReconcile.Count > 0)
+        {
+            var effectiveMaxConcurrency = Math.Max(1, maxConcurrency);
+            var outcomes = new SlotSyncOutcome[slotsToReconcile.Count];
+
+            if (effectiveMaxConcurrency == 1 || slotsToReconcile.Count == 1)
             {
-                try
+                for (int idx = 0; idx < slotsToReconcile.Count; idx++)
                 {
-                    var res = await runner.RunAsync(
-                        "schtasks.exe",
-                        ["/Delete", "/TN", taskName, "/F"],
+                    ct.ThrowIfCancellationRequested();
+                    outcomes[idx] = await ReconcileSingleSlotAsync(
+                        schedule,
+                        slotsToReconcile[idx],
+                        exePath,
+                        runner,
                         timeout,
                         ct).ConfigureAwait(false);
-
-                    if (res.ExitCode == 0)
-                    {
-                        deletedTasks.Add(taskName);
-                    }
-                    else if (!IsTaskNotFoundResult(res))
-                    {
-                        errors.Add($"删除计划任务 {taskName} 失败 (exit={res.ExitCode})：{FormatCommandError(res)}");
-                    }
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    errors.Add($"删除计划任务 {taskName} 异常：{ex.Message}");
                 }
             }
             else
             {
-                var tempXmlPath = Path.Combine(Path.GetTempPath(), $"haa_wake_{taskName}_{Guid.NewGuid():N}.xml");
-                try
+                using var concurrencyGate = new SemaphoreSlim(effectiveMaxConcurrency, effectiveMaxConcurrency);
+                var tasks = new Task[slotsToReconcile.Count];
+                for (int idx = 0; idx < slotsToReconcile.Count; idx++)
                 {
-                    var xml = BuildWakeTaskXml(
-                        slot.Hour,
-                        slot.Minute,
-                        exePath,
-                        arguments: $"--autorun --schedule-slot {i + 1}",
-                        description: $"HAA 定时启动任务 {i + 1}（{Math.Clamp(slot.Hour, 0, 23):D2}:{Math.Clamp(slot.Minute, 0, 59):D2}）");
+                    var slotIndex = slotsToReconcile[idx];
+                    var outcomeIndex = idx;
+                    tasks[idx] = ReconcileWithGateAsync(slotIndex, outcomeIndex);
+                }
 
-                    await File.WriteAllTextAsync(tempXmlPath, xml, Encoding.Unicode, ct).ConfigureAwait(false);
+                await Task.WhenAll(tasks).ConfigureAwait(false);
 
-                    var res = await runner.RunAsync(
-                        "schtasks.exe",
-                        ["/Create", "/F", "/TN", taskName, "/XML", tempXmlPath],
-                        timeout,
-                        ct).ConfigureAwait(false);
-
-                    if (res.ExitCode == 0)
+                async Task ReconcileWithGateAsync(int slotIndex, int outcomeIndex)
+                {
+                    await concurrencyGate.WaitAsync(ct).ConfigureAwait(false);
+                    try
                     {
-                        createdTasks.Add(taskName);
+                        ct.ThrowIfCancellationRequested();
+                        outcomes[outcomeIndex] = await ReconcileSingleSlotAsync(
+                            schedule,
+                            slotIndex,
+                            exePath,
+                            runner,
+                            timeout,
+                            ct).ConfigureAwait(false);
                     }
-                    else
+                    finally
                     {
-                        errors.Add($"注册唤醒计划任务 {taskName} 失败 (exit={res.ExitCode})：{FormatCommandError(res)}");
+                        concurrencyGate.Release();
                     }
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    errors.Add($"注册唤醒计划任务 {taskName} 异常：{ex.Message}");
-                }
-                finally
-                {
-                    TryDeleteTempFile(tempXmlPath);
-                }
+            }
+
+            // Collect results in deterministic ascending slot order (1..8)
+            for (int idx = 0; idx < outcomes.Length; idx++)
+            {
+                var outcome = outcomes[idx];
+                if (outcome.CreatedTask is not null)
+                    createdTasks.Add(outcome.CreatedTask);
+                if (outcome.DeletedTask is not null)
+                    deletedTasks.Add(outcome.DeletedTask);
+                if (outcome.Error is not null)
+                    errors.Add(outcome.Error);
             }
         }
 
@@ -718,6 +723,110 @@ public sealed class ScheduledTaskService : IDisposable
             ? $"已同步系统唤醒计划任务（注册 {createdTasks.Count} 项，清理 {deletedTasks.Count} 项）。"
             : $"已清理系统唤醒计划任务（清理 {deletedTasks.Count} 项）。";
         return new WakeTaskSyncResult(true, summary, createdTasks, deletedTasks, errors);
+    }
+
+    private readonly record struct SlotSyncOutcome(
+        string? CreatedTask = null,
+        string? DeletedTask = null,
+        string? Error = null);
+
+    private static bool IsSlotWakeStateUnchanged(
+        ScheduleConfig previous,
+        ScheduleConfig current,
+        int index)
+    {
+        if (previous.Slots is null || index < 0 || index >= previous.Slots.Count)
+            return false;
+
+        var prevSlot = previous.Slots[index];
+        var currSlot = current.Slots[index];
+        var prevActive = previous.WakeComputerAndLaunch && prevSlot.Enabled;
+        var currActive = current.WakeComputerAndLaunch && currSlot.Enabled;
+
+        if (!prevActive && !currActive)
+            return true;
+
+        if (prevActive != currActive)
+            return false;
+
+        return Math.Clamp(prevSlot.Hour, 0, 23) == Math.Clamp(currSlot.Hour, 0, 23)
+            && Math.Clamp(prevSlot.Minute, 0, 59) == Math.Clamp(currSlot.Minute, 0, 59);
+    }
+
+    private static async Task<SlotSyncOutcome> ReconcileSingleSlotAsync(
+        ScheduleConfig schedule,
+        int slotIndex,
+        string exePath,
+        IScheduledTaskCommandRunner runner,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        var taskName = $"HAA_Schedule_{slotIndex + 1}";
+        var slot = schedule.Slots[slotIndex];
+
+        if (!schedule.WakeComputerAndLaunch || !slot.Enabled)
+        {
+            try
+            {
+                var res = await runner.RunAsync(
+                    "schtasks.exe",
+                    ["/Delete", "/TN", taskName, "/F"],
+                    timeout,
+                    ct).ConfigureAwait(false);
+
+                if (res.ExitCode == 0)
+                    return new SlotSyncOutcome(DeletedTask: taskName);
+
+                if (!IsTaskNotFoundResult(res))
+                    return new SlotSyncOutcome(Error: $"删除计划任务 {taskName} 失败 (exit={res.ExitCode})：{FormatCommandError(res)}");
+
+                return default;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return new SlotSyncOutcome(Error: $"删除计划任务 {taskName} 异常：{ex.Message}");
+            }
+        }
+
+        var tempXmlPath = Path.Combine(Path.GetTempPath(), $"haa_wake_{taskName}_{Guid.NewGuid():N}.xml");
+        try
+        {
+            var xml = BuildWakeTaskXml(
+                slot.Hour,
+                slot.Minute,
+                exePath,
+                arguments: $"--autorun --schedule-slot {slotIndex + 1}",
+                description: $"HAA 定时启动任务 {slotIndex + 1}（{Math.Clamp(slot.Hour, 0, 23):D2}:{Math.Clamp(slot.Minute, 0, 59):D2}）");
+
+            await File.WriteAllTextAsync(tempXmlPath, xml, Encoding.Unicode, ct).ConfigureAwait(false);
+
+            var res = await runner.RunAsync(
+                "schtasks.exe",
+                ["/Create", "/F", "/TN", taskName, "/XML", tempXmlPath],
+                timeout,
+                ct).ConfigureAwait(false);
+
+            if (res.ExitCode == 0)
+                return new SlotSyncOutcome(CreatedTask: taskName);
+
+            return new SlotSyncOutcome(Error: $"注册唤醒计划任务 {taskName} 失败 (exit={res.ExitCode})：{FormatCommandError(res)}");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SlotSyncOutcome(Error: $"注册唤醒计划任务 {taskName} 异常：{ex.Message}");
+        }
+        finally
+        {
+            TryDeleteTempFile(tempXmlPath);
+        }
     }
 
     private static bool IsTaskNotFoundResult(ScheduledTaskCommandResult result)
