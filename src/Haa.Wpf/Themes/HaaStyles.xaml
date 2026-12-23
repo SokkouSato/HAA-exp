@@ -18,20 +18,29 @@
     <Color x:Key="HaaBorderColor">#E5E7EB</Color>
     <Color x:Key="HaaTextPrimaryColor">#1F2329</Color>
     <Color x:Key="HaaTextSecondaryColor">#646A73</Color>
-    <Color x:Key="HaaDangerColor">#D93025</Color>
+    <Color x:Key="HaaDangerColor">#C5221F</Color>
 
     <SolidColorBrush x:Key="HaaAccentBrush" Color="{StaticResource HaaAccentColor}" />
     <SolidColorBrush x:Key="HaaAccentHoverBrush" Color="{StaticResource HaaAccentHoverColor}" />
     <SolidColorBrush x:Key="HaaAccentSoftBrush" Color="{StaticResource HaaAccentSoftColor}" />
+    <SolidColorBrush x:Key="HaaOnAccentBrush" Color="#1F2329" />
+    <SolidColorBrush x:Key="HaaOnAccentHoverBrush" Color="#1F2329" />
+    <SolidColorBrush x:Key="HaaAccentTextBrush" Color="#9A5C00" />
+    <SolidColorBrush x:Key="HaaAccentBorderBrush" Color="#A66300" />
+    <SolidColorBrush x:Key="HaaFocusRingBrush" Color="#9A5C00" />
     <SolidColorBrush x:Key="HaaSurfaceBrush" Color="{StaticResource HaaSurfaceColor}" />
     <SolidColorBrush x:Key="HaaSubtleSurfaceBrush" Color="#F5F6F8" />
     <SolidColorBrush x:Key="HaaHoverSurfaceBrush" Color="#ECEEF2" />
     <SolidColorBrush x:Key="HaaCardOverlayBrush" Color="#FAFFFFFF" />
     <SolidColorBrush x:Key="HaaShellOverlayBrush" Color="#FAFFFFFF" />
     <SolidColorBrush x:Key="HaaBorderBrush" Color="#E5E7EB" />
+    <SolidColorBrush x:Key="HaaControlBorderBrush" Color="#858C97" />
     <SolidColorBrush x:Key="HaaTextPrimaryBrush" Color="{StaticResource HaaTextPrimaryColor}" />
     <SolidColorBrush x:Key="HaaTextSecondaryBrush" Color="{StaticResource HaaTextSecondaryColor}" />
     <SolidColorBrush x:Key="HaaDangerBrush" Color="{StaticResource HaaDangerColor}" />
+    <SolidColorBrush x:Key="HaaDangerTextBrush" Color="#C5221F" />
+    <SolidColorBrush x:Key="HaaOnDangerBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="HaaUpdateBannerBrush" Color="#1B5FA7" />
     <SolidColorBrush x:Key="HaaBannerSuccessBgBrush" Color="#EFFAF3" />
     <SolidColorBrush x:Key="HaaBannerSuccessBorderBrush" Color="#A8DFBC" />
     <SolidColorBrush x:Key="HaaBannerErrorBgBrush" Color="#FEF1F1" />
@@ -45,15 +54,36 @@
     <SolidColorBrush x:Key="HaaTaskSucceededBrush" Color="#2060D060" />
     <SolidColorBrush x:Key="HaaTaskFailedBrush" Color="#20FF6666" />
     <SolidColorBrush x:Key="HaaLogInfoBrush" Color="#1F2329" />
-    <SolidColorBrush x:Key="HaaLogDebugBrush" Color="#787D85" />
-    <SolidColorBrush x:Key="HaaLogSuccessBrush" Color="#1E8E3E" />
-    <SolidColorBrush x:Key="HaaLogWarningBrush" Color="#B26A00" />
-    <SolidColorBrush x:Key="HaaLogErrorBrush" Color="#D93025" />
+    <SolidColorBrush x:Key="HaaLogDebugBrush" Color="#666B73" />
+    <SolidColorBrush x:Key="HaaLogSuccessBrush" Color="#167934" />
+    <SolidColorBrush x:Key="HaaLogWarningBrush" Color="#995800" />
+    <SolidColorBrush x:Key="HaaLogErrorBrush" Color="#C5221F" />
 
-    <!-- Override HandyControl Primary accent to MAA amber-gold; keep hover borders calm (no bright wireframe outline) -->
+    <!-- Override HandyControl Primary accent to MAA amber-gold; keep borders accessible (>= 3:1) -->
     <SolidColorBrush x:Key="PrimaryBrush" Color="#F0A020" />
     <SolidColorBrush x:Key="DarkPrimaryBrush" Color="#DC8C10" />
-    <SolidColorBrush x:Key="SecondaryBorderBrush" Color="#CBD2DC" />
+    <SolidColorBrush x:Key="SecondaryBorderBrush" Color="#858C97" />
+
+    <!-- Shared visible two-color keyboard focus visual for accessible controls -->
+    <Style x:Key="HaaFocusVisualStyle">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="-3"
+                            BorderBrush="{DynamicResource HaaFocusRingBrush}"
+                            BorderThickness="2"
+                            CornerRadius="5"
+                            SnapsToDevicePixels="True"
+                            IsHitTestVisible="False">
+                        <Border BorderBrush="{DynamicResource HaaSurfaceBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <!-- ClearType + unified 3-tier font sizes for all common input/selection controls -->
     <Style TargetType="TextBlock">
@@ -62,26 +92,13 @@
     </Style>
 
     <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="infra:AccessibilityHelper.AutoNameFromToolTip" Value="True" />
     </Style>
 
     <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-    </Style>
-
-    <!-- Shared visible keyboard focus visual for accessible controls -->
-    <Style x:Key="HaaFocusVisualStyle">
-        <Setter Property="Control.Template">
-            <Setter.Value>
-                <ControlTemplate>
-                    <Border Margin="-2"
-                            BorderBrush="{DynamicResource HaaAccentBrush}"
-                            BorderThickness="2"
-                            CornerRadius="4"
-                            SnapsToDevicePixels="True" />
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="infra:AccessibilityHelper.AutoNameFromToolTip" Value="True" />
     </Style>
 
     <!-- Shared Validation.ErrorTemplate for native WPF INotifyDataErrorInfo inputs -->
@@ -101,7 +118,7 @@
         <Setter Property="Padding" Value="8,4" />
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="Margin" Value="0,1" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
         <Setter Property="Validation.ErrorTemplate" Value="{StaticResource HaaValidationErrorTemplate}" />
@@ -117,7 +134,7 @@
     <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
         <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />
         <Setter Property="FontWeight" Value="Normal" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
     </Style>
@@ -143,7 +160,7 @@
     <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
         <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />
         <Setter Property="FontWeight" Value="Normal" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
     </Style>
@@ -151,17 +168,17 @@
     <Style TargetType="RadioButton" BasedOn="{StaticResource {x:Type RadioButton}}">
         <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />
         <Setter Property="FontWeight" Value="Normal" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
     </Style>
 
     <Style TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
     </Style>
 
     <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
     </Style>
 
     <Style TargetType="ContextMenu" BasedOn="{StaticResource {x:Type ContextMenu}}">
@@ -186,8 +203,22 @@
     <infra:EnumToBoolConverter x:Key="EnumToBool" />
     <infra:TaskStateToBrushConverter x:Key="TaskStateToBrush" />
     <infra:LogLevelToBrushConverter x:Key="LogLevelToBrush" />
+    <infra:TaskStateToGeometryConverter x:Key="TaskStateToGeometry" />
+    <infra:TaskStateToLabelConverter x:Key="TaskStateToLabel" />
+    <infra:LogLevelToGeometryConverter x:Key="LogLevelToGeometry" />
+    <infra:LogLevelToLabelConverter x:Key="LogLevelToLabel" />
+    <infra:EqualsIgnoreCaseConverter x:Key="EqualsIgnoreCase" />
 
-    <!-- Vector Geometries (MAA icons) -->
+    <!-- Vector Geometries (MAA icons + StatusIndicator glyphs) -->
+    <Geometry x:Key="StatusRunningGeometry">M 4,2.5 L 13,8 L 4,13.5 Z</Geometry>
+    <Geometry x:Key="StatusSucceededGeometry">M 2.5,8.5 L 6.2,12.2 L 13.5,4.2</Geometry>
+    <Geometry x:Key="StatusFailedGeometry">M 3.5,3.5 L 12.5,12.5 M 12.5,3.5 L 3.5,12.5</Geometry>
+    <Geometry x:Key="StatusWarningGeometry">M 8,2.5 L 14,13 H 2 Z M 8,6.5 V 9.5 M 8,11 V 11.8</Geometry>
+    <Geometry x:Key="StatusInfoGeometry">M 8,2.5 A 5.5,5.5 0 1 1 7.99,2.5 Z M 8,7.2 V 11.2 M 8,4.8 V 5.6</Geometry>
+    <Geometry x:Key="StatusStoppedGeometry">M 4,4 H 12 V 12 H 4 Z</Geometry>
+    <Geometry x:Key="StatusSkippedGeometry">M 3,8 H 13</Geometry>
+    <Geometry x:Key="StatusUnreadGeometry">M 8,3 A 5,5 0 1 1 7.99,3 Z</Geometry>
+    <Geometry x:Key="CheckmarkIconGeometry">M 2.5,8.5 L 6.2,12.2 L 13.5,4.2</Geometry>
     <Geometry x:Key="GearIconGeometry">M 827.904 541.184 a 278.592 278.592 0 0 0 0 -58.368 l 73.728 -58.368 c 15.872 -13.056 20.224 -35.584 9.728 -53.504 l -78.592 -137.728 c -9.984 -17.408 -31.232 -25.856 -51.712 -18.176 l -86.528 35.072 c -15.872 -11.52 -32.512 -21.248 -49.664 -29.184 l -12.8 -92.928 c -3.072 -20.224 -20.736 -35.584 -41.216 -35.584 h -157.44 c -20.736 0 -38.144 14.848 -41.216 35.84 L 378.88 221.44 c -17.152 7.936 -33.792 17.92 -49.664 29.184 L 242.688 215.296 c -18.688 -7.168 -41.216 0.768 -51.2 18.176 L 112.64 371.2 c -10.24 17.92 -6.144 40.448 10.24 53.76 l 73.472 58.112 c -1.024 9.472 -1.536 19.2 -1.536 29.184 c 0 9.728 0.512 19.456 1.536 29.184 l -73.984 58.368 c -15.872 13.056 -19.968 35.584 -9.728 53.248 l 78.848 137.728 c 9.984 17.408 32 25.856 51.456 17.92 l 86.528 -35.072 c 15.872 11.52 32.512 21.248 49.664 29.184 l 13.056 93.696 c 3.328 20.48 20.48 35.328 41.216 35.328 h 157.44 c 20.48 0 38.144 -15.36 41.216 -35.84 l 13.056 -93.184 c 17.152 -7.936 33.792 -17.664 49.664 -29.184 l 86.784 35.328 c 4.864 1.792 9.984 2.816 15.104 2.816 c 14.848 0 28.672 -7.936 36.096 -20.992 l 78.592 -137.728 c 10.24 -17.664 6.4 -40.192 -9.984 -53.76 l -73.472 -58.112 z M 512 642.816 C 440.832 642.816 382.72 584.192 382.72 512 S 440.832 381.184 512 381.184 S 641.28 439.808 641.28 512 S 583.424 642.816 512 642.816 Z</Geometry>
     <Geometry x:Key="PinIconGeometry">M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z</Geometry>
     <Geometry x:Key="CopyIconGeometry">M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M19,21H8V7H19V21Z</Geometry>
@@ -229,7 +260,7 @@
     <!-- MAA-style Clean Underline TabItem with Header-Only Fill Hover (never highlights when hovering page body) -->
     <Style x:Key="HaaUnderlineTabItemStyle" TargetType="TabItem">
         <Setter Property="OverridesDefaultStyle" Value="True" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Stretch" />
         <Setter Property="Background" Value="Transparent" />
@@ -241,7 +272,12 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TabItem">
-                    <Border x:Name="TabBg" Background="Transparent" CornerRadius="4,4,0,0" Margin="0,2,2,0">
+                    <Border x:Name="TabBg"
+                            Background="Transparent"
+                            BorderBrush="Transparent"
+                            BorderThickness="1.5"
+                            CornerRadius="4,4,0,0"
+                            Margin="0,2,2,0">
                         <Border x:Name="Underline"
                                 Background="Transparent"
                                 BorderThickness="0,0,0,2.5"
@@ -262,9 +298,12 @@
                             <Setter Property="Foreground" Value="{DynamicResource HaaTextPrimaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
-                            <Setter TargetName="Underline" Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
+                            <Setter TargetName="Underline" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="TabBg" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -274,9 +313,9 @@
 
     <!-- Primary Accent Action Button (flat hover color change, no scale/zoom animation) -->
     <Style x:Key="HaaPrimaryButtonStyle" TargetType="Button">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="Background" Value="{DynamicResource HaaAccentBrush}" />
-        <Setter Property="Foreground" Value="White" />
+        <Setter Property="Foreground" Value="{DynamicResource HaaOnAccentBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="FontSize" Value="{StaticResource HaaFontTitle}" />
         <Setter Property="Padding" Value="16,8" />
@@ -294,6 +333,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bg" Property="Background" Value="{DynamicResource HaaAccentHoverBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaOnAccentHoverBrush}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bg" Property="Opacity" Value="0.88" />
@@ -343,11 +383,12 @@
         </Setter>
     </Style>
 
-    <!-- Compact Flat Icon Button (for Task Row Hover Copy/Edit/Delete + Gear) -->
+    <!-- Compact Flat Icon Button (24x24 minimum hit-testable shell for WCAG 2.5.8) -->
     <Style x:Key="HaaIconActionButtonStyle" TargetType="Button">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-        <Setter Property="Width" Value="22" />
-        <Setter Property="Height" Value="22" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="infra:AccessibilityHelper.AutoNameFromToolTip" Value="True" />
+        <Setter Property="MinWidth" Value="24" />
+        <Setter Property="MinHeight" Value="24" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
@@ -356,16 +397,20 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd"
-                            Background="{TemplateBinding Background}"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Background="Transparent"
+                            MinWidth="24"
+                            MinHeight="24">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.75" />
@@ -376,9 +421,34 @@
         </Setter>
     </Style>
 
-    <!-- Subtle Flat Borderless Button (transparent at rest, fill hover ONLY on mouseover) -->
+    <!-- Focusable 24x24 HelpBadge ToggleButton Style -->
+    <Style x:Key="HaaHelpBadgeToggleStyle" TargetType="ToggleButton">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="MinWidth" Value="24" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Help" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border Background="Transparent"
+                            MinWidth="24"
+                            MinHeight="24">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Subtle Flat Borderless Button (transparent at rest, 24x24 min hit shell) -->
     <Style x:Key="HaaSubtleButtonStyle" TargetType="Button">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="infra:AccessibilityHelper.AutoNameFromToolTip" Value="True" />
+        <Setter Property="MinWidth" Value="24" />
+        <Setter Property="MinHeight" Value="24" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource HaaTextPrimaryBrush}" />
         <Setter Property="BorderBrush" Value="Transparent" />
@@ -389,11 +459,15 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd"
-                            Background="{TemplateBinding Background}"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Background="Transparent"
+                            MinWidth="24"
+                            MinHeight="24">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -411,9 +485,12 @@
         </Setter>
     </Style>
 
-    <!-- Flat Filter Chip ToggleButton (transparent at rest, fill hover ONLY on mouseover) -->
+    <!-- Flat Filter Chip ToggleButton (transparent at rest, 24x24 min hit shell) -->
     <Style x:Key="HaaChipToggleStyle" TargetType="ToggleButton">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="infra:AccessibilityHelper.AutoNameFromToolTip" Value="True" />
+        <Setter Property="MinWidth" Value="24" />
+        <Setter Property="MinHeight" Value="24" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource HaaTextSecondaryBrush}" />
         <Setter Property="BorderBrush" Value="Transparent" />
@@ -424,11 +501,15 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <Border x:Name="Bd"
-                            Background="{TemplateBinding Background}"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Background="Transparent"
+                            MinWidth="24"
+                            MinHeight="24">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -437,7 +518,7 @@
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
@@ -451,7 +532,8 @@
 
     <!-- MAA-style Flat Collapsible Settings Section (hairline bottom divider, no outer box frame) -->
     <Style x:Key="HaaSettingsExpanderStyle" TargetType="Expander">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="{DynamicResource HaaBorderBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
@@ -468,7 +550,8 @@
                             <ToggleButton x:Name="HeaderToggle"
                                           DockPanel.Dock="Top"
                                           Style="{x:Null}"
-                                          FocusVisualStyle="{x:Null}"
+                                          FocusVisualStyle="{StaticResource HaaFocusVisualStyle}"
+                                          AutomationProperties.HeadingLevel="{TemplateBinding AutomationProperties.HeadingLevel}"
                                           OverridesDefaultStyle="True"
                                           IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
                                           Background="Transparent"
@@ -481,6 +564,8 @@
                                     <ControlTemplate TargetType="ToggleButton">
                                         <Border x:Name="HeaderBd"
                                                 Background="{TemplateBinding Background}"
+                                                BorderBrush="Transparent"
+                                                BorderThickness="1.5"
                                                 Padding="{TemplateBinding Padding}"
                                                 CornerRadius="4">
                                             <Grid>
@@ -502,6 +587,7 @@
                                                       Data="M 0 0 L 5 5 L 10 0"
                                                       Stroke="{DynamicResource HaaTextSecondaryBrush}"
                                                       StrokeThickness="1.6"
+                                                      infra:AccessibilityHelper.IsDecorative="True"
                                                       RenderTransformOrigin="0.5,0.5">
                                                     <Path.RenderTransform>
                                                         <RotateTransform Angle="0" />
@@ -512,6 +598,9 @@
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
                                                 <Setter TargetName="HeaderBd" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="HeaderBd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
                                             </Trigger>
                                             <Trigger Property="IsChecked" Value="True">
                                                 <Setter TargetName="Chevron" Property="RenderTransform">
@@ -548,6 +637,7 @@
     <Style x:Key="HaaLabeledDividerStyle" TargetType="ContentControl">
         <Setter Property="Margin" Value="0,12,0,10" />
         <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="AutomationProperties.HeadingLevel" Value="Level3" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContentControl">
@@ -560,6 +650,7 @@
                         <Rectangle Grid.Column="0" Height="1" Fill="{DynamicResource HaaBorderBrush}" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="1"
                                    Text="{TemplateBinding Content}"
+                                   AutomationProperties.HeadingLevel="{TemplateBinding AutomationProperties.HeadingLevel}"
                                    FontSize="{StaticResource HaaFontCaption}"
                                    Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                    Margin="8,0"
@@ -573,7 +664,7 @@
 
     <!-- MAA-style Bottom Segmented Switch RadioButtons ([ 常规设置 | 高级设置 ]) -->
     <Style x:Key="HaaSegmentedLeftRadioStyle" TargetType="RadioButton">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />
         <Setter Property="Foreground" Value="{DynamicResource HaaTextPrimaryBrush}" />
         <Setter Property="Cursor" Value="Hand" />
@@ -583,7 +674,7 @@
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="Bd"
                             Background="{DynamicResource HaaSurfaceBrush}"
-                            BorderBrush="{DynamicResource HaaBorderBrush}"
+                            BorderBrush="{DynamicResource HaaControlBorderBrush}"
                             BorderThickness="1,1,0.5,1"
                             CornerRadius="4,0,0,4"
                             Padding="10,0">
@@ -594,11 +685,15 @@
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
-                            <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="1.5" />
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaSurfaceBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                             <Setter Property="FontWeight" Value="Medium" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -607,7 +702,7 @@
     </Style>
 
     <Style x:Key="HaaSegmentedRightRadioStyle" TargetType="RadioButton">
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />
         <Setter Property="Foreground" Value="{DynamicResource HaaTextPrimaryBrush}" />
         <Setter Property="Cursor" Value="Hand" />
@@ -617,7 +712,7 @@
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="Bd"
                             Background="{DynamicResource HaaSurfaceBrush}"
-                            BorderBrush="{DynamicResource HaaBorderBrush}"
+                            BorderBrush="{DynamicResource HaaControlBorderBrush}"
                             BorderThickness="0.5,1,1,1"
                             CornerRadius="0,4,4,0"
                             Padding="10,0">
@@ -628,11 +723,15 @@
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
-                            <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="1.5" />
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaSurfaceBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                             <Setter Property="FontWeight" Value="Medium" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

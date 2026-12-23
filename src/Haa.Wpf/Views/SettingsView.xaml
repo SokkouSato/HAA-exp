@@ -39,6 +39,8 @@
                         <TextBox Grid.Column="0"
                                  Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                                  hc:InfoElement.Placeholder="搜索设置"
+                                 AutomationProperties.Name="搜索设置"
+                                 infra:AccessibilityHelper.LandmarkRole="Search"
                                  FontSize="{StaticResource HaaFontBody}"
                                  Background="Transparent"
                                  BorderThickness="0"
@@ -51,20 +53,23 @@
                               Fill="{DynamicResource HaaTextSecondaryBrush}"
                               VerticalAlignment="Center"
                               Margin="4,0,2,0"
+                              infra:AccessibilityHelper.IsDecorative="True"
                               IsHitTestVisible="False" />
                     </Grid>
                 </Border>
 
-                <!-- Category List (Clean MAA hover/accent selection, zero Aero blue highlight or dotted focus frame) -->
+                <!-- Category List (Clean MAA hover/accent selection with visible keyboard focus) -->
                 <ListBox Grid.Row="1"
                          ItemsSource="{Binding Categories}"
                          SelectedItem="{Binding SelectedCategory, Mode=TwoWay}"
+                         infra:AccessibilityHelper.LandmarkRole="Navigation"
+                         AutomationProperties.Name="设置分类"
                          Background="Transparent"
                          BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
-                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
                             <Setter Property="Visibility" Value="{Binding IsVisible, Converter={StaticResource BoolToVis}}" />
                             <Setter Property="Margin" Value="0,1" />
                             <Setter Property="Cursor" Value="Hand" />
@@ -74,6 +79,8 @@
                                     <ControlTemplate TargetType="ListBoxItem">
                                         <Border x:Name="NavBd"
                                                 Background="Transparent"
+                                                BorderBrush="Transparent"
+                                                BorderThickness="1.5"
                                                 CornerRadius="4"
                                                 Padding="10,7">
                                             <Grid>
@@ -100,8 +107,11 @@
                                             <Trigger Property="IsSelected" Value="True">
                                                 <Setter TargetName="NavBd" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
                                                 <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
-                                                <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                                 <Setter Property="FontWeight" Value="SemiBold" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="NavBd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -120,11 +130,11 @@
                                                 <Setter Property="Foreground" Value="{DynamicResource HaaTextSecondaryBrush}" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                                <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding IsHighlighted}" Value="True">
-                                                <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -135,19 +145,19 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <!-- Bottom Show/Hide Advanced Settings Toggle (clean MAA flat style, no Aero border/glow) -->
+                <!-- Bottom Show/Hide Advanced Settings Toggle -->
                 <ToggleButton Grid.Row="2"
                               IsChecked="{Binding ShowAdvancedSettings}"
                               Content="{Binding AdvancedToggleText}"
                               FontSize="{StaticResource HaaFontBody}"
                               Margin="0,8,0,0"
                               Cursor="Hand"
-                              FocusVisualStyle="{x:Null}">
+                              FocusVisualStyle="{StaticResource HaaFocusVisualStyle}">
                     <ToggleButton.Template>
                         <ControlTemplate TargetType="ToggleButton">
                             <Border x:Name="ToggleBd"
                                     Background="Transparent"
-                                    BorderBrush="{DynamicResource HaaBorderBrush}"
+                                    BorderBrush="{DynamicResource HaaControlBorderBrush}"
                                     BorderThickness="1"
                                     CornerRadius="4"
                                     Padding="8,6">
@@ -158,10 +168,14 @@
                                     <Setter TargetName="ToggleBd" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="ToggleBd" Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
+                                    <Setter TargetName="ToggleBd" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
                                     <Setter TargetName="ToggleBd" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                     <Setter Property="FontWeight" Value="Medium" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="ToggleBd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
+                                    <Setter TargetName="ToggleBd" Property="BorderThickness" Value="2" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -171,7 +185,10 @@
         </Border>
 
         <!-- Right Continuous Scrollable Collapsible Settings Sections (Strictly Aligned + Unified 14/13/12 Typography) -->
-        <ScrollViewer Grid.Column="2" x:Name="SettingsScrollViewer" VerticalScrollBarVisibility="Auto">
+        <infra:LandmarkHost Grid.Column="2"
+                            infra:AccessibilityHelper.LandmarkRole="Main"
+                            AutomationProperties.Name="设置项">
+            <ScrollViewer x:Name="SettingsScrollViewer" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="20,6,24,18" RequestBringIntoView="OnSettingsContentRequestBringIntoView">
                 <!-- ==================== 1. CONNECTION SETTINGS ==================== -->
                 <Expander x:Name="SectionConnection"
@@ -348,8 +365,8 @@
                         </WrapPanel>
 
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
-                            <Button Content="测试连接" Command="{Binding TestConnectionCommand}" Focusable="False" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,8,0" />
-                            <Button Content="截图测试" Command="{Binding BenchmarkScreencapCommand}" Focusable="False" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,12,0" />
+                            <Button Content="测试连接" Command="{Binding TestConnectionCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,8,0" />
+                            <Button Content="截图测试" Command="{Binding BenchmarkScreencapCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,12,0" />
                             <TextBlock Text="{Binding BenchmarkSummary}"
                                        infra:LiveRegionBehavior.Setting="Polite"
                                        FontSize="{StaticResource HaaFontBody}"
@@ -548,6 +565,7 @@
                                                       Width="78"
                                                       VerticalAlignment="Center" />
                                             <TextBox Text="{Binding HourText, UpdateSourceTrigger=LostFocus}"
+                                                     AutomationProperties.Name="{Binding Label, StringFormat='{}{0} 小时'}"
                                                      Width="48"
                                                      HorizontalContentAlignment="Center"
                                                      Padding="4,4" />
@@ -557,6 +575,7 @@
                                                        VerticalAlignment="Center"
                                                        Margin="6,0" />
                                             <TextBox Text="{Binding MinuteText, UpdateSourceTrigger=LostFocus}"
+                                                     AutomationProperties.Name="{Binding Label, StringFormat='{}{0} 分钟'}"
                                                      Width="48"
                                                      HorizontalContentAlignment="Center"
                                                      Padding="4,4" />
@@ -565,6 +584,7 @@
                                                   SelectedValue="{Binding ProfileId, Mode=TwoWay}"
                                                   SelectedValuePath="Id"
                                                   DisplayMemberPath="Name"
+                                                  AutomationProperties.Name="{Binding Label, StringFormat='{}{0} 配置方案'}"
                                                   Width="194"
                                                   HorizontalAlignment="Left"
                                                   Margin="24,6,0,0"
@@ -615,73 +635,114 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Custom Accent Color Swatches & Hex Picker -->
+                        <!-- Custom Accent Color Swatches & Hex Picker (visible preset names + checkmark + high-contrast active ring) -->
                         <StackPanel Margin="0,10,0,4">
                             <TextBlock Text="主题色" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,6" />
-                            <DockPanel LastChildFill="False">
-                                <ItemsControl DockPanel.Dock="Left" ItemsSource="{Binding AccentColorPresets}" VerticalAlignment="Center">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Button Command="{Binding DataContext.SelectAccentPresetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                    CommandParameter="{Binding Hex}"
-                                                    ToolTip="{Binding Name}"
-                                                    Width="26"
-                                                    Height="26"
-                                                    Margin="0,0,8,0"
-                                                    Cursor="Hand"
-                                                    FocusVisualStyle="{x:Null}">
-                                                <Button.Template>
-                                                    <ControlTemplate TargetType="Button">
-                                                        <Border x:Name="Ring"
-                                                                Width="26"
-                                                                Height="26"
-                                                                CornerRadius="13"
-                                                                Padding="2"
-                                                                BorderThickness="2"
-                                                                BorderBrush="Transparent"
-                                                                Background="Transparent">
-                                                            <Border CornerRadius="10" Background="{Binding Hex}" />
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsMouseOver" Value="True">
-                                                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource HaaBorderBrush}" />
-                                                            </Trigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </Button.Template>
-                                            </Button>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                            <ItemsControl ItemsSource="{Binding AccentColorPresets}" Margin="0,0,0,8">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Command="{Binding DataContext.SelectAccentPresetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                CommandParameter="{Binding Hex}"
+                                                AutomationProperties.Name="{Binding Name}"
+                                                ToolTip="{Binding Name}"
+                                                MinWidth="24"
+                                                MinHeight="28"
+                                                Margin="0,0,6,6"
+                                                Cursor="Hand"
+                                                FocusVisualStyle="{StaticResource HaaFocusVisualStyle}">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="PresetChip"
+                                                            Background="{DynamicResource HaaSurfaceBrush}"
+                                                            BorderBrush="{DynamicResource HaaControlBorderBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="14"
+                                                            Padding="6,3,9,3">
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Border x:Name="SwatchCircle"
+                                                                    Width="16"
+                                                                    Height="16"
+                                                                    CornerRadius="8"
+                                                                    Background="{Binding Hex}"
+                                                                    BorderBrush="{DynamicResource HaaControlBorderBrush}"
+                                                                    BorderThickness="1"
+                                                                    Margin="0,0,6,0">
+                                                                <Viewbox x:Name="CheckIcon"
+                                                                         Width="10"
+                                                                         Height="10"
+                                                                         Visibility="Collapsed">
+                                                                    <Canvas Width="16" Height="16">
+                                                                        <Path Data="{StaticResource CheckmarkIconGeometry}"
+                                                                              Stroke="{DynamicResource HaaOnAccentBrush}"
+                                                                              StrokeThickness="2.4"
+                                                                              StrokeStartLineCap="Round"
+                                                                              StrokeEndLineCap="Round"
+                                                                              StrokeLineJoin="Round"
+                                                                              infra:AccessibilityHelper.IsDecorative="True" />
+                                                                    </Canvas>
+                                                                </Viewbox>
+                                                            </Border>
+                                                            <TextBlock x:Name="PresetNameText"
+                                                                       Text="{Binding Name}"
+                                                                       FontSize="{StaticResource HaaFontCaption}"
+                                                                       Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="PresetChip" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                                                        </Trigger>
+                                                        <DataTrigger Value="True">
+                                                            <DataTrigger.Binding>
+                                                                <MultiBinding Converter="{StaticResource EqualsIgnoreCase}">
+                                                                    <Binding Path="Hex" />
+                                                                    <Binding Path="DataContext.AccentColorInput" RelativeSource="{RelativeSource AncestorType=ItemsControl}" />
+                                                                </MultiBinding>
+                                                            </DataTrigger.Binding>
+                                                            <Setter TargetName="PresetChip" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                                                            <Setter TargetName="PresetChip" Property="BorderThickness" Value="2" />
+                                                            <Setter TargetName="PresetChip" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
+                                                            <Setter TargetName="PresetNameText" Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
+                                                            <Setter TargetName="PresetNameText" Property="FontWeight" Value="SemiBold" />
+                                                            <Setter TargetName="CheckIcon" Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
 
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Border Width="22"
-                                            Height="22"
-                                            CornerRadius="4"
-                                            Background="{DynamicResource HaaAccentBrush}"
-                                            BorderBrush="{DynamicResource HaaBorderBrush}"
-                                            BorderThickness="1"
-                                            Margin="0,0,8,0"
-                                            VerticalAlignment="Center" />
-                                    <TextBox Text="{Binding AccentColorInput, UpdateSourceTrigger=PropertyChanged}"
-                                             Width="92"
-                                             Padding="6,4"
-                                             HorizontalContentAlignment="Center"
-                                             ToolTip="自定义十六进制颜色，例如 #F0A020" />
-                                    <Button Content="应用"
-                                            Command="{Binding ApplyAccentColorCommand}"
-                                            Style="{StaticResource HaaSubtleButtonStyle}"
-                                            Margin="6,0,2,0" />
-                                    <Button Content="默认"
-                                            Command="{Binding ResetAccentColorCommand}"
-                                            Style="{StaticResource HaaSubtleButtonStyle}" />
-                                </StackPanel>
-                            </DockPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="22"
+                                        Height="22"
+                                        CornerRadius="4"
+                                        Background="{DynamicResource HaaAccentBrush}"
+                                        BorderBrush="{DynamicResource HaaControlBorderBrush}"
+                                        BorderThickness="1"
+                                        Margin="0,0,8,0"
+                                        VerticalAlignment="Center" />
+                                <TextBox Text="{Binding AccentColorInput, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="自定义主题色十六进制值"
+                                         Width="92"
+                                         Padding="6,4"
+                                         HorizontalContentAlignment="Center"
+                                         ToolTip="自定义十六进制颜色，例如 #F0A020" />
+                                <Button Content="应用"
+                                        Command="{Binding ApplyAccentColorCommand}"
+                                        Style="{StaticResource HaaSubtleButtonStyle}"
+                                        Margin="6,0,2,0" />
+                                <Button Content="默认"
+                                        Command="{Binding ResetAccentColorCommand}"
+                                        Style="{StaticResource HaaSubtleButtonStyle}" />
+                            </StackPanel>
                         </StackPanel>
 
                         <!-- Title Bar Section -->
@@ -902,10 +963,10 @@
                             </Border>
 
                             <WrapPanel Margin="0,0,0,8">
-                                <Button Content="检查更新" Command="{Binding CheckUpdateCommand}" Focusable="False" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,6" />
-                                <Button Content="更新软件" Command="{Binding DownloadUpdateCommand}" Focusable="False" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,6" />
-                                <Button Content="更新资源" Command="{Binding DownloadResourceUpdateCommand}" Focusable="False" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,6" />
-                                <Button Content="立即安装" Command="{Binding InstallPendingUpdateCommand}" Focusable="False" Style="{StaticResource HaaPrimaryButtonStyle}" FontSize="{StaticResource HaaFontBody}" Padding="12,5" Margin="0,0,0,6" />
+                                <Button Content="检查更新" Command="{Binding CheckUpdateCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,6" />
+                                <Button Content="更新软件" Command="{Binding DownloadUpdateCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,6" />
+                                <Button Content="更新资源" Command="{Binding DownloadResourceUpdateCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,6" />
+                                <Button Content="立即安装" Command="{Binding InstallPendingUpdateCommand}" Style="{StaticResource HaaPrimaryButtonStyle}" FontSize="{StaticResource HaaFontBody}" Padding="12,5" Margin="0,0,0,6" />
                             </WrapPanel>
 
                             <ProgressBar Value="{Binding DownloadProgress, Mode=OneWay}" Maximum="100" Height="6" Margin="0,0,0,6"
@@ -1027,6 +1088,7 @@
                     </StackPanel>
                 </Expander>
             </StackPanel>
-        </ScrollViewer>
+            </ScrollViewer>
+        </infra:LandmarkHost>
     </Grid>
 </UserControl>

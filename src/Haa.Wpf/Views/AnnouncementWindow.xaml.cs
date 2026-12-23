@@ -259,6 +259,23 @@ public partial class AnnouncementWindow : HandyControl.Controls.Window
         }
     }
 
+    public static System.Windows.Automation.AutomationHeadingLevel ResolveMarkdownHeadingLevel(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return System.Windows.Automation.AutomationHeadingLevel.None;
+
+        var trimmed = line.TrimStart();
+        if (trimmed.StartsWith("#### ", StringComparison.Ordinal))
+            return System.Windows.Automation.AutomationHeadingLevel.Level4;
+        if (trimmed.StartsWith("### ", StringComparison.Ordinal))
+            return System.Windows.Automation.AutomationHeadingLevel.Level3;
+        if (trimmed.StartsWith("## ", StringComparison.Ordinal))
+            return System.Windows.Automation.AutomationHeadingLevel.Level2;
+        if (trimmed.StartsWith("# ", StringComparison.Ordinal))
+            return System.Windows.Automation.AutomationHeadingLevel.Level1;
+        return System.Windows.Automation.AutomationHeadingLevel.None;
+    }
+
     private void RenderMarkdown(string markdown)
     {
         MarkdownHost.Children.Clear();
@@ -312,6 +329,7 @@ public partial class AnnouncementWindow : HandyControl.Controls.Window
                 sub.FontSize = 13;
                 sub.FontWeight = FontWeights.SemiBold;
                 sub.Margin = new Thickness(0, 8, 0, 3);
+                System.Windows.Automation.AutomationProperties.SetHeadingLevel(sub, ResolveMarkdownHeadingLevel(line));
                 MarkdownHost.Children.Add(sub);
                 continue;
             }
@@ -339,6 +357,7 @@ public partial class AnnouncementWindow : HandyControl.Controls.Window
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 0, 0, 8)
                 };
+                System.Windows.Automation.AutomationProperties.SetHeadingLevel(heading, ResolveMarkdownHeadingLevel(line));
                 MarkdownHost.Children.Add(heading);
                 continue;
             }
@@ -455,12 +474,10 @@ public partial class AnnouncementWindow : HandyControl.Controls.Window
                 var link = new Hyperlink(new Run(m.Groups[4].Value))
                 {
                     Foreground = linkBrush,
-                    TextDecorations = null,
+                    TextDecorations = TextDecorations.Underline,
                     NavigateUri = new Uri(url, UriKind.Absolute),
                     ToolTip = url
                 };
-                link.MouseEnter += (_, _) => link.TextDecorations = TextDecorations.Underline;
-                link.MouseLeave += (_, _) => link.TextDecorations = null;
                 link.Click += (_, _) =>
                 {
                     try

@@ -50,10 +50,23 @@ public partial class SettingsView : UserControl
         }
     }
 
+    internal static bool ShouldAllowBringIntoView(object? originalSource, object? keyboardFocusedElement)
+    {
+        if (originalSource is null || keyboardFocusedElement is null)
+            return false;
+
+        if (originalSource is ScrollViewer)
+            return false;
+
+        return ReferenceEquals(originalSource, keyboardFocusedElement);
+    }
+
     private void OnSettingsContentRequestBringIntoView(object sender, RequestBringIntoViewEventArgs e)
     {
-        // Prevent WPF focus-recovery (e.g. when clicking "测试连接" / "截图测试" disables the focused button)
-        // from hijacking SettingsScrollViewer and yanking the user back to the top.
-        e.Handled = true;
+        // Allow keyboard-driven focus navigation (Tab / Shift+Tab / Arrow keys) to scroll the focused control
+        // into view, while suppressing unexpected focus-recovery jumps (e.g. when clicking "测试连接" / "截图测试"
+        // disables the button and triggers a container-level BringIntoView).
+        if (!ShouldAllowBringIntoView(e.OriginalSource, System.Windows.Input.Keyboard.FocusedElement))
+            e.Handled = true;
     }
 }

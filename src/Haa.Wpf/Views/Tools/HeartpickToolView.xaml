@@ -6,7 +6,7 @@
              Background="Transparent">
     <UserControl.Resources>
         <Style x:Key="HeartpickModeCardStyle" TargetType="Button">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
             <Setter Property="Background" Value="{DynamicResource HaaSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource HaaBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
@@ -30,8 +30,8 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="CardBd" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
-                                <Setter TargetName="CardBd" Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                                <Setter TargetName="CardBd" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="CardBd" Property="Opacity" Value="0.9" />
@@ -46,7 +46,7 @@
         </Style>
 
         <Style x:Key="HeartpickCandidateButtonStyle" TargetType="Button">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
             <Setter Property="Background" Value="{DynamicResource HaaSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource HaaBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
@@ -69,7 +69,7 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bd" Property="Opacity" Value="0.88" />
@@ -115,6 +115,7 @@
                             Margin="0,0,0,12">
                         <StackPanel>
                             <TextBlock Text="心动角色榜单"
+                                       AutomationProperties.HeadingLevel="Level2"
                                        FontSize="{StaticResource HaaFontTitle}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource HaaTextPrimaryBrush}"
@@ -137,6 +138,7 @@
                                                 ToolTip="{Binding DisplayName}">
                                             <Grid>
                                                 <Image Source="{Binding Icon}"
+                                                       AutomationProperties.Name="{Binding DisplayName}"
                                                        Stretch="UniformToFill"
                                                        Visibility="{Binding HasLocalIcon, Converter={StaticResource BoolToVis}}"
                                                        RenderOptions.BitmapScalingMode="HighQuality" />
@@ -145,7 +147,7 @@
                                                     <TextBlock Text="{Binding BadgeText}"
                                                                FontSize="{StaticResource HaaFontBody}"
                                                                FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource HaaAccentBrush}"
+                                                               Foreground="{DynamicResource HaaAccentTextBrush}"
                                                                HorizontalAlignment="Center"
                                                                VerticalAlignment="Center" />
                                                 </Border>
@@ -175,6 +177,7 @@
                                     VerticalAlignment="Center" />
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock Text="未完成"
+                                           AutomationProperties.HeadingLevel="Level2"
                                            FontSize="{StaticResource HaaFontTitle}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource HaaTextPrimaryBrush}" />
@@ -203,6 +206,7 @@
                                     VerticalAlignment="Center" />
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock Text="上次榜单"
+                                           AutomationProperties.HeadingLevel="Level2"
                                            FontSize="{StaticResource HaaFontTitle}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource HaaTextPrimaryBrush}" />
@@ -269,6 +273,7 @@
                         Style="{StaticResource HaaSubtleButtonStyle}"
                         Margin="0,0,10,0" />
                 <TextBlock Text="{Binding SelectPoolTitle}"
+                           AutomationProperties.HeadingLevel="Level2"
                            FontSize="{StaticResource HaaFontTitle}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource HaaTextPrimaryBrush}"
@@ -290,6 +295,7 @@
                         Padding="16,14">
                     <StackPanel>
                         <TextBlock Text="选择参与测试的星级"
+                                   AutomationProperties.HeadingLevel="Level2"
                                    FontSize="{StaticResource HaaFontTitle}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource HaaTextPrimaryBrush}"
@@ -331,6 +337,7 @@
                     <TextBox Width="220"
                              Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                              hc:InfoElement.Placeholder="搜索角色名或别名"
+                             AutomationProperties.Name="搜索角色名或别名"
                              Padding="8,4"
                              Margin="0,0,8,4" />
                     <ToggleButton Content="5 星" IsChecked="{Binding CustomStar5}" Style="{StaticResource HaaChipToggleStyle}" Margin="0,0,4,4" />
@@ -348,26 +355,31 @@
                 <!-- Dimension Filters (Guild / School / Element / Weapon / History) -->
                 <WrapPanel Grid.Row="1" Margin="0,0,0,8">
                     <ComboBox Width="140"
+                              AutomationProperties.Name="按阵营筛选"
                               ItemsSource="{Binding GuildOptions}"
                               SelectedItem="{Binding SelectedGuild}"
                               DisplayMemberPath="Label"
                               Margin="0,0,6,4" />
                     <ComboBox Width="148"
+                              AutomationProperties.Name="按学校筛选"
                               ItemsSource="{Binding SchoolOptions}"
                               SelectedItem="{Binding SelectedSchool}"
                               DisplayMemberPath="Label"
                               Margin="0,0,6,4" />
                     <ComboBox Width="116"
+                              AutomationProperties.Name="按属性筛选"
                               ItemsSource="{Binding ElementOptions}"
                               SelectedItem="{Binding SelectedElement}"
                               DisplayMemberPath="Label"
                               Margin="0,0,6,4" />
                     <ComboBox Width="120"
+                              AutomationProperties.Name="按武器筛选"
                               ItemsSource="{Binding WeaponOptions}"
                               SelectedItem="{Binding SelectedWeapon}"
                               DisplayMemberPath="Label"
                               Margin="0,0,6,4" />
                     <ComboBox Width="124"
+                              AutomationProperties.Name="按历史记录筛选"
                               ItemsSource="{Binding HistoryOptions}"
                               SelectedItem="{Binding SelectedHistoryOption}"
                               DisplayMemberPath="Label"
@@ -426,7 +438,7 @@
                         </ListBox.ItemsPanel>
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
-                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 <Setter Property="Padding" Value="6,4" />
                                 <Setter Property="Template">
@@ -458,6 +470,7 @@
                                     </Grid.ColumnDefinitions>
                                     <CheckBox Grid.Column="0"
                                               IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                              AutomationProperties.Name="{Binding DisplayName}"
                                               VerticalAlignment="Center"
                                               Margin="2,0,8,0" />
                                     <Border Grid.Column="1"
@@ -469,6 +482,7 @@
                                             BorderThickness="1">
                                         <Grid>
                                             <Image Source="{Binding Icon}"
+                                                   AutomationProperties.Name="{Binding DisplayName}"
                                                    Stretch="UniformToFill"
                                                    Visibility="{Binding HasLocalIcon, Converter={StaticResource BoolToVis}}"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
@@ -477,7 +491,7 @@
                                                 <TextBlock Text="{Binding BadgeText}"
                                                            FontSize="{StaticResource HaaFontBody}"
                                                            FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource HaaAccentBrush}"
+                                                           Foreground="{DynamicResource HaaAccentTextBrush}"
                                                            HorizontalAlignment="Center"
                                                            VerticalAlignment="Center" />
                                             </Border>
@@ -518,6 +532,7 @@
                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
                            VerticalAlignment="Center" />
                 <TextBlock Text="{Binding RoundTitle}"
+                           AutomationProperties.HeadingLevel="Level2"
                            FontSize="{StaticResource HaaFontTitle}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource HaaTextPrimaryBrush}"
@@ -569,6 +584,7 @@
                                             HorizontalAlignment="Center">
                                         <Grid>
                                             <Image Source="{Binding Icon}"
+                                                   AutomationProperties.Name="{Binding DisplayName}"
                                                    Stretch="UniformToFill"
                                                    Visibility="{Binding HasLocalIcon, Converter={StaticResource BoolToVis}}"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
@@ -578,7 +594,7 @@
                                                     <TextBlock Text="{Binding BadgeText}"
                                                                FontSize="26"
                                                                FontWeight="Bold"
-                                                               Foreground="{DynamicResource HaaAccentBrush}"
+                                                               Foreground="{DynamicResource HaaAccentTextBrush}"
                                                                HorizontalAlignment="Center" />
                                                 </StackPanel>
                                             </Border>
@@ -648,6 +664,7 @@
             </Grid.RowDefinitions>
 
             <TextBlock Text="{Binding BoardTitle}" Margin="0,0,0,12"
+                       AutomationProperties.HeadingLevel="Level2"
                        FontSize="{StaticResource HaaFontTitle}" FontWeight="SemiBold"
                        Foreground="{DynamicResource HaaTextPrimaryBrush}" />
 
@@ -709,7 +726,7 @@
                         </ListBox.ItemsPanel>
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
-                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 <Setter Property="Padding" Value="8,6" />
                                 <Setter Property="Template">
@@ -753,7 +770,7 @@
                                                 <Setter Property="Foreground" Value="{DynamicResource HaaTextSecondaryBrush}" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsTopThree}" Value="True">
-                                                        <Setter Property="Foreground" Value="{DynamicResource HaaAccentBrush}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -770,6 +787,7 @@
                                             HorizontalAlignment="Left">
                                         <Grid>
                                             <Image Source="{Binding Icon}"
+                                                   AutomationProperties.Name="{Binding DisplayName}"
                                                    Stretch="UniformToFill"
                                                    Visibility="{Binding HasLocalIcon, Converter={StaticResource BoolToVis}}"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
@@ -778,7 +796,7 @@
                                                 <TextBlock Text="{Binding BadgeText}"
                                                            FontSize="{StaticResource HaaFontBody}"
                                                            FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource HaaAccentBrush}"
+                                                           Foreground="{DynamicResource HaaAccentTextBrush}"
                                                            HorizontalAlignment="Center"
                                                            VerticalAlignment="Center" />
                                             </Border>

@@ -10,13 +10,7 @@
         <DataTemplate x:Key="TeamSlotColumnTemplate" DataType="{x:Type vm:TeamSlotViewModel}">
             <StackPanel Margin="4,0"
                         HorizontalAlignment="Center"
-                        Width="104"
-                        ContextMenuService.IsEnabled="{Binding CanSetSupport}">
-                <StackPanel.ContextMenu>
-                    <ContextMenu>
-                        <MenuItem Header="设为助战位" Command="{Binding SetAsSupportCommand}" />
-                    </ContextMenu>
-                </StackPanel.ContextMenu>
+                        Width="104">
 
                 <!-- Row 1: Character Square Card (84x84) -->
                 <Grid x:Name="CharBoxHost" Width="84" Height="84" HorizontalAlignment="Center">
@@ -26,10 +20,17 @@
                             Height="84"
                             Background="Transparent"
                             BorderThickness="0"
-                            ToolTip="{Binding CharacterTooltip}">
+                            ToolTip="{Binding CharacterTooltip}"
+                            infra:AccessibilityHelper.AutoNameFromToolTip="True"
+                            ContextMenuService.IsEnabled="{Binding CanSetSupport}">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="设为助战位" Command="{Binding SetAsSupportCommand}" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
                         <Button.Style>
                             <Style TargetType="Button">
-                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
                                 <Setter Property="Cursor" Value="Hand" />
                                 <Setter Property="Template">
                                     <Setter.Value>
@@ -68,6 +69,7 @@
                             <Image Source="{Binding CharacterIcon}"
                                    Stretch="UniformToFill"
                                    RenderOptions.BitmapScalingMode="HighQuality"
+                                   infra:AccessibilityHelper.IsDecorative="True"
                                    Visibility="{Binding HasDisplayIcon, Converter={StaticResource BoolToVis}}" />
 
                             <!-- Empty Character: "+ 换行 角色" -->
@@ -100,7 +102,7 @@
                             <TextBlock Text="助战"
                                        FontSize="{StaticResource HaaFontBody}"
                                        FontWeight="SemiBold"
-                                       Foreground="{DynamicResource HaaAccentBrush}"
+                                       Foreground="{DynamicResource HaaAccentTextBrush}"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center">
                                 <TextBlock.Style>
@@ -125,7 +127,8 @@
                             Command="{Binding ClearCharacterCommand}"
                             Content="×"
                             Style="{StaticResource HaaIconActionButtonStyle}"
-                            Width="20" Height="20"
+                            ToolTip="清除角色"
+                            AutomationProperties.Name="清除角色"
                             FontSize="{StaticResource HaaFontCaption}"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Top"
@@ -152,10 +155,11 @@
                             Height="84"
                             Background="Transparent"
                             BorderThickness="0"
-                            ToolTip="{Binding ArTooltip}">
+                            ToolTip="{Binding ArTooltip}"
+                            infra:AccessibilityHelper.AutoNameFromToolTip="True">
                         <Button.Style>
                             <Style TargetType="Button">
-                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
                                 <Setter Property="Cursor" Value="Hand" />
                                 <Setter Property="Template">
                                     <Setter.Value>
@@ -199,6 +203,7 @@
                             <Image Source="{Binding ArIcon}"
                                    Stretch="UniformToFill"
                                    RenderOptions.BitmapScalingMode="HighQuality"
+                                   infra:AccessibilityHelper.IsDecorative="True"
                                    Visibility="{Binding HasAr, Converter={StaticResource BoolToVis}}" />
 
                             <!-- Empty AR (normal slot): "+ 换行 AR" -->
@@ -241,7 +246,8 @@
                             Command="{Binding ClearArCommand}"
                             Content="×"
                             Style="{StaticResource HaaIconActionButtonStyle}"
-                            Width="20" Height="20"
+                            ToolTip="清除 AR"
+                            AutomationProperties.Name="清除 AR"
                             FontSize="{StaticResource HaaFontCaption}"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Top"
@@ -270,7 +276,21 @@
                 </MultiDataTrigger>
                 <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=CharBoxHost}" Value="True" />
+                        <Condition Binding="{Binding HasCharacter}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="ClearCharBtn" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
                         <Condition Binding="{Binding IsMouseOver, ElementName=ArBoxHost}" Value="True" />
+                        <Condition Binding="{Binding HasAr}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="ClearArBtn" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=ArBoxHost}" Value="True" />
                         <Condition Binding="{Binding HasAr}" Value="True" />
                     </MultiDataTrigger.Conditions>
                     <Setter TargetName="ClearArBtn" Property="Visibility" Value="Visible" />
@@ -301,7 +321,9 @@
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="配队方案"
+                    <TextBlock x:Name="PresetPickerLabel"
+                               Text="配队方案"
+                               AutomationProperties.HeadingLevel="Level2"
                                FontSize="{StaticResource HaaFontTitle}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource HaaTextPrimaryBrush}"
@@ -310,6 +332,7 @@
                     <ComboBox ItemsSource="{Binding Presets}"
                               SelectedItem="{Binding SelectedPreset}"
                               DisplayMemberPath="RelativePath"
+                              infra:AccessibilityHelper.LabeledByElement="{Binding ElementName=PresetPickerLabel}"
                               MinWidth="185"
                               MaxWidth="240" />
                     <TextBlock Text="{Binding StatusMessage}"
@@ -504,7 +527,8 @@
                                             VerticalAlignment="Center"
                                             Margin="6,0,0,0"
                                             Visibility="Collapsed"
-                                            ToolTip="删除" />
+                                            ToolTip="删除"
+                                            AutomationProperties.Name="删除筛选条件" />
 
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <!-- Field Selector with Embedded Mini Avatar when 角色 / AR is Selected -->
@@ -513,6 +537,7 @@
                                                       SelectedValue="{Binding Field, Mode=TwoWay}"
                                                       SelectedValuePath="Key"
                                                       DisplayMemberPath="Label"
+                                                      AutomationProperties.Name="筛选字段"
                                                       MinWidth="100">
                                                 <ComboBox.Style>
                                                     <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
@@ -544,15 +569,18 @@
                                                            Margin="0,0,5,0" />
                                                 <Button Command="{Binding PickCardCommand}"
                                                         Padding="0"
-                                                        Width="22" Height="22"
+                                                        MinWidth="24" MinHeight="24"
+                                                        Width="24" Height="24"
                                                         Background="Transparent"
                                                         BorderThickness="0"
                                                         Cursor="Hand"
-                                                        ToolTip="{Binding CardTooltip}">
+                                                        ToolTip="{Binding CardTooltip}"
+                                                        infra:AccessibilityHelper.AutoNameFromToolTip="True">
                                                     <Border Width="22" Height="22" CornerRadius="3" ClipToBounds="True">
                                                         <Image Source="{Binding CardIcon}"
                                                                Stretch="UniformToFill"
-                                                               RenderOptions.BitmapScalingMode="HighQuality" />
+                                                               RenderOptions.BitmapScalingMode="HighQuality"
+                                                               infra:AccessibilityHelper.IsDecorative="True" />
                                                     </Border>
                                                 </Button>
                                             </StackPanel>
@@ -563,6 +591,7 @@
                                                   SelectedValue="{Binding Op, Mode=TwoWay}"
                                                   SelectedValuePath="Key"
                                                   DisplayMemberPath="Label"
+                                                  AutomationProperties.Name="比较运算符"
                                                   Width="58"
                                                   Margin="0,0,6,0"
                                                   Visibility="{Binding IsNumericField, Converter={StaticResource BoolToVis}}" />
@@ -582,6 +611,7 @@
                                                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                                            VerticalAlignment="Center" />
                                                 <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.Name="筛选数值"
                                                          Background="Transparent"
                                                          BorderThickness="0"
                                                          Padding="0"
@@ -616,6 +646,7 @@
                                                   SelectedValue="{Binding Value, Mode=TwoWay}"
                                                   SelectedValuePath="Key"
                                                   DisplayMemberPath="Label"
+                                                  AutomationProperties.Name="AR 效果"
                                                   MinWidth="112"
                                                   Visibility="{Binding IsArEffectField, Converter={StaticResource BoolToVis}}" />
 
@@ -624,6 +655,7 @@
                                                   SelectedValue="{Binding Value, Mode=TwoWay}"
                                                   SelectedValuePath="Key"
                                                   DisplayMemberPath="Label"
+                                                  AutomationProperties.Name="属性"
                                                   MinWidth="84"
                                                   Visibility="{Binding IsElementField, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
@@ -631,6 +663,10 @@
                             </Border>
                             <DataTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RuleRowBg" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                                    <Setter TargetName="RemoveRowBtn" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                     <Setter TargetName="RuleRowBg" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
                                     <Setter TargetName="RemoveRowBtn" Property="Visibility" Value="Visible" />
                                 </Trigger>
@@ -642,6 +678,7 @@
                 <!-- Custom Expression / Regex Mode -->
                 <StackPanel Visibility="{Binding UseCustomFilterExpression, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
                     <TextBox Text="{Binding FilterExpression, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                             AutomationProperties.Name="自定义筛选表达式"
                              FontFamily="Consolas, Microsoft YaHei UI"
                              FontSize="{StaticResource HaaFontBody}"
                              Padding="8,6"
@@ -650,7 +687,7 @@
                                infra:LiveRegionBehavior.Setting="Assertive"
                                Visibility="{Binding HasFilterExpressionError, Converter={StaticResource BoolToVis}}"
                                FontSize="{StaticResource HaaFontCaption}"
-                               Foreground="{DynamicResource HaaDangerBrush}"
+                               Foreground="{DynamicResource HaaDangerTextBrush}"
                                TextWrapping="Wrap"
                                Margin="0,5,0,0" />
                 </StackPanel>
@@ -666,6 +703,7 @@
                               SelectedValue="{Binding TieBreakerMode, Mode=TwoWay}"
                               SelectedValuePath="Key"
                               DisplayMemberPath="Label"
+                              AutomationProperties.Name="当有多个助战满足要求时"
                               MinWidth="152" />
 
                     <!-- Custom Formula Input (appears right beside ComboBox when 自定义 is selected) -->
@@ -674,6 +712,7 @@
                                 Margin="8,0,0,0"
                                 Visibility="{Binding IsCustomTieBreaker, Converter={StaticResource BoolToVis}}">
                         <TextBox Text="{Binding SortExpression, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                 AutomationProperties.Name="自定义排序公式"
                                  Width="220"
                                  FontFamily="Consolas, Microsoft YaHei UI"
                                  Padding="7,4" />
@@ -682,7 +721,7 @@
                                    infra:LiveRegionBehavior.Setting="Assertive"
                                    Visibility="{Binding HasFormulaError, Converter={StaticResource BoolToVis}}"
                                    FontSize="{StaticResource HaaFontCaption}"
-                                   Foreground="{DynamicResource HaaDangerBrush}"
+                                   Foreground="{DynamicResource HaaDangerTextBrush}"
                                    VerticalAlignment="Center"
                                    Margin="8,0,0,0" />
                     </StackPanel>
@@ -699,6 +738,7 @@
                               SelectedValue="{Binding NoMatchFallbackMode, Mode=TwoWay}"
                               SelectedValuePath="Key"
                               DisplayMemberPath="Label"
+                              AutomationProperties.Name="当没有助战满足要求时"
                               MinWidth="152" />
                 </StackPanel>
                     </StackPanel>
@@ -753,9 +793,9 @@
                         <!-- Single Active Code Pane: Fight Script Editor -->
                         <StackPanel Visibility="{Binding IsAdvancedFightTab, Converter={StaticResource BoolToVis}}">
                             <TextBox Text="{Binding FightScriptText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="作战动作脚本"
                                      PreviewMouseWheel="OnCodeBoxPreviewMouseWheel"
                                      AcceptsReturn="True"
-                                     AcceptsTab="True"
                                      TextWrapping="NoWrap"
                                      VerticalScrollBarVisibility="Auto"
                                      HorizontalScrollBarVisibility="Auto"
@@ -768,7 +808,7 @@
                                        infra:LiveRegionBehavior.Setting="Assertive"
                                        Visibility="{Binding HasFightScriptError, Converter={StaticResource BoolToVis}}"
                                        FontSize="{StaticResource HaaFontCaption}"
-                                       Foreground="{DynamicResource HaaDangerBrush}"
+                                       Foreground="{DynamicResource HaaDangerTextBrush}"
                                        TextWrapping="Wrap"
                                        Margin="0,6,0,0" />
                         </StackPanel>
@@ -776,6 +816,7 @@
                         <!-- Single Active Code Pane: Raw JSON Preview -->
                         <TextBox Visibility="{Binding IsAdvancedJsonTab, Converter={StaticResource BoolToVis}}"
                                  Text="{Binding RawJsonPreview, Mode=OneWay}"
+                                 AutomationProperties.Name="JSON 预览"
                                  PreviewMouseWheel="OnCodeBoxPreviewMouseWheel"
                                  IsReadOnly="True"
                                  AcceptsReturn="True"

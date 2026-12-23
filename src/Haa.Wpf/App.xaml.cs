@@ -467,31 +467,34 @@ public partial class App : Application
         var resolvedTheme = ResolveThemeMode(_currentTheme);
         var isDark = string.Equals(resolvedTheme, "Dark", StringComparison.OrdinalIgnoreCase);
 
-        var accent = ParseColorOrDefault(_currentAccentColor, "#F0A020");
-        var accentHover = MixColor(accent, Colors.Black, 0.14);
-        var accentSoft = isDark
-            ? MixColor(accent, Color.FromRgb(0x1E, 0x20, 0x25), 0.78)
-            : MixColor(accent, Colors.White, 0.88);
+        var rawAccent = ParseColorOrDefault(_currentAccentColor, "#F0A020");
+        var tokens = WcagContrastHelper.DeriveAccentTokens(rawAccent, isDark);
 
-        Resources["HaaAccentColor"] = accent;
-        Resources["HaaAccentHoverColor"] = accentHover;
-        Resources["HaaAccentSoftColor"] = accentSoft;
-        SetBrush("HaaAccentBrush", accent);
-        SetBrush("HaaAccentHoverBrush", accentHover);
-        SetBrush("HaaAccentSoftBrush", accentSoft);
-        SetBrush("PrimaryBrush", accent);
-        SetBrush("DarkPrimaryBrush", accentHover);
+        Resources["HaaAccentColor"] = tokens.AccentFill;
+        Resources["HaaAccentHoverColor"] = tokens.AccentHoverFill;
+        Resources["HaaAccentSoftColor"] = tokens.AccentSoft;
+        SetBrush("HaaAccentBrush", tokens.AccentFill);
+        SetBrush("HaaAccentHoverBrush", tokens.AccentHoverFill);
+        SetBrush("HaaAccentSoftBrush", tokens.AccentSoft);
+        SetBrush("HaaOnAccentBrush", tokens.OnAccent);
+        SetBrush("HaaOnAccentHoverBrush", tokens.OnAccentHover);
+        SetBrush("HaaAccentTextBrush", tokens.AccentText);
+        SetBrush("HaaAccentBorderBrush", tokens.AccentBorder);
+        SetBrush("HaaFocusRingBrush", tokens.FocusRing);
+        SetBrush("PrimaryBrush", tokens.AccentFill);
+        SetBrush("DarkPrimaryBrush", tokens.AccentHoverFill);
 
         // Update HandyControl + HAA dynamic brushes cleanly (MAA unified pure-white Light / flat Dark surface).
         SetBrush("RegionBrush", isDark ? "#1E2025" : "#FFFFFF");
         SetBrush("SecondaryRegionBrush", isDark ? "#272A32" : "#F5F6F8");
         SetBrush("ThirdlyRegionBrush", isDark ? "#2F333E" : "#ECEEF2");
         SetBrush("BackgroundBrush", isDark ? "#1E2025" : "#FFFFFF");
-        SetBrush("BorderBrush", isDark ? "#383D49" : "#E5E7EB");
-        SetBrush("SecondaryBorderBrush", isDark ? "#4C5364" : "#CBD2DC");
+        SetBrush("BorderBrush", isDark ? "#778091" : "#858C97");
+        SetBrush("SecondaryBorderBrush", isDark ? "#778091" : "#858C97");
+        SetBrush("HaaControlBorderBrush", isDark ? "#778091" : "#858C97");
         SetBrush("PrimaryTextBrush", isDark ? "#F0F2F5" : "#1F2329");
         SetBrush("SecondaryTextBrush", isDark ? "#A6ADB8" : "#646A73");
-        SetBrush("ThirdlyTextBrush", isDark ? "#7D8592" : "#8F959E");
+        SetBrush("ThirdlyTextBrush", isDark ? "#949DAC" : "#676D77");
         SetBrush("DarkDefaultBrush", isDark ? "#2D3039" : "#E0E0E0");
         SetBrush("MouseOverRegionBrush", isDark ? "#313540" : "#ECEEF2");
 
@@ -501,6 +504,9 @@ public partial class App : Application
         SetBrush("HaaCardOverlayBrush", isDark ? "#F21E2025" : "#FAFFFFFF");
         SetBrush("HaaShellOverlayBrush", isDark ? "#F21E2025" : "#FAFFFFFF");
         SetBrush("HaaBorderBrush", isDark ? "#383D49" : "#E5E7EB");
+        SetBrush("HaaDangerBrush", "#C5221F");
+        SetBrush("HaaOnDangerBrush", "#FFFFFF");
+        SetBrush("HaaDangerTextBrush", isDark ? "#FF6B6B" : "#C5221F");
         SetBrush("HaaBannerSuccessBgBrush", isDark ? "#183024" : "#EFFAF3");
         SetBrush("HaaBannerSuccessBorderBrush", isDark ? "#2D6B48" : "#A8DFBC");
         SetBrush("HaaBannerErrorBgBrush", isDark ? "#331B1D" : "#FEF1F1");
@@ -515,10 +521,36 @@ public partial class App : Application
         SetBrush("HaaTaskSucceededBrush", isDark ? "#2490EE90" : "#2060D060");
         SetBrush("HaaTaskFailedBrush", isDark ? "#28FF4444" : "#20FF6666");
         SetBrush("HaaLogInfoBrush", isDark ? "#E6E6E6" : "#1F2329");
-        SetBrush("HaaLogDebugBrush", isDark ? "#8B93A1" : "#787D85");
-        SetBrush("HaaLogSuccessBrush", isDark ? "#7ED99C" : "#1E8E3E");
-        SetBrush("HaaLogWarningBrush", isDark ? "#FFB74D" : "#B26A00");
-        SetBrush("HaaLogErrorBrush", isDark ? "#FF6B6B" : "#D93025");
+        SetBrush("HaaLogDebugBrush", isDark ? "#949DAC" : "#666B73");
+        SetBrush("HaaLogSuccessBrush", isDark ? "#7ED99C" : "#167934");
+        SetBrush("HaaLogWarningBrush", isDark ? "#FFB74D" : "#995800");
+        SetBrush("HaaLogErrorBrush", isDark ? "#FF6B6B" : "#C5221F");
+
+        var updateBannerBrush = CreateUpdateBannerBrush(isDark);
+        Resources["HaaUpdateBannerBrush"] = updateBannerBrush;
+    }
+
+    internal static LinearGradientBrush CreateUpdateBannerBrush(bool isDark)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0)
+        };
+        if (isDark)
+        {
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#FB7185"), 0));
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#F5B547"), 0.52));
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#F472B6"), 1));
+        }
+        else
+        {
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#BE123C"), 0));
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#9A5800"), 0.52));
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#BE185D"), 1));
+        }
+        brush.Freeze();
+        return brush;
     }
 
     private void SetBrush(string key, string hex) => SetBrush(key, (Color)ColorConverter.ConvertFromString(hex));

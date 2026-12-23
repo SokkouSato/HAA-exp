@@ -4,6 +4,7 @@
            xmlns:hc="https://handyorg.github.io/handycontrol"
            xmlns:infra="clr-namespace:Haa.Wpf.Infrastructure"
            xmlns:views="clr-namespace:Haa.Wpf.Views"
+           xmlns:ctrl="clr-namespace:Haa.Wpf.Views.Controls"
            Title="{Binding TitleText}"
            Icon="pack://application:,,,/Assets/haa.ico"
            Width="980"
@@ -34,21 +35,15 @@
                         Command="{Binding OpenUpdateSectionCommand}"
                         Background="Transparent"
                         BorderThickness="0"
-                        FocusVisualStyle="{x:Null}"
-                        Padding="0,0,10,0"
+                        MinWidth="24"
+                        MinHeight="24"
+                        Padding="2,0,10,0"
                         Cursor="Hand"
                         VerticalAlignment="Center">
                     <TextBlock Text="{Binding UpdateBannerText}"
                                FontWeight="SemiBold"
-                               FontSize="{StaticResource HaaFontBody}">
-                        <TextBlock.Foreground>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                <GradientStop Color="#E11D48" Offset="0" />
-                                <GradientStop Color="#F59E0B" Offset="0.52" />
-                                <GradientStop Color="#EC4899" Offset="1" />
-                            </LinearGradientBrush>
-                        </TextBlock.Foreground>
-                    </TextBlock>
+                               FontSize="{StaticResource HaaFontBody}"
+                               Foreground="{DynamicResource HaaUpdateBannerBrush}" />
                 </Button>
 
                 <TextBlock Text="{Binding TitleText}"
@@ -63,23 +58,27 @@
             <!-- Right: Topmost Pin Toggle -->
             <ToggleButton Grid.Column="1"
                           IsChecked="{Binding IsTopMost}"
+                          AutomationProperties.Name="窗口置顶"
                           ToolTip="窗口置顶"
+                          MinWidth="24"
+                          MinHeight="24"
                           Width="30"
                           Height="26"
                           Margin="4,0"
                           Background="Transparent"
                           BorderThickness="0"
-                          FocusVisualStyle="{x:Null}"
                           Cursor="Hand"
                           VerticalAlignment="Center">
                 <Viewbox Width="13" Height="13">
-                    <Path Data="{StaticResource PinIconGeometry}" Stretch="Uniform">
+                    <Path Data="{StaticResource PinIconGeometry}"
+                          Stretch="Uniform"
+                          infra:AccessibilityHelper.IsDecorative="True">
                         <Path.Style>
                             <Style TargetType="Path">
                                 <Setter Property="Fill" Value="{DynamicResource HaaTextSecondaryBrush}" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsTopMost}" Value="True">
-                                        <Setter Property="Fill" Value="{DynamicResource HaaAccentBrush}" />
+                                        <Setter Property="Fill" Value="{DynamicResource HaaAccentTextBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -97,6 +96,7 @@
                Stretch="{Binding BackgroundStretchMode}"
                Visibility="{Binding HasBackgroundImage, Converter={StaticResource BoolToVis}}"
                RenderOptions.BitmapScalingMode="LowQuality"
+               infra:AccessibilityHelper.IsDecorative="True"
                IsHitTestVisible="False">
             <Image.Effect>
                 <BlurEffect Radius="{Binding BackgroundBlurRadius}" />
@@ -160,6 +160,8 @@
             <TabControl Grid.Row="2"
                         x:Name="MainTabControl"
                         SelectedIndex="{Binding SelectedTabIndex}"
+                        infra:AccessibilityHelper.LandmarkRole="Navigation"
+                        AutomationProperties.Name="主导航"
                         HorizontalContentAlignment="Stretch"
                         VerticalContentAlignment="Stretch"
                         Background="Transparent"
@@ -179,12 +181,15 @@
                                     Padding="12,0">
                                 <TabPanel IsItemsHost="True" />
                             </Border>
-                            <ContentPresenter x:Name="PART_SelectedContentHost"
-                                              Grid.Row="1"
-                                              HorizontalAlignment="Stretch"
-                                              VerticalAlignment="Stretch"
-                                              ContentSource="SelectedContent"
-                                              Margin="0,12,0,0" />
+                            <infra:LandmarkHost Grid.Row="1"
+                                                infra:AccessibilityHelper.LandmarkRole="Main"
+                                                AutomationProperties.Name="主工作区">
+                                <ContentPresenter x:Name="PART_SelectedContentHost"
+                                                  HorizontalAlignment="Stretch"
+                                                  VerticalAlignment="Stretch"
+                                                  ContentSource="SelectedContent"
+                                                  Margin="0,12,0,0" />
+                            </infra:LandmarkHost>
                         </Grid>
                     </ControlTemplate>
                 </TabControl.Template>
@@ -238,14 +243,25 @@
                             BorderThickness="1">
                         <Image Source="pack://application:,,,/Assets/haa.png"
                                Stretch="UniformToFill"
+                               infra:AccessibilityHelper.IsDecorative="True"
                                RenderOptions.BitmapScalingMode="HighQuality" />
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock x:Name="ToastMessageText"
-                                   infra:LiveRegionBehavior.Setting="Polite"
-                                   FontSize="{StaticResource HaaFontBody}"
-                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                   TextTrimming="CharacterEllipsis" />
+                        <DockPanel LastChildFill="True">
+                            <ctrl:StatusIndicator x:Name="ToastStatusIndicator"
+                                                  DockPanel.Dock="Left"
+                                                  IconGeometry="{StaticResource StatusInfoGeometry}"
+                                                  Label="提示"
+                                                  IndicatorBrush="{DynamicResource HaaAccentTextBrush}"
+                                                  ShowLabel="True"
+                                                  IconSize="12"
+                                                  Margin="0,0,6,0" />
+                            <TextBlock x:Name="ToastMessageText"
+                                       infra:LiveRegionBehavior.Setting="Polite"
+                                       FontSize="{StaticResource HaaFontBody}"
+                                       Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
                         <TextBlock x:Name="ToastTimeText"
                                    FontSize="{StaticResource HaaFontCaption}"
                                    Foreground="{DynamicResource HaaTextSecondaryBrush}"
@@ -257,12 +273,14 @@
                             Click="OnDismissToastClick"
                             AutomationProperties.Name="关闭通知"
                             ToolTip="关闭通知 (Esc)"
+                            MinWidth="24"
+                            MinHeight="24"
                             Background="Transparent"
                             BorderThickness="0"
                             FocusVisualStyle="{StaticResource HaaFocusVisualStyle}"
                             Foreground="{DynamicResource HaaTextSecondaryBrush}"
                             FontSize="{StaticResource HaaFontBody}"
-                            Padding="8,0,2,0"
+                            Padding="0"
                             VerticalAlignment="Top"
                             Cursor="Hand" />
                 </Grid>

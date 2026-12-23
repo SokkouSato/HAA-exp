@@ -1,4 +1,8 @@
 using System.ComponentModel;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Windows.Automation;
+using System.Windows.Media;
 using Haa.Core.Config;
 using Haa.Core.Emulator;
 using Haa.Core.Interface;
@@ -6,12 +10,13 @@ using Haa.Core.Runner;
 using Haa.Core.Update;
 using Haa.Wpf.Infrastructure;
 using Haa.Wpf.ViewModels;
+using Haa.Wpf.Views;
 
 namespace Haa.Wpf.Tests;
 
 public static class AccessibilityBehaviorTests
 {
-    public static void Register(TestRunner runner, InterfaceDocument interfaceDoc)
+    public static void Register(TestRunner runner, string repoRoot, InterfaceDocument interfaceDoc)
     {
         runner.Add("Accessibility.LiveRegionTracker_DeduplicatesAndResetsOnHideOrClear", () =>
         {
@@ -248,6 +253,109 @@ public static class AccessibilityBehaviorTests
             {
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
             }
+        });
+
+        runner.Add("Accessibility.WcagContrastHelper_EnforcesAaTextAndUiContrastAcrossAllPresetsAndExtremes", () =>
+        {
+            var testAccents = new[]
+            {
+                Color.FromRgb(0x00, 0x67, 0xC0),
+                Color.FromRgb(0x00, 0x78, 0xD4),
+                Color.FromRgb(0x00, 0xB7, 0xC3),
+                Color.FromRgb(0x10, 0x7C, 0x10),
+                Color.FromRgb(0xE3, 0x00, 0x8C),
+                Color.FromRgb(0xD1, 0x34, 0x38),
+                Color.FromRgb(0xCA, 0x50, 0x10),
+                Color.FromRgb(0x87, 0x64, 0xB8),
+                Color.FromRgb(0xFF, 0xFF, 0x00),
+                Color.FromRgb(0x00, 0x00, 0x00),
+                Color.FromRgb(0xFF, 0xFF, 0xFF),
+            };
+
+            foreach (var accent in testAccents)
+            {
+                foreach (var isDark in new[] { false, true })
+                {
+                    var surface = isDark ? WcagContrastHelper.DarkSurface : WcagContrastHelper.LightSurface;
+                    var tokens = WcagContrastHelper.DeriveAccentTokens(accent, isDark);
+
+                    Assert.True(
+                        WcagContrastHelper.ContrastRatio(tokens.OnAccent, tokens.AccentFill) >= 4.5,
+                        $"OnAccent contrast failed for {accent} (isDark={isDark})");
+                    Assert.True(
+                        WcagContrastHelper.ContrastRatio(tokens.OnAccentHover, tokens.AccentHoverFill) >= 4.5,
+                        $"OnAccentHover contrast failed for {accent} (isDark={isDark})");
+                    Assert.True(
+                        WcagContrastHelper.ContrastRatio(tokens.AccentText, surface) >= 4.5,
+                        $"AccentText vs Surface contrast failed for {accent} (isDark={isDark})");
+                    Assert.True(
+                        WcagContrastHelper.ContrastRatio(tokens.AccentText, tokens.AccentSoft) >= 4.5,
+                        $"AccentText vs AccentSoft contrast failed for {accent} (isDark={isDark})");
+                    Assert.True(
+                        WcagContrastHelper.ContrastRatio(tokens.AccentBorder, surface) >= 3.0,
+                        $"AccentBorder vs Surface contrast failed for {accent} (isDark={isDark})");
+                    Assert.True(
+                        WcagContrastHelper.ContrastRatio(tokens.FocusRing, surface) >= 3.0,
+                        $"FocusRing vs Surface contrast failed for {accent} (isDark={isDark})");
+                }
+            }
+        });
+
+        runner.Add("Accessibility.AnnouncementWindow_MapsMarkdownHeadingLevelsToUia", () =>
+        {
+            Assert.Equal(AutomationHeadingLevel.Level1, AnnouncementWindow.ResolveMarkdownHeadingLevel("# 标题"));
+            Assert.Equal(AutomationHeadingLevel.Level2, AnnouncementWindow.ResolveMarkdownHeadingLevel("## 二级标题"));
+            Assert.Equal(AutomationHeadingLevel.Level3, AnnouncementWindow.ResolveMarkdownHeadingLevel("### 三级标题"));
+            Assert.Equal(AutomationHeadingLevel.Level4, AnnouncementWindow.ResolveMarkdownHeadingLevel("#### 四级标题"));
+            Assert.Equal(AutomationHeadingLevel.None, AnnouncementWindow.ResolveMarkdownHeadingLevel("普通段落"));
+            Assert.Equal(AutomationHeadingLevel.None, AnnouncementWindow.ResolveMarkdownHeadingLevel(""));
+        });
+
+        runner.Add("Accessibility.StatusConverters_ProvideNonColorLabelsAndGeometries", () =>
+        {
+            var taskLabel = new TaskStateToLabelConverter();
+            Assert.Equal("运行中", taskLabel.Convert(TaskRunState.Running, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("成功", taskLabel.Convert(TaskRunState.Succeeded, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("失败", taskLabel.Convert(TaskRunState.Failed, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("", taskLabel.Convert(TaskRunState.Pending, typeof(string), null!, CultureInfo.InvariantCulture));
+
+            var logLabel = new LogLevelToLabelConverter();
+            Assert.Equal("警告", logLabel.Convert(LogLevel.Warning, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("错误", logLabel.Convert(LogLevel.Error, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("成功", logLabel.Convert(LogLevel.Success, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("", logLabel.Convert(LogLevel.Info, typeof(string), null!, CultureInfo.InvariantCulture));
+
+            var eq = new EqualsIgnoreCaseConverter();
+            Assert.Equal(true, eq.Convert(new object[] { "#0067C0", "#0067c0" }, typeof(bool), null!, CultureInfo.InvariantCulture));
+            Assert.Equal(false, eq.Convert(new object[] { "#0067C0", "#107C10" }, typeof(bool), null!, CultureInfo.InvariantCulture));
+        });
+
+        runner.Add("Accessibility.SettingsView_AllowsBringIntoViewOnlyForKeyboardFocus", () =>
+        {
+            var control = new object();
+            var other = new object();
+            Assert.True(SettingsView.ShouldAllowBringIntoView(control, control));
+            Assert.False(SettingsView.ShouldAllowBringIntoView(control, other));
+            Assert.False(SettingsView.ShouldAllowBringIntoView(control, null));
+            Assert.False(SettingsView.ShouldAllowBringIntoView(null, control));
+        });
+
+        runner.Add("Accessibility.StaticXamlGuards_NoForbiddenFocusSuppressionTabTrapsOrSub24Targets", () =>
+        {
+            var wpfRoot = Path.Combine(repoRoot, "src", "Haa.Wpf");
+            var copilotXaml = File.ReadAllText(Path.Combine(wpfRoot, "Views", "CopilotView.xaml"));
+            Assert.False(copilotXaml.Contains("AcceptsTab=\"True\"", StringComparison.Ordinal),
+                "CopilotView.xaml must not set AcceptsTab=\"True\" (keyboard Tab trap).");
+            Assert.False(copilotXaml.Contains("FocusVisualStyle=\"{x:Null}\"", StringComparison.Ordinal),
+                "CopilotView.xaml must not suppress FocusVisualStyle.");
+
+            var settingsXaml = File.ReadAllText(Path.Combine(wpfRoot, "Views", "SettingsView.xaml"));
+            Assert.False(Regex.IsMatch(settingsXaml, @"<Button[^>]*Focusable=""False"""),
+                "SettingsView.xaml must not set Focusable=\"False\" on interactive Buttons.");
+
+            var helpBadgeXaml = File.ReadAllText(Path.Combine(wpfRoot, "Views", "Controls", "HelpBadge.xaml"));
+            Assert.Contains("<ToggleButton", helpBadgeXaml);
+            Assert.Contains("<Popup", helpBadgeXaml);
         });
     }
 }

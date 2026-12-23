@@ -24,6 +24,7 @@
 
         <TextBlock x:Name="HeaderText"
                    Grid.Row="0"
+                   AutomationProperties.HeadingLevel="Level2"
                    FontSize="{StaticResource HaaFontTitle}"
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource HaaTextPrimaryBrush}"
