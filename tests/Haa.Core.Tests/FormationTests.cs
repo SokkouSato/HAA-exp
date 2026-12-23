@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using Haa.Core.Formation;
 
@@ -12,9 +14,11 @@ internal static class FormationTests
         runner.Add("Formation.FormulaEvaluatorValidAndInvalid", FormulaEvaluatorValidAndInvalid);
         runner.Add("Formation.TeamPresetLegacyRoundTripAndSupportSwap", () => TeamPresetLegacyRoundTripAndSupportSwap(repoRoot));
         runner.Add("Formation.ShareCodecEncodeDecodeRoundTrip", ShareCodecEncodeDecodeRoundTrip);
+        runner.Add("Formation.ShareCodecRejectsOversizedAndGzipBombPayloads", ShareCodecRejectsOversizedAndGzipBombPayloads);
         runner.Add("Formation.FightActionValidatorAcceptsValidAndRejectsInvalid", FightActionValidatorAcceptsValidAndRejectsInvalid);
         runner.Add("Formation.IndentedRuleTreeEvaluatorMatchesPythonSemantics", IndentedRuleTreeEvaluatorMatchesPythonSemantics);
         runner.Add("Formation.CustomRegexFilterExpressionEvaluator", CustomRegexFilterExpressionEvaluator);
+        runner.Add("Formation.ExpressionParserLengthAndRecursionDepthLimits", ExpressionParserLengthAndRecursionDepthLimits);
         runner.Add("Formation.FormulaEvaluatorGoldenSuiteMatchesPythonSemantics", () => FormulaEvaluatorGoldenSuiteMatchesPythonSemantics(repoRoot));
         runner.Add("Formation.CatalogIconIndexMatchesOriginalParserItemForItem", () => CatalogIconIndexMatchesOriginalParserItemForItem(repoRoot));
         runner.Add("Formation.CatalogIconIndexFallbackOnMissingOrPartialMiss", CatalogIconIndexFallbackOnMissingOrPartialMiss);
@@ -256,6 +260,62 @@ internal static class FormationTests
         Assert.Equal("masakado", decoded.SupportRule.Filters[0].Value);
     }
 
+    private static string EncodeRawGzipShareCode(byte[] utf8Bytes)
+    {
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
+            gz.Write(utf8Bytes, 0, utf8Bytes.Length);
+        var b64 = Convert.ToBase64String(ms.ToArray())
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+        return TeamShareCodec.Prefix + b64;
+    }
+
+    private static void ShareCodecRejectsOversizedAndGzipBombPayloads()
+    {
+        // 1. Gzip decompression bomb: compact HAA-TEAM-v1 share code expanding to >2 MiB
+        const int paddingBytes = 2 * 1024 * 1024;
+        var bombJson = "{\"meta\":{\"name\":\"canary-test\"}}" + new string(' ', paddingBytes);
+        var bombCode = EncodeRawGzipShareCode(Encoding.UTF8.GetBytes(bombJson));
+        Assert.True(bombCode.Length < TeamShareCodec.MaxRawInputChars, $"Expected compact bomb share code, got len={bombCode.Length}");
+
+        var allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(bombCode), "Expected 2 MiB gzip bomb to throw FormatException");
+        var allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        Assert.True(allocDelta < 4 * 1024 * 1024, $"Expected bounded allocation on gzip bomb rejection, got {allocDelta} bytes");
+
+        // 2. Exact boundary: MaxDecompressedBytes + 1 must fail, while valid payload within limit succeeds
+        const string baseJson = "{\"meta\":{\"name\":\"boundary-ok\"}}";
+        var baseBytes = Encoding.UTF8.GetBytes(baseJson);
+        var overLimitBytes = new byte[TeamShareCodec.MaxDecompressedBytes + 1];
+        Buffer.BlockCopy(baseBytes, 0, overLimitBytes, 0, baseBytes.Length);
+        Array.Fill(overLimitBytes, (byte)' ', baseBytes.Length, overLimitBytes.Length - baseBytes.Length);
+        var overLimitCode = EncodeRawGzipShareCode(overLimitBytes);
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(overLimitCode), "Expected payload of MaxDecompressedBytes + 1 to throw FormatException");
+
+        var atLimitBytes = new byte[TeamShareCodec.MaxDecompressedBytes];
+        Buffer.BlockCopy(baseBytes, 0, atLimitBytes, 0, baseBytes.Length);
+        Array.Fill(atLimitBytes, (byte)' ', baseBytes.Length, atLimitBytes.Length - baseBytes.Length);
+        var atLimitCode = EncodeRawGzipShareCode(atLimitBytes);
+        var atLimitDecoded = TeamShareCodec.Decode(atLimitCode);
+        Assert.Equal("boundary-ok", atLimitDecoded.Name);
+
+        // 3. Oversized raw JSON string exceeding MaxRawInputChars
+        var oversizedRawJson = "{\"meta\":{\"name\":\"too-large\"}" + new string(' ', TeamShareCodec.MaxRawInputChars) + "}";
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(oversizedRawJson), "Expected oversized raw JSON to throw FormatException");
+
+        // 4. Oversized share code string exceeding MaxRawInputChars
+        var oversizedShareCode = TeamShareCodec.Prefix + new string('A', TeamShareCodec.MaxRawInputChars);
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(oversizedShareCode), "Expected oversized share code to throw FormatException");
+
+        // 5. Compressed byte payload exceeding MaxCompressedBytes while raw char length stays within MaxRawInputChars
+        var largeCompressed = new byte[TeamShareCodec.MaxCompressedBytes + 1];
+        var largeCompressedCode = TeamShareCodec.Prefix + Convert.ToBase64String(largeCompressed).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Assert.True(largeCompressedCode.Length <= TeamShareCodec.MaxRawInputChars);
+        Assert.Throws<FormatException>(() => TeamShareCodec.Decode(largeCompressedCode), "Expected compressed payload > MaxCompressedBytes to throw FormatException");
+    }
+
     private static void FightActionValidatorAcceptsValidAndRejectsInvalid()
     {
         Assert.True(FightActionValidator.Validate("").IsValid);
@@ -355,6 +415,106 @@ internal static class FormationTests
         var reloaded = TeamPresetDocument.FromJson(doc.ToJson());
         Assert.True(reloaded.SupportRule.UseCustomFilterExpression);
         Assert.Equal("CHAR ~= \"masakado\" && ARLV >= 10", reloaded.SupportRule.FilterExpression);
+    }
+
+    private static void ExpressionParserLengthAndRecursionDepthLimits()
+    {
+        // Shared constants
+        Assert.Equal(4096, SupportFilterExpressionEvaluator.MaxExpressionLength);
+        Assert.Equal(64, SupportFilterExpressionEvaluator.MaxRecursionDepth);
+        Assert.Equal(4096, SupportFormulaEvaluator.MaxExpressionLength);
+        Assert.Equal(64, SupportFormulaEvaluator.MaxRecursionDepth);
+
+        // 1. Filter evaluator: deeply nested parens & chained unary '!' (both > length limit and within length limit)
+        var filterDeepParens50k = new string('(', 50000) + "FRD" + new string(')', 50000);
+        var resFilter50k = SupportFilterExpressionEvaluator.Evaluate(filterDeepParens50k);
+        Assert.False(resFilter50k.IsValid, "50,000 nested parens must fail cleanly");
+        Assert.False(string.IsNullOrWhiteSpace(resFilter50k.Error));
+
+        var filterDeepNot20k = new string('!', 20000) + "FRD";
+        var resFilterNot20k = SupportFilterExpressionEvaluator.Evaluate(filterDeepNot20k);
+        Assert.False(resFilterNot20k.IsValid, "20,000 chained '!' must fail cleanly");
+        Assert.False(string.IsNullOrWhiteSpace(resFilterNot20k.Error));
+
+        var filterDeepParensWithinLen = new string('(', 100) + "FRD" + new string(')', 100);
+        var resFilter100 = SupportFilterExpressionEvaluator.Evaluate(filterDeepParensWithinLen);
+        Assert.False(resFilter100.IsValid, "100 nested parens within length cap must fail depth check");
+        Assert.False(string.IsNullOrWhiteSpace(resFilter100.Error));
+
+        var filterDeepNotWithinLen = new string('!', 2000) + "FRD";
+        var resFilterNot2k = SupportFilterExpressionEvaluator.Evaluate(filterDeepNotWithinLen);
+        Assert.False(resFilterNot2k.IsValid, "2,000 chained '!' within length cap must fail depth check");
+        Assert.False(string.IsNullOrWhiteSpace(resFilterNot2k.Error));
+
+        // Filter boundary: depth 64 allowed, depth 65 rejected
+        var filterOkDepth = new string('(', 63) + "FRD" + new string(')', 63);
+        var resFilterOk = SupportFilterExpressionEvaluator.Evaluate(filterOkDepth);
+        Assert.True(resFilterOk.IsValid && resFilterOk.Matched, resFilterOk.Error);
+
+        var filterOverDepth = new string('(', 64) + "FRD" + new string(')', 64);
+        Assert.False(SupportFilterExpressionEvaluator.Evaluate(filterOverDepth).IsValid);
+
+        var filterOkNot = new string('!', 62) + "FRD";
+        var resFilterOkNot = SupportFilterExpressionEvaluator.Evaluate(filterOkNot);
+        Assert.True(resFilterOkNot.IsValid && resFilterOkNot.Matched, resFilterOkNot.Error);
+
+        var filterOverNot = new string('!', 64) + "FRD";
+        Assert.False(SupportFilterExpressionEvaluator.Evaluate(filterOverNot).IsValid);
+
+        // 2. Formula evaluator: deeply nested parens, chained '-', and nested abs(...)
+        var formulaDeepParens50k = new string('(', 50000) + "1" + new string(')', 50000);
+        var resFormula50k = SupportFormulaEvaluator.Evaluate(formulaDeepParens50k);
+        Assert.False(resFormula50k.IsValid, "50,000 nested parens in formula must fail cleanly");
+        Assert.False(string.IsNullOrWhiteSpace(resFormula50k.Error));
+
+        var formulaDeepMinus20k = new string('-', 20000) + "1";
+        var resFormulaMinus20k = SupportFormulaEvaluator.Evaluate(formulaDeepMinus20k);
+        Assert.False(resFormulaMinus20k.IsValid, "20,000 chained '-' in formula must fail cleanly");
+        Assert.False(string.IsNullOrWhiteSpace(resFormulaMinus20k.Error));
+
+        var formulaDeepMinus2k = new string('-', 2000) + "1";
+        var resFormulaMinus2k = SupportFormulaEvaluator.Evaluate(formulaDeepMinus2k);
+        Assert.False(resFormulaMinus2k.IsValid, "2,000 chained '-' within length cap must fail depth check");
+        Assert.False(string.IsNullOrWhiteSpace(resFormulaMinus2k.Error));
+
+        var formulaDeepAbs = string.Concat(Enumerable.Repeat("abs(", 100)) + "1" + new string(')', 100);
+        var resFormulaAbs = SupportFormulaEvaluator.Evaluate(formulaDeepAbs);
+        Assert.False(resFormulaAbs.IsValid, "100 nested abs(...) must fail depth check");
+        Assert.False(string.IsNullOrWhiteSpace(resFormulaAbs.Error));
+
+        // Formula boundary: depth 64 allowed, depth 65 rejected
+        var formulaOkParens = new string('(', 63) + "1" + new string(')', 63);
+        var resFormulaOk = SupportFormulaEvaluator.Evaluate(formulaOkParens);
+        Assert.True(resFormulaOk.IsValid && Math.Abs(resFormulaOk.Score - 1.0) < 1e-9, resFormulaOk.Error);
+
+        var formulaOverParens = new string('(', 64) + "1" + new string(')', 64);
+        Assert.False(SupportFormulaEvaluator.Evaluate(formulaOverParens).IsValid);
+
+        var formulaOkAbs = string.Concat(Enumerable.Repeat("abs(", 63)) + "1" + new string(')', 63);
+        var resFormulaOkAbs = SupportFormulaEvaluator.Evaluate(formulaOkAbs);
+        Assert.True(resFormulaOkAbs.IsValid && Math.Abs(resFormulaOkAbs.Score - 1.0) < 1e-9, resFormulaOkAbs.Error);
+
+        var formulaOkAbsNeg = string.Concat(Enumerable.Repeat("abs(", 62)) + "-1" + new string(')', 62);
+        var resFormulaOkAbsNeg = SupportFormulaEvaluator.Evaluate(formulaOkAbsNeg);
+        Assert.True(resFormulaOkAbsNeg.IsValid && Math.Abs(resFormulaOkAbsNeg.Score - 1.0) < 1e-9, resFormulaOkAbsNeg.Error);
+
+        var formulaOverAbs = string.Concat(Enumerable.Repeat("abs(", 64)) + "1" + new string(')', 64);
+        Assert.False(SupportFormulaEvaluator.Evaluate(formulaOverAbs).IsValid);
+
+        // 3. High-level share code decode + GetRequiredInfoViews must not crash
+        var srcFilterDoc = TeamPresetDocument.CreateDefault("depth_test_filter");
+        srcFilterDoc.SupportRule.UseCustomFilterExpression = true;
+        srcFilterDoc.SupportRule.FilterExpression = filterDeepParens50k;
+        var decodedFilterDoc = TeamShareCodec.Decode(TeamShareCodec.Encode(srcFilterDoc));
+        var filterViews = decodedFilterDoc.SupportRule.GetRequiredInfoViews();
+        Assert.True(filterViews.NeedsInfo2);
+
+        var srcFormulaDoc = TeamPresetDocument.CreateDefault("depth_test_formula");
+        srcFormulaDoc.SupportRule.SortMode = "expression";
+        srcFormulaDoc.SupportRule.SortExpression = formulaDeepParens50k;
+        var decodedFormulaDoc = TeamShareCodec.Decode(TeamShareCodec.Encode(srcFormulaDoc));
+        var formulaViews = decodedFormulaDoc.SupportRule.GetRequiredInfoViews();
+        Assert.True(formulaViews.NeedsInfo2);
     }
 
     private static void AssertCatalogParity(FormationCatalog expected, FormationCatalog actual)

@@ -153,6 +153,8 @@ public sealed class ScheduledTaskService : IDisposable
         _delayAsync = delayAsync ?? ((delay, ct) => Task.Delay(delay, ct));
     }
 
+    public bool IsRunning => _cts is { IsCancellationRequested: false };
+
     public void Start()
     {
         if (_cts is not null) return;
