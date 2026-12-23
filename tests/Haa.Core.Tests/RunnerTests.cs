@@ -588,6 +588,180 @@ public static class RunnerTests
             Console.WriteLine($"    [Metric 2.3/WakeSync] creates={createRes.CreatedTasks.Count} deletesOnDisable={delRes.DeletedTasks.Count} deniedErrors={deniedCreate.Errors.Count} asyncProcExitOk={okProc.ExitCode} asyncProcExitFail={failProc.ExitCode}");
         });
 
+        runner.AddAsync("Runner.SyncWindowsWakeTasksAsync_DifferentialAndBoundedParallelSync", async () =>
+        {
+            static ScheduleConfig CloneSchedule(ScheduleConfig src) => new()
+            {
+                WakeComputerAndLaunch = src.WakeComputerAndLaunch,
+                Slots = src.Slots.Select(s => new ScheduleSlotConfig
+                {
+                    Enabled = s.Enabled,
+                    Hour = s.Hour,
+                    Minute = s.Minute,
+                    ProfileId = s.ProfileId,
+                }).ToList()
+            };
+
+            // 1. Bounded concurrency + deterministic slot ordering (1..8) even when later slots finish faster
+            int inFlight = 0;
+            int peakInFlight = 0;
+            var createdTempPaths = new System.Collections.Concurrent.ConcurrentBag<string>();
+            var recordedSlots = new System.Collections.Concurrent.ConcurrentBag<(string TaskName, bool IsCreate)>();
+
+            var parallelRunner = new FakeScheduledTaskCommandRunner(async (_, args, ct) =>
+            {
+                var current = Interlocked.Increment(ref inFlight);
+                int observedPeak;
+                do
+                {
+                    observedPeak = Volatile.Read(ref peakInFlight);
+                    if (current <= observedPeak) break;
+                } while (Interlocked.CompareExchange(ref peakInFlight, current, observedPeak) != observedPeak);
+
+                try
+                {
+                    var tnIndex = -1;
+                    for (int i = 0; i < args.Count - 1; i++)
+                    {
+                        if (args[i] == "/TN") tnIndex = i + 1;
+                        if (args[i] == "/XML")
+                        {
+                            var xmlPath = args[i + 1];
+                            Assert.True(File.Exists(xmlPath), $"Temp XML must exist during /Create: {xmlPath}");
+                            createdTempPaths.Add(xmlPath);
+                        }
+                    }
+
+                    var taskName = tnIndex >= 0 ? args[tnIndex] : "";
+                    var slotNum = int.TryParse(taskName.Split('_').LastOrDefault(), out var n) ? n : 1;
+                    // Reverse delay so slot 8 completes before slot 1
+                    await Task.Delay(Math.Max(5, (9 - slotNum) * 8), ct);
+                    recordedSlots.Add((taskName, args.Contains("/Create")));
+                    return new ScheduledTaskCommandResult(0, "SUCCESS", "");
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref inFlight);
+                }
+            });
+
+            var baseline = new ScheduleConfig { WakeComputerAndLaunch = true };
+            baseline.EnsureSlotCount();
+            baseline.Slots[0].Enabled = true;
+            baseline.Slots[0].Hour = 4;
+            baseline.Slots[0].Minute = 5;
+            baseline.Slots[3].Enabled = true;
+            baseline.Slots[3].Hour = 12;
+            baseline.Slots[3].Minute = 15;
+            baseline.Slots[7].Enabled = true;
+            baseline.Slots[7].Hour = 21;
+            baseline.Slots[7].Minute = 45;
+
+            var coldRes = await ScheduledTaskService.SyncWindowsWakeTasksAsync(
+                baseline,
+                @"C:\HAA\HAA.exe",
+                parallelRunner,
+                previousSyncedSchedule: null,
+                maxConcurrency: 4);
+
+            Assert.True(coldRes.Ok, coldRes.Message);
+            Assert.Equal(8, recordedSlots.Count);
+            Assert.True(peakInFlight >= 2 && peakInFlight <= 4, $"Expected bounded concurrency in [2..4], got peak={peakInFlight}");
+            Assert.True(
+                coldRes.CreatedTasks.SequenceEqual(["HAA_Schedule_1", "HAA_Schedule_4", "HAA_Schedule_8"]),
+                $"CreatedTasks must be in deterministic slot order: {string.Join(", ", coldRes.CreatedTasks)}");
+            Assert.True(
+                coldRes.DeletedTasks.SequenceEqual(["HAA_Schedule_2", "HAA_Schedule_3", "HAA_Schedule_5", "HAA_Schedule_6", "HAA_Schedule_7"]),
+                $"DeletedTasks must be in deterministic slot order: {string.Join(", ", coldRes.DeletedTasks)}");
+            foreach (var tempPath in createdTempPaths)
+                Assert.False(File.Exists(tempPath), $"Temp XML leaked after parallel sync: {tempPath}");
+
+            // 2. Differential sync: ProfileId-only change triggers 0 calls
+            var diffCalls = new System.Collections.Concurrent.ConcurrentBag<(string TaskName, bool IsCreate)>();
+            var diffRunner = new FakeScheduledTaskCommandRunner((_, args) =>
+            {
+                var tnIdx = Array.IndexOf(args.ToArray(), "/TN");
+                var taskName = tnIdx >= 0 && tnIdx + 1 < args.Count ? args[tnIdx + 1] : "";
+                diffCalls.Add((taskName, args.Contains("/Create")));
+                return new ScheduledTaskCommandResult(0, "SUCCESS", "");
+            });
+
+            var profileOnlyEdit = CloneSchedule(baseline);
+            profileOnlyEdit.Slots[0].ProfileId = "alt-profile";
+            var profileRes = await ScheduledTaskService.SyncWindowsWakeTasksAsync(
+                profileOnlyEdit,
+                @"C:\HAA\HAA.exe",
+                diffRunner,
+                previousSyncedSchedule: baseline,
+                maxConcurrency: 4);
+            Assert.True(profileRes.Ok, profileRes.Message);
+            Assert.Equal(0, diffCalls.Count);
+
+            // 3. Differential sync: single-slot time edit triggers exactly 1 /Create call
+            var singleTimeEdit = CloneSchedule(profileOnlyEdit);
+            singleTimeEdit.Slots[0].Hour = 5;
+            singleTimeEdit.Slots[0].Minute = 15;
+            var timeEditRes = await ScheduledTaskService.SyncWindowsWakeTasksAsync(
+                singleTimeEdit,
+                @"C:\HAA\HAA.exe",
+                diffRunner,
+                previousSyncedSchedule: profileOnlyEdit,
+                maxConcurrency: 4);
+            Assert.True(timeEditRes.Ok, timeEditRes.Message);
+            Assert.Equal(1, diffCalls.Count);
+            Assert.True(timeEditRes.CreatedTasks.SequenceEqual(["HAA_Schedule_1"]));
+            Assert.Equal(0, timeEditRes.DeletedTasks.Count);
+
+            // 4. Differential sync: disabling wake-launch deletes only the 3 active slots
+            diffCalls.Clear();
+            var wakeOff = CloneSchedule(singleTimeEdit);
+            wakeOff.WakeComputerAndLaunch = false;
+            var wakeOffRes = await ScheduledTaskService.SyncWindowsWakeTasksAsync(
+                wakeOff,
+                @"C:\HAA\HAA.exe",
+                diffRunner,
+                previousSyncedSchedule: singleTimeEdit,
+                maxConcurrency: 4);
+            Assert.True(wakeOffRes.Ok, wakeOffRes.Message);
+            Assert.Equal(3, diffCalls.Count);
+            Assert.True(wakeOffRes.DeletedTasks.SequenceEqual(["HAA_Schedule_1", "HAA_Schedule_4", "HAA_Schedule_8"]));
+
+            // 5. Failed sync preserves deterministic error order and retrying with null baseline forces full 8-slot resync
+            var failRunner = new FakeScheduledTaskCommandRunner(async (_, args, ct) =>
+            {
+                var tnIdx = Array.IndexOf(args.ToArray(), "/TN");
+                var taskName = tnIdx >= 0 && tnIdx + 1 < args.Count ? args[tnIdx + 1] : "";
+                var slotNum = int.TryParse(taskName.Split('_').LastOrDefault(), out var n) ? n : 1;
+                await Task.Delay(Math.Max(5, (9 - slotNum) * 5), ct);
+                if (slotNum is 1 or 8)
+                    return new ScheduledTaskCommandResult(5, "", $"Access denied on {taskName}");
+                return new ScheduledTaskCommandResult(0, "SUCCESS", "");
+            });
+
+            var failedRes = await ScheduledTaskService.SyncWindowsWakeTasksAsync(
+                singleTimeEdit,
+                @"C:\HAA\HAA.exe",
+                failRunner,
+                previousSyncedSchedule: null,
+                maxConcurrency: 4);
+            Assert.False(failedRes.Ok);
+            Assert.Equal(2, failedRes.Errors.Count);
+            Assert.Contains("HAA_Schedule_1", failedRes.Errors[0]);
+            Assert.Contains("HAA_Schedule_8", failedRes.Errors[1]);
+
+            diffCalls.Clear();
+            var retryFullRes = await ScheduledTaskService.SyncWindowsWakeTasksAsync(
+                singleTimeEdit,
+                @"C:\HAA\HAA.exe",
+                diffRunner,
+                previousSyncedSchedule: null,
+                maxConcurrency: 4);
+            Assert.True(retryFullRes.Ok, retryFullRes.Message);
+            Assert.Equal(8, diffCalls.Count);
+
+            Console.WriteLine($"    [Metric/WakeSyncParallel] peakInFlight={peakInFlight} coldCalls=8 profileCalls=0 timeEditCalls=1 wakeOffCalls=3 retryFullCalls=8");
+        });
+
         runner.Add("Runner.Module23_AppLaunchOptionsAndSingleInstanceGuard_PreventsConcurrentDuplicates", () =>
         {
             var autoOpts = AppLaunchOptions.Parse(["--autorun", "--schedule-slot", "3"]);
@@ -1844,14 +2018,21 @@ public static class RunnerTests
             => new Handle(onDispose, () => Interlocked.Exchange(ref _disposedOnce, 1) == 0);
     }
 
-    private sealed class FakeScheduledTaskCommandRunner(Func<string, IReadOnlyList<string>, ScheduledTaskCommandResult> handler)
-        : IScheduledTaskCommandRunner
+    private sealed class FakeScheduledTaskCommandRunner : IScheduledTaskCommandRunner
     {
+        private readonly Func<string, IReadOnlyList<string>, CancellationToken, Task<ScheduledTaskCommandResult>> _handler;
+
+        public FakeScheduledTaskCommandRunner(Func<string, IReadOnlyList<string>, ScheduledTaskCommandResult> handler)
+            => _handler = (file, args, _) => Task.FromResult(handler(file, args));
+
+        public FakeScheduledTaskCommandRunner(Func<string, IReadOnlyList<string>, CancellationToken, Task<ScheduledTaskCommandResult>> handler)
+            => _handler = handler;
+
         public Task<ScheduledTaskCommandResult> RunAsync(
             string fileName,
             IReadOnlyList<string> arguments,
             TimeSpan timeout,
             CancellationToken ct = default)
-            => Task.FromResult(handler(fileName, arguments));
+            => _handler(fileName, arguments, ct);
     }
 }

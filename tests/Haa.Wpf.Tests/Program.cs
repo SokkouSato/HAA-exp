@@ -1672,6 +1672,7 @@ testRunner.AddAsync("Module23.SettingsViewModel_DisableWakeToggle_ExecutesDelete
     Directory.CreateDirectory(tempDir);
     try
     {
+        var recordedLock = new object();
         var recorded = new List<(IReadOnlyList<string> Args, string? Xml)>();
         var nextExitCode = 0;
         var nextStderr = "";
@@ -1684,7 +1685,8 @@ testRunner.AddAsync("Module23.SettingsViewModel_DisableWakeToggle_ExecutesDelete
                 if (args[i] == "/XML" && File.Exists(args[i + 1]))
                     xml = File.ReadAllText(args[i + 1]);
             }
-            recorded.Add((args.ToArray(), xml));
+            lock (recordedLock)
+                recorded.Add((args.ToArray(), xml));
             return new ScheduledTaskCommandResult(nextExitCode, nextExitCode == 0 ? "SUCCESS" : "", nextStderr);
         });
 
@@ -1731,19 +1733,20 @@ testRunner.AddAsync("Module23.SettingsViewModel_DisableWakeToggle_ExecutesDelete
             parsedXml.Root?.Element(ScheduledTaskService.TaskSchedulerNamespace + "Settings")
                 ?.Element(ScheduledTaskService.TaskSchedulerNamespace + "WakeToRun")?.Value);
 
-        // Toggle Wake OFF -> MUST execute /Delete branch for all 8 tasks!
-        recorded.Clear();
+        // Toggle Wake OFF -> with prior sync baseline, deletes only the 1 previously active task
+        lock (recordedLock) recorded.Clear();
         vm.Settings.ScheduleWakeComputerAndLaunch = false;
         Assert.NotNull(vm.Settings.LastScheduleSyncTask);
         var offRes = await vm.Settings.LastScheduleSyncTask!;
         Assert.True(offRes.Ok, offRes.Message);
         Assert.Equal(0, offRes.CreatedTasks.Count);
-        Assert.Equal(8, offRes.DeletedTasks.Count);
+        Assert.Equal(1, offRes.DeletedTasks.Count);
+        Assert.Equal("HAA_Schedule_1", offRes.DeletedTasks[0]);
         Assert.Equal(0, recorded.Count(r => r.Args.Contains("/Create")));
-        Assert.Equal(8, recorded.Count(r => r.Args.Contains("/Delete")));
+        Assert.Equal(1, recorded.Count(r => r.Args.Contains("/Delete")));
 
         // Verify strict error surfacing on non-zero exit code
-        recorded.Clear();
+        lock (recordedLock) recorded.Clear();
         nextExitCode = 5;
         nextStderr = "ERROR: Access is denied.";
         vm.Settings.ScheduleWakeComputerAndLaunch = true;
@@ -1752,6 +1755,229 @@ testRunner.AddAsync("Module23.SettingsViewModel_DisableWakeToggle_ExecutesDelete
         Assert.True(dialogs.Toasts.Any(t => t.IsError && t.Message.Contains("Access is denied")));
 
         Console.WriteLine($"    [Metric 2.3/WPF-ToggleDelete] onCreates={onRes.CreatedTasks.Count} onDeletes={onRes.DeletedTasks.Count} offCreates={offRes.CreatedTasks.Count} offDeletes={offRes.DeletedTasks.Count} errorToastShown=true");
+    }
+    finally { Cleanup(tempDir); }
+});
+
+testRunner.AddAsync("Module23.SettingsViewModel_CoalescesRapidEdits_SkipsProfileIdSync_AndBenchmarksBurst", async () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"haa-m23-coalesce-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var calls = new ConcurrentQueue<(IReadOnlyList<string> Args, string? Xml)>();
+        var currentExePath = @"C:\HAA\HAA.exe";
+        var simulatedPerCallMs = 20;
+        var nextExitCode = 0;
+        var nextStderr = "";
+        int syncGateEnterCount = 0;
+        TaskCompletionSource<bool>? blockFirstCall = null;
+        TaskCompletionSource<bool>? firstCallEntered = null;
+
+        var fakeCmd = new InlineScheduledTaskRunner(async (file, args, ct) =>
+        {
+            Assert.Equal("schtasks.exe", file);
+            var entered = firstCallEntered;
+            var blocker = blockFirstCall;
+            if (entered is not null && blocker is not null && Interlocked.Exchange(ref syncGateEnterCount, 1) == 0)
+            {
+                entered.TrySetResult(true);
+                await blocker.Task.WaitAsync(ct);
+            }
+
+            if (simulatedPerCallMs > 0)
+                await Task.Delay(simulatedPerCallMs, ct);
+
+            string? xml = null;
+            for (int i = 0; i < args.Count - 1; i++)
+            {
+                if (args[i] == "/XML" && File.Exists(args[i + 1]))
+                    xml = File.ReadAllText(args[i + 1]);
+            }
+            calls.Enqueue((args.ToArray(), xml));
+            return new ScheduledTaskCommandResult(nextExitCode, nextExitCode == 0 ? "SUCCESS" : "", nextStderr);
+        });
+
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var session = new FakeSession();
+        var configStore = new ConfigStore(tempDir, interfaceDoc, TimeSpan.FromMilliseconds(20));
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+        var runner = new TaskRunner(tempDir, runtimeFactory, discovery, postActionSystem: new NoopPostActionSystem());
+        var updateSvc = new UpdateService(tempDir, "2.0.0");
+
+        using var vm = new MainViewModel(
+            tempDir,
+            configStore,
+            interfaceDoc,
+            discovery,
+            runtimeFactory,
+            runner,
+            updateSvc,
+            new ImmediateDispatcher(),
+            dialogs,
+            scheduledTaskCommandRunner: fakeCmd,
+            exePathProvider: () => currentExePath);
+
+        vm.Settings.ScheduleSyncDebounceDelay = TimeSpan.FromMilliseconds(80);
+        vm.Settings.ScheduleSyncMaxConcurrency = 4;
+
+        // Baseline simulation: 5-edit burst with serial 8-slot syncs = 40 calls * 20ms (~800ms)
+        const int baselineBurstCalls = 5 * 8;
+        var baselineSimulatedWallMs = baselineBurstCalls * simulatedPerCallMs;
+
+        // Cold-start 5-edit burst: enable wake-launch, edit 2 slots, change ProfileId
+        var coldSw = Stopwatch.StartNew();
+        vm.Settings.ScheduleWakeComputerAndLaunch = true;       // Edit 1
+        vm.Settings.ScheduleSlots[0].Enabled = true;            // Edit 2
+        vm.Settings.ScheduleSlots[0].HourText = "05";           // Edit 3
+        vm.Settings.ScheduleSlots[1].Enabled = true;            // Edit 4
+        vm.Settings.ScheduleSlots[0].ProfileId = "alt-profile"; // Edit 5 (config-only)
+
+        var coldTask = vm.Settings.LastScheduleSyncTask;
+        Assert.NotNull(coldTask);
+        var coldRes = await coldTask!;
+        coldSw.Stop();
+
+        Assert.True(coldRes.Ok, coldRes.Message);
+        Assert.Equal(2, coldRes.CreatedTasks.Count);
+        Assert.Equal(6, coldRes.DeletedTasks.Count);
+        var coldCallCount = calls.Count;
+        Assert.True(coldCallCount <= 10, $"Cold-start 5-edit burst should invoke <= 10 calls (got {coldCallCount}).");
+        Assert.Equal(8, coldCallCount);
+
+        // ProfileId-only change must trigger 0 schtasks.exe calls while persisting config
+        while (calls.TryDequeue(out _)) { }
+        var taskBeforeProfileEdit = vm.Settings.LastScheduleSyncTask;
+        vm.Settings.ScheduleSlots[1].ProfileId = "profile-two";
+        await Task.Delay(150);
+        Assert.Equal(0, calls.Count);
+        Assert.True(ReferenceEquals(taskBeforeProfileEdit, vm.Settings.LastScheduleSyncTask));
+        Assert.Equal("profile-two", configStore.Current.Schedule.Slots[1].ProfileId);
+
+        // Warm 5-edit burst on 2 slots + ProfileId: drops from 40 serial calls to 2 bounded-parallel calls
+        var warmSw = Stopwatch.StartNew();
+        vm.Settings.ScheduleSlots[0].HourText = "06";           // Edit 1
+        vm.Settings.ScheduleSlots[0].MinuteText = "15";         // Edit 2
+        vm.Settings.ScheduleSlots[1].HourText = "19";           // Edit 3
+        vm.Settings.ScheduleSlots[1].MinuteText = "45";         // Edit 4
+        vm.Settings.ScheduleSlots[1].ProfileId = "profile-3";   // Edit 5 (config-only)
+
+        var warmTask = vm.Settings.LastScheduleSyncTask;
+        Assert.NotNull(warmTask);
+        var warmRes = await warmTask!;
+        warmSw.Stop();
+
+        Assert.True(warmRes.Ok, warmRes.Message);
+        var warmCallCount = calls.Count;
+        Assert.Equal(2, warmCallCount);
+        Assert.True(warmRes.CreatedTasks.SequenceEqual(["HAA_Schedule_1", "HAA_Schedule_2"]));
+
+        // Edits arriving while a sync is in flight trigger at most 1 trailing sync and LastScheduleSyncTask returns final result
+        while (calls.TryDequeue(out _)) { }
+        simulatedPerCallMs = 5;
+        syncGateEnterCount = 0;
+        firstCallEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        blockFirstCall = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        vm.Settings.ScheduleSlots[0].HourText = "07";
+        var inFlightTask = vm.Settings.LastScheduleSyncTask!;
+        await firstCallEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Rapid edits while first sync is still running
+        vm.Settings.ScheduleSlots[0].HourText = "08";
+        vm.Settings.ScheduleSlots[0].MinuteText = "20";
+        blockFirstCall.TrySetResult(true);
+
+        var finalRes = await inFlightTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(finalRes.Ok, finalRes.Message);
+        Assert.Equal(2, calls.Count); // 1 for in-flight 07:15 + 1 trailing for 08:20
+        var lastXml = calls.Last().Xml;
+        Assert.NotNull(lastXml);
+        Assert.Contains("T08:20:00", lastXml!);
+
+        // exePath change invalidates baseline and forces full 8-slot reconciliation
+        firstCallEntered = null;
+        blockFirstCall = null;
+        while (calls.TryDequeue(out _)) { }
+        currentExePath = @"C:\HAA_v2\HAA.exe";
+        vm.Settings.ScheduleSlots[0].MinuteText = "25";
+        var exeChangedRes = await vm.Settings.LastScheduleSyncTask!;
+        Assert.True(exeChangedRes.Ok, exeChangedRes.Message);
+        Assert.Equal(8, calls.Count);
+
+        // Failed sync invalidates baseline so retry performs full 8-slot reconciliation
+        while (calls.TryDequeue(out _)) { }
+        nextExitCode = 5;
+        nextStderr = "ERROR: Access is denied.";
+        vm.Settings.ScheduleSlots[0].MinuteText = "30";
+        var failRes = await vm.Settings.LastScheduleSyncTask!;
+        Assert.False(failRes.Ok);
+
+        while (calls.TryDequeue(out _)) { }
+        nextExitCode = 0;
+        nextStderr = "";
+        vm.Settings.ScheduleSlots[0].MinuteText = "35";
+        var retryRes = await vm.Settings.LastScheduleSyncTask!;
+        Assert.True(retryRes.Ok, retryRes.Message);
+        Assert.Equal(8, calls.Count);
+
+        Console.WriteLine(
+            $"    [Benchmark/ScheduleSyncBurst] baselineSerialCalls={baselineBurstCalls} baselineWallMs~={baselineSimulatedWallMs} " +
+            $"coldBurstCalls={coldCallCount} coldWallMs={coldSw.ElapsedMilliseconds} " +
+            $"warmBurstCalls={warmCallCount} warmWallMs={warmSw.ElapsedMilliseconds}");
+    }
+    finally { Cleanup(tempDir); }
+});
+
+testRunner.AddAsync("Module23.SettingsViewModel_DisposeCancelsPendingDebounce_WithoutCallingRunner", async () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"haa-m23-dispose-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        int callCount = 0;
+        var fakeCmd = new InlineScheduledTaskRunner((_, _) =>
+        {
+            Interlocked.Increment(ref callCount);
+            return new ScheduledTaskCommandResult(0, "SUCCESS", "");
+        });
+
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var session = new FakeSession();
+        var configStore = new ConfigStore(tempDir, interfaceDoc, TimeSpan.FromMilliseconds(20));
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+        var runner = new TaskRunner(tempDir, runtimeFactory, discovery, postActionSystem: new NoopPostActionSystem());
+        var updateSvc = new UpdateService(tempDir, "2.0.0");
+
+        var vm = new MainViewModel(
+            tempDir,
+            configStore,
+            interfaceDoc,
+            discovery,
+            runtimeFactory,
+            runner,
+            updateSvc,
+            new ImmediateDispatcher(),
+            dialogs,
+            scheduledTaskCommandRunner: fakeCmd,
+            exePathProvider: () => @"C:\HAA\HAA.exe");
+
+        vm.Settings.ScheduleSyncDebounceDelay = TimeSpan.FromMilliseconds(200);
+        vm.Settings.ScheduleWakeComputerAndLaunch = true;
+        var pendingTask = vm.Settings.LastScheduleSyncTask;
+        Assert.NotNull(pendingTask);
+
+        // Dispose while debounce timer is pending
+        vm.Dispose();
+
+        // Wait past the debounce window to confirm timer was cancelled cleanly
+        await Task.Delay(320);
+        Assert.Equal(0, Volatile.Read(ref callCount));
+        Assert.True(pendingTask!.IsCanceled, "Pending LastScheduleSyncTask should be canceled on Dispose().");
     }
     finally { Cleanup(tempDir); }
 });
@@ -4622,15 +4848,22 @@ sealed class DisposableFakeSession(
     public void Dispose() => onDispose?.Invoke();
 }
 
-sealed class InlineScheduledTaskRunner(Func<string, IReadOnlyList<string>, ScheduledTaskCommandResult> handler)
-    : IScheduledTaskCommandRunner
+sealed class InlineScheduledTaskRunner : IScheduledTaskCommandRunner
 {
+    private readonly Func<string, IReadOnlyList<string>, CancellationToken, Task<ScheduledTaskCommandResult>> _handler;
+
+    public InlineScheduledTaskRunner(Func<string, IReadOnlyList<string>, ScheduledTaskCommandResult> handler)
+        => _handler = (file, args, _) => Task.FromResult(handler(file, args));
+
+    public InlineScheduledTaskRunner(Func<string, IReadOnlyList<string>, CancellationToken, Task<ScheduledTaskCommandResult>> handler)
+        => _handler = handler;
+
     public Task<ScheduledTaskCommandResult> RunAsync(
         string fileName,
         IReadOnlyList<string> arguments,
         TimeSpan timeout,
         CancellationToken ct = default)
-        => Task.FromResult(handler(fileName, arguments));
+        => _handler(fileName, arguments, ct);
 }
 
 sealed class InlineRouteHttpHandler(Func<string, (HttpStatusCode Status, byte[] Body, string MediaType)> responder) : HttpMessageHandler

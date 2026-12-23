@@ -15,16 +15,22 @@ public sealed record AccentColorPreset(string Name, string Hex);
 public sealed class ScheduleSlotViewModel : ObservableObject
 {
     private readonly ScheduleSlotConfig _model;
-    private readonly Action _onChanged;
+    private readonly Action _onWakeRelevantChanged;
+    private readonly Action _onConfigOnlyChanged;
 
     public int Index { get; }
     public string Label => $"定时 {Index + 1}";
 
-    public ScheduleSlotViewModel(int index, ScheduleSlotConfig model, Action onChanged)
+    public ScheduleSlotViewModel(
+        int index,
+        ScheduleSlotConfig model,
+        Action onChanged,
+        Action? onConfigOnlyChanged = null)
     {
         Index = index;
         _model = model;
-        _onChanged = onChanged;
+        _onWakeRelevantChanged = onChanged;
+        _onConfigOnlyChanged = onConfigOnlyChanged ?? onChanged;
     }
 
     public bool Enabled
@@ -35,7 +41,7 @@ public sealed class ScheduleSlotViewModel : ObservableObject
             if (_model.Enabled == value) return;
             _model.Enabled = value;
             OnPropertyChanged(nameof(Enabled));
-            _onChanged();
+            _onWakeRelevantChanged();
         }
     }
 
@@ -50,7 +56,7 @@ public sealed class ScheduleSlotViewModel : ObservableObject
                 if (_model.Hour != clamped)
                 {
                     _model.Hour = clamped;
-                    _onChanged();
+                    _onWakeRelevantChanged();
                 }
             }
             OnPropertyChanged(nameof(HourText));
@@ -68,7 +74,7 @@ public sealed class ScheduleSlotViewModel : ObservableObject
                 if (_model.Minute != clamped)
                 {
                     _model.Minute = clamped;
-                    _onChanged();
+                    _onWakeRelevantChanged();
                 }
             }
             OnPropertyChanged(nameof(MinuteText));
@@ -84,7 +90,7 @@ public sealed class ScheduleSlotViewModel : ObservableObject
             if (string.Equals(_model.ProfileId, next, StringComparison.Ordinal)) return;
             _model.ProfileId = next;
             OnPropertyChanged(nameof(ProfileId));
-            _onChanged();
+            _onConfigOnlyChanged();
         }
     }
 }
@@ -302,7 +308,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         configStore.Current.Schedule.EnsureSlotCount();
         for (int i = 0; i < configStore.Current.Schedule.Slots.Count; i++)
-            ScheduleSlots.Add(new ScheduleSlotViewModel(i, configStore.Current.Schedule.Slots[i], () => OnScheduleChanged(forceSync: false)));
+        {
+            ScheduleSlots.Add(new ScheduleSlotViewModel(
+                i,
+                configStore.Current.Schedule.Slots[i],
+                onChanged: () => OnScheduleChanged(forceSync: false),
+                onConfigOnlyChanged: () => _configStore.ScheduleSave()));
+        }
 
         _selectedCategory = Categories[0];
 
@@ -640,16 +652,204 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    private static readonly TimeSpan DefaultScheduleSyncDebounceDelay = TimeSpan.FromMilliseconds(300);
+    private const int DefaultScheduleSyncMaxConcurrency = 4;
+
+    private readonly object _scheduleSyncStateLock = new();
+    private CancellationTokenSource? _scheduleSyncDebounceCts;
+    private TaskCompletionSource<WakeTaskSyncResult>? _pendingScheduleSyncTcs;
+    private bool _scheduleSyncWorkerActive;
+    private bool _scheduleSyncDirty;
+    private long _scheduleSyncDebounceDeadlineTicks;
+    private ScheduleConfig? _lastSyncedSchedule;
+    private string? _lastSyncedExePath;
+    private TimeSpan _scheduleSyncDebounceDelay = DefaultScheduleSyncDebounceDelay;
+    private int _scheduleSyncMaxConcurrency = DefaultScheduleSyncMaxConcurrency;
+
+    internal TimeSpan ScheduleSyncDebounceDelay
+    {
+        get => _scheduleSyncDebounceDelay;
+        set => _scheduleSyncDebounceDelay = value < TimeSpan.Zero ? TimeSpan.Zero : value;
+    }
+
+    internal int ScheduleSyncMaxConcurrency
+    {
+        get => _scheduleSyncMaxConcurrency;
+        set => _scheduleSyncMaxConcurrency = Math.Max(1, value);
+    }
+
     private void OnScheduleChanged(bool forceSync = false)
     {
         _configStore.ScheduleSave();
         // Always sync when WakeComputerAndLaunch is toggled (including true -> false deletion!)
         // or when slot settings change while system wake tasks are enabled.
-        if (forceSync || _configStore.Current.Schedule.WakeComputerAndLaunch)
+        if (!forceSync && !_configStore.Current.Schedule.WakeComputerAndLaunch)
+            return;
+
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        bool startWorker = false;
+        lock (_scheduleSyncStateLock)
         {
-            _lastScheduleSyncTask = SyncScheduleTasksAsync();
+            if (Volatile.Read(ref _disposed) != 0)
+                return;
+
+            _scheduleSyncDirty = true;
+            var delay = _scheduleSyncDebounceDelay;
+            _scheduleSyncDebounceDeadlineTicks = delay > TimeSpan.Zero
+                ? System.Diagnostics.Stopwatch.GetTimestamp() + (long)(delay.TotalSeconds * System.Diagnostics.Stopwatch.Frequency)
+                : 0;
+
+            try { _scheduleSyncDebounceCts?.Cancel(); } catch { }
+
+            if (_pendingScheduleSyncTcs is null)
+            {
+                _pendingScheduleSyncTcs = new TaskCompletionSource<WakeTaskSyncResult>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                _lastScheduleSyncTask = _pendingScheduleSyncTcs.Task;
+            }
+
+            if (!_scheduleSyncWorkerActive)
+            {
+                _scheduleSyncWorkerActive = true;
+                startWorker = true;
+            }
+        }
+
+        if (startWorker)
+            _ = Task.Run(RunCoalescedScheduleSyncLoopAsync);
+    }
+
+    private async Task RunCoalescedScheduleSyncLoopAsync()
+    {
+        WakeTaskSyncResult? lastResult = null;
+        Exception? lastException = null;
+
+        while (true)
+        {
+            while (true)
+            {
+                CancellationTokenSource? waitCts = null;
+                CancellationToken waitToken = default;
+                TimeSpan remaining = TimeSpan.Zero;
+
+                lock (_scheduleSyncStateLock)
+                {
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        CompletePendingScheduleSyncCycleLocked(canceled: true, result: null, exception: null);
+                        return;
+                    }
+
+                    var remainingTicks = _scheduleSyncDebounceDeadlineTicks - System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (remainingTicks > 0)
+                    {
+                        remaining = TimeSpan.FromSeconds((double)remainingTicks / System.Diagnostics.Stopwatch.Frequency);
+                        waitCts = new CancellationTokenSource();
+                        waitToken = waitCts.Token;
+                        _scheduleSyncDebounceCts = waitCts;
+                    }
+                    else
+                    {
+                        _scheduleSyncDirty = false;
+                        break;
+                    }
+                }
+
+                try
+                {
+                    await Task.Delay(remaining, waitToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Debounce window extended by a newer edit or cancelled by Dispose().
+                }
+                finally
+                {
+                    lock (_scheduleSyncStateLock)
+                    {
+                        if (ReferenceEquals(_scheduleSyncDebounceCts, waitCts))
+                            _scheduleSyncDebounceCts = null;
+                    }
+                    waitCts.Dispose();
+                }
+            }
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                lock (_scheduleSyncStateLock)
+                {
+                    CompletePendingScheduleSyncCycleLocked(canceled: true, result: null, exception: null);
+                }
+                return;
+            }
+
+            try
+            {
+                lastResult = await SyncScheduleTasksAsync().ConfigureAwait(false);
+                lastException = null;
+            }
+            catch (Exception ex)
+            {
+                lastException = ex;
+                lastResult = null;
+            }
+
+            lock (_scheduleSyncStateLock)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    CompletePendingScheduleSyncCycleLocked(canceled: true, result: null, exception: null);
+                    return;
+                }
+
+                if (_scheduleSyncDirty)
+                    continue;
+
+                CompletePendingScheduleSyncCycleLocked(canceled: false, result: lastResult, exception: lastException);
+                return;
+            }
         }
     }
+
+    private void CompletePendingScheduleSyncCycleLocked(
+        bool canceled,
+        WakeTaskSyncResult? result,
+        Exception? exception)
+    {
+        var tcs = _pendingScheduleSyncTcs;
+        _pendingScheduleSyncTcs = null;
+        _scheduleSyncWorkerActive = false;
+        _scheduleSyncDirty = false;
+
+        if (tcs is null) return;
+
+        if (canceled)
+            tcs.TrySetCanceled();
+        else if (exception is not null)
+            tcs.TrySetException(exception);
+        else if (result is not null)
+            tcs.TrySetResult(result);
+        else
+            tcs.TrySetCanceled();
+    }
+
+    private static ScheduleConfig CloneScheduleSnapshot(ScheduleConfig src) => new()
+    {
+        WakeComputerAndLaunch = src.WakeComputerAndLaunch,
+        ForceStart = src.ForceStart,
+        ShowWindowBeforeForceStart = src.ShowWindowBeforeForceStart,
+        NotifyBeforeRun = src.NotifyBeforeRun,
+        UseCustomProfilePerSlot = src.UseCustomProfilePerSlot,
+        Slots = src.Slots.Select(s => new ScheduleSlotConfig
+        {
+            Enabled = s.Enabled,
+            Hour = s.Hour,
+            Minute = s.Minute,
+            ProfileId = s.ProfileId,
+        }).ToList()
+    };
 
     public async Task<WakeTaskSyncResult> SyncScheduleTasksAsync(CancellationToken ct = default)
     {
@@ -658,35 +858,51 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             var src = _configStore.Current.Schedule;
             src.EnsureSlotCount();
-            var snapshot = new ScheduleConfig
-            {
-                WakeComputerAndLaunch = src.WakeComputerAndLaunch,
-                ForceStart = src.ForceStart,
-                ShowWindowBeforeForceStart = src.ShowWindowBeforeForceStart,
-                NotifyBeforeRun = src.NotifyBeforeRun,
-                UseCustomProfilePerSlot = src.UseCustomProfilePerSlot,
-                Slots = src.Slots.Select(s => new ScheduleSlotConfig
-                {
-                    Enabled = s.Enabled,
-                    Hour = s.Hour,
-                    Minute = s.Minute,
-                    ProfileId = s.ProfileId,
-                }).ToList()
-            };
+            var snapshot = CloneScheduleSnapshot(src);
 
             var exePath = _exePathProvider?.Invoke() ?? Environment.ProcessPath ?? "";
-            var result = await ScheduledTaskService.SyncWindowsWakeTasksAsync(
-                snapshot,
-                exePath,
-                _scheduledTaskCommandRunner,
-                ct).ConfigureAwait(false);
+            var previousSchedule = string.Equals(_lastSyncedExePath, exePath, StringComparison.Ordinal)
+                ? _lastSyncedSchedule
+                : null;
 
-            _dispatcher.BeginInvoke(() =>
+            WakeTaskSyncResult result;
+            try
             {
-                ScheduleSyncStatus = result.Message;
-                if (!result.Ok)
-                    _dialogs.ShowToast("计划任务同步失败", result.Message, isError: true, systemNotify: false);
-            });
+                result = await ScheduledTaskService.SyncWindowsWakeTasksAsync(
+                    snapshot,
+                    exePath,
+                    _scheduledTaskCommandRunner,
+                    ct,
+                    previousSyncedSchedule: previousSchedule,
+                    maxConcurrency: _scheduleSyncMaxConcurrency).ConfigureAwait(false);
+            }
+            catch
+            {
+                _lastSyncedSchedule = null;
+                _lastSyncedExePath = null;
+                throw;
+            }
+
+            if (result.Ok)
+            {
+                _lastSyncedSchedule = snapshot;
+                _lastSyncedExePath = exePath;
+            }
+            else
+            {
+                _lastSyncedSchedule = null;
+                _lastSyncedExePath = null;
+            }
+
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                _dispatcher.BeginInvoke(() =>
+                {
+                    ScheduleSyncStatus = result.Message;
+                    if (!result.Ok)
+                        _dialogs.ShowToast("计划任务同步失败", result.Message, isError: true, systemNotify: false);
+                });
+            }
 
             return result;
         }
@@ -1893,6 +2109,17 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             return;
 
         _retentionPolicy.PolicyChanged -= OnRetentionPolicyChanged;
+
+        TaskCompletionSource<WakeTaskSyncResult>? pendingTcs;
+        lock (_scheduleSyncStateLock)
+        {
+            _scheduleSyncDirty = false;
+            try { _scheduleSyncDebounceCts?.Cancel(); } catch { }
+            pendingTcs = _pendingScheduleSyncTcs;
+            _pendingScheduleSyncTcs = null;
+        }
+
+        pendingTcs?.TrySetCanceled();
     }
 
     private void CreateProfile()
