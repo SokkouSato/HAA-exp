@@ -579,6 +579,66 @@ class SupportRuleEngineTests(unittest.TestCase):
         })
         self.assertEqual(sr.extract_referenced_fields(r_frd_score), {"ATK", "is_friend"})
 
+    def test_regex_filter_rejects_redos_and_malformed_patterns_safely(self):
+        import json
+        import time
+
+        ar_data = json.loads((ROOT / "assets/index/ar.json").read_text(encoding="utf-8"))
+        char_data = json.loads((ROOT / "assets/index/characters.json").read_text(encoding="utf-8"))
+
+        sample_cand = {
+            "character_name": "masakado",
+            "ar_name": "ar_andvari_alberich",
+            "AR": {"name": "ar_andvari_alberich", "matched": True},
+            "element": "world",
+            "ATK": 8500,
+            "HP": 9000,
+            "Level": 80,
+            "AR_Lv": 50,
+            "is_friend": True,
+        }
+
+        bad_expressions = [
+            'AR ~= "((.+)+)+!$"',
+            'AR !~ "((.+)+)+!$"',
+            'CHAR ~= "((.+)+)+!$"',
+            'AR ~= "["',
+            'AR !~ "["',
+            'CHAR ~= "(a+)+$"',
+            'CHAR ~= "(a?){20}a{20}"',
+            'CHAR ~= "(a|aa)+$"',
+            r'CHAR ~= "(a)\\1"',
+            'CHAR ~= "(?=masakado)masakado"',
+            f'AR ~= "{"a" * (sr.MAX_REGEX_PATTERN_LENGTH + 1)}"',
+        ]
+
+        t0 = time.perf_counter()
+        for expr in bad_expressions:
+            rule = sr.normalize_support_rule({
+                "rule": {
+                    "custom_filter": True,
+                    "filter_expression": expr,
+                    "fallback": "fail",
+                }
+            })
+            self.assertEqual(sr.resolve_ar_filter_names(rule, ar_data), set(), expr)
+            self.assertEqual(sr.extract_target_characters(rule, char_data), [], expr)
+            with self.assertRaises(ValueError, msg=expr):
+                sr.eval_filter_expression(expr, sample_cand, ar_data)
+            best, _ = sr.select_best_by_rule([sample_cand], rule, ar_data)
+            self.assertIsNone(best, expr)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertLess(elapsed_ms, 100.0, f"Adversarial regex checks took {elapsed_ms:.1f}ms")
+
+        # Valid patterns continue to match identically
+        self.assertTrue(sr.eval_filter_expression('CHAR ~= "masakado|horkeukamui"', sample_cand, ar_data))
+        self.assertTrue(sr.eval_filter_expression('CHAR !~ "horkeukamui|kimunkamui"', sample_cand, ar_data))
+        self.assertTrue(sr.eval_filter_expression('AR ~= "^ar_.*alberich$"', sample_cand, ar_data))
+        self.assertTrue(sr.eval_filter_expression('AR ~= "^(?:ar_)?(andvari_alberich|other)$"', sample_cand, ar_data))
+        self.assertFalse(
+            sr.eval_filter_expression(f'CHAR ~= "{"a" * sr.MAX_REGEX_PATTERN_LENGTH}"', sample_cand, ar_data)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
