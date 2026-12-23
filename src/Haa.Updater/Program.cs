@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -359,12 +360,135 @@ internal static class Program
         var destination = ResolveUnder(assetsRoot, name["assets/".Length..]);
         if (!managedFiles.Contains(name) && File.Exists(destination))
         {
-            using var existing = File.OpenRead(destination);
-            using var incoming = File.OpenRead(ResolveUnder(workDirectory, name));
-            if (existing.Length != incoming.Length ||
-                !System.Security.Cryptography.SHA256.HashData(existing).AsSpan()
-                    .SequenceEqual(System.Security.Cryptography.SHA256.HashData(incoming)))
+            var incoming = ResolveUnder(workDirectory, name);
+            if (!FilesHaveSameContent(destination, incoming))
                 throw new InvalidDataException($"本地自有文件与更新内容冲突，请先备份并移走 {name}");
+        }
+    }
+
+    private static bool FilesHaveSameContent(string pathA, string pathB)
+    {
+        var infoA = new FileInfo(pathA);
+        var infoB = new FileInfo(pathB);
+        if (!infoA.Exists || !infoB.Exists)
+            return false;
+        if (infoA.Length != infoB.Length)
+            return false;
+        if (infoA.Length == 0)
+            return true;
+
+        const int bufferSize = 64 * 1024;
+        using var streamA = new FileStream(pathA, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, FileOptions.SequentialScan);
+        using var streamB = new FileStream(pathB, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, FileOptions.SequentialScan);
+        if (streamA.Length != streamB.Length)
+            return false;
+
+        var bufferA = ArrayPool<byte>.Shared.Rent(bufferSize);
+        var bufferB = ArrayPool<byte>.Shared.Rent(bufferSize);
+        try
+        {
+            while (true)
+            {
+                var readA = ReadFullChunk(streamA, bufferA, bufferSize);
+                var readB = ReadFullChunk(streamB, bufferB, bufferSize);
+                if (readA != readB)
+                    return false;
+                if (readA == 0)
+                    return true;
+                if (!bufferA.AsSpan(0, readA).SequenceEqual(bufferB.AsSpan(0, readB)))
+                    return false;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(bufferA);
+            ArrayPool<byte>.Shared.Return(bufferB);
+        }
+    }
+
+    private static int ReadFullChunk(Stream stream, byte[] buffer, int count)
+    {
+        var total = 0;
+        while (total < count)
+        {
+            var read = stream.Read(buffer, total, count - total);
+            if (read == 0)
+                break;
+            total += read;
+        }
+        return total;
+    }
+
+    private static bool IsCrossVolumeException(IOException ex)
+    {
+        if (OperatingSystem.IsWindows())
+            return ex.HResult == unchecked((int)0x80070011); // ERROR_NOT_SAME_DEVICE
+        return ex.HResult == 18; // EXDEV
+    }
+
+    private static void MoveFileSameVolumeOrFallback(string sourcePath, string destinationPath, bool overwrite = true)
+    {
+        var parentDir = Path.GetDirectoryName(destinationPath)!;
+        Directory.CreateDirectory(parentDir);
+        try
+        {
+            File.Move(sourcePath, destinationPath, overwrite);
+        }
+        catch (IOException ex) when (IsCrossVolumeException(ex))
+        {
+            var tempPath = Path.Combine(parentDir, $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.haa-tmp");
+            try
+            {
+                File.Copy(sourcePath, tempPath, overwrite: true);
+                File.Move(tempPath, destinationPath, overwrite);
+                File.Delete(sourcePath);
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch { }
+            }
+        }
+    }
+
+    private static void RestoreFile(string backupFile, string targetPath)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+        try
+        {
+            File.Move(backupFile, targetPath, overwrite: true);
+        }
+        catch
+        {
+            File.Copy(backupFile, targetPath, overwrite: true);
+        }
+    }
+
+    private static bool IsImageFile(string path)
+    {
+        var ext = Path.GetExtension(path);
+        return ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".dll", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void EnsureImageNotWriteLockedOnWindows(string livePath, string backupTarget)
+    {
+        if (!OperatingSystem.IsWindows() || !IsImageFile(livePath))
+            return;
+
+        try
+        {
+            using var _ = new FileStream(livePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(backupTarget)!);
+            File.Copy(livePath, backupTarget, overwrite: true);
+            _modified = true;
+            throw;
         }
     }
 
@@ -379,36 +503,48 @@ internal static class Program
 
     private static void Apply(UpdatePlan plan, string root)
     {
-        var affected = plan.Remove.Concat(plan.Move).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        CreatedFiles.AddRange(plan.Move.Where(relative => !File.Exists(Path.Combine(root, relative))));
-        _modified = affected.Length > 0;
         var backup = Path.Combine(root, "update", "backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         _backupDirectory = backup;
-        foreach (var relative in affected)
-        {
-            var source = ResolveUnder(root, relative);
-            if (!File.Exists(source)) continue;
-            var target = ResolveUnder(backup, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(source, target, true);
-        }
         var assetsRoot = Path.Combine(root, "assets");
         var assetsPrefix = Path.GetFullPath(assetsRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        // 1. Removed-only files: move live files into backup-* and prune empty asset parents.
         foreach (var relative in plan.Remove)
         {
-            var target = ResolveUnder(root, relative);
-            if (!File.Exists(target)) continue;
-            File.Delete(target);
-            if (target.StartsWith(assetsPrefix, StringComparison.OrdinalIgnoreCase))
-                TryPruneEmptyAssetParents(assetsRoot, Path.GetDirectoryName(target));
+            if (plan.Move.Contains(relative)) continue;
+            var live = ResolveUnder(root, relative);
+            if (!File.Exists(live)) continue;
+            var backupTarget = ResolveUnder(backup, relative);
+            EnsureImageNotWriteLockedOnWindows(live, backupTarget);
+            MoveFileSameVolumeOrFallback(live, backupTarget, overwrite: true);
+            _modified = true;
+            if (live.StartsWith(assetsPrefix, StringComparison.OrdinalIgnoreCase))
+                TryPruneEmptyAssetParents(assetsRoot, Path.GetDirectoryName(live));
         }
+
+        // 2. Incoming files: skip unchanged, move live->backup and staged->root for changed,
+        //    or move staged->root directly for created files.
         foreach (var relative in plan.Move)
         {
-            var input = ResolveUnder(plan.WorkDirectory, relative);
-            if (!File.Exists(input)) continue;
+            var staged = ResolveUnder(plan.WorkDirectory, relative);
+            if (!File.Exists(staged)) continue;
             var target = ResolveUnder(root, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(input, target, true);
+            if (File.Exists(target))
+            {
+                if (FilesHaveSameContent(target, staged))
+                    continue;
+                var backupTarget = ResolveUnder(backup, relative);
+                EnsureImageNotWriteLockedOnWindows(target, backupTarget);
+                MoveFileSameVolumeOrFallback(target, backupTarget, overwrite: true);
+                _modified = true;
+                MoveFileSameVolumeOrFallback(staged, target, overwrite: true);
+            }
+            else
+            {
+                MoveFileSameVolumeOrFallback(staged, target, overwrite: true);
+                _modified = true;
+                CreatedFiles.Add(relative);
+            }
         }
         CleanupLegacyServerOcrDirs(plan, root);
     }
@@ -481,8 +617,7 @@ internal static class Program
         _backupDirectory = backup;
         Directory.CreateDirectory(backup);
 
-        // 1. Back up root filelist.txt (if present) and all existing affected assets/ files
-        //    (both files to be replaced AND retired managed files to be deleted) BEFORE mutating any file.
+        // 1. Back up root filelist.txt (if present) via File.Copy BEFORE mutating any live file.
         var filelistPath = Path.Combine(root, "filelist.txt");
         _hadFilelist = File.Exists(filelistPath);
         if (_hadFilelist)
@@ -490,21 +625,13 @@ internal static class Program
             File.Copy(filelistPath, Path.Combine(backup, "filelist.txt"), overwrite: true);
         }
 
-        foreach (var relative in orderedMove.Concat(orderedRemove).Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            var source = ResolveUnder(assetsRoot, relative["assets/".Length..]);
-            if (!File.Exists(source)) continue;
-            var target = ResolveUnder(backup, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(source, target, true);
-        }
-
-        // 1.5 Compute planned mutations and persist crash-safe inProgress=true marker
-        //     AFTER backup completes and BEFORE mutating ANY file in assets/ or filelist.txt.
+        // 1.5 Classify orderedMove into unchanged (skip), changed, or created, and orderedRemove into deleted,
+        //     then persist crash-safe inProgress=true marker BEFORE moving ANY file in assets/ or filelist.txt.
         //     If the updater crashes or loses power mid-apply, next startup immediately rolls back from backup.
         var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
         var plannedCreatedFiles = new List<string>();
         var plannedReplacedFiles = new List<string>();
+        var plannedMoves = new List<(string Relative, bool Existed)>();
         var plannedCreatedDirs = new List<string>();
         var plannedCreatedDirSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var relative in orderedMove)
@@ -514,25 +641,33 @@ internal static class Program
 
             var target = ResolveUnder(assetsRoot, relative["assets/".Length..]);
             if (File.Exists(target))
+            {
+                if (FilesHaveSameContent(target, input))
+                    continue;
                 plannedReplacedFiles.Add(relative);
-            else
-                plannedCreatedFiles.Add(relative);
-
-            var parentDir = Path.GetFullPath(Path.GetDirectoryName(target)!).TrimEnd(Path.DirectorySeparatorChar);
-            var missing = new Stack<string>();
-            var current = parentDir;
-            while (!string.IsNullOrEmpty(current) &&
-                   !current.Equals(fullRoot, StringComparison.OrdinalIgnoreCase) &&
-                   !Directory.Exists(current))
-            {
-                missing.Push(current);
-                current = Path.GetDirectoryName(current)?.TrimEnd(Path.DirectorySeparatorChar) ?? "";
+                plannedMoves.Add((relative, true));
             }
-            while (missing.Count > 0)
+            else
             {
-                var dirRel = Relative(root, missing.Pop());
-                if (plannedCreatedDirSet.Add(dirRel))
-                    plannedCreatedDirs.Add(dirRel);
+                plannedCreatedFiles.Add(relative);
+                plannedMoves.Add((relative, false));
+
+                var parentDir = Path.GetFullPath(Path.GetDirectoryName(target)!).TrimEnd(Path.DirectorySeparatorChar);
+                var missing = new Stack<string>();
+                var current = parentDir;
+                while (!string.IsNullOrEmpty(current) &&
+                       !current.Equals(fullRoot, StringComparison.OrdinalIgnoreCase) &&
+                       !Directory.Exists(current))
+                {
+                    missing.Push(current);
+                    current = Path.GetDirectoryName(current)?.TrimEnd(Path.DirectorySeparatorChar) ?? "";
+                }
+                while (missing.Count > 0)
+                {
+                    var dirRel = Relative(root, missing.Pop());
+                    if (plannedCreatedDirSet.Add(dirRel))
+                        plannedCreatedDirs.Add(dirRel);
+                }
             }
         }
 
@@ -553,54 +688,52 @@ internal static class Program
             plannedReplacedFiles,
             plannedDeletedFiles);
 
-        // 2. Replace/create each new/updated asset file atomically via same-directory temp file + Move(overwrite: true).
-        //    Any failure leaves the failing target unmutated while prior mutated/created files roll back cleanly.
-        foreach (var relative in orderedMove)
+        // 2. Apply changed and created asset files via same-volume File.Move (with cross-volume fallback).
+        //    For changed files, move live file into resource-rollback-<id>/ first (failing cleanly if locked
+        //    before mutating live assets), then move staged file into assets/.
+        //    For created files, move staged file directly into assets/.
+        foreach (var (relative, existed) in plannedMoves)
         {
             var input = ResolveUnder(plan.WorkDirectory, relative);
             if (!File.Exists(input)) continue;
 
             var target = ResolveUnder(assetsRoot, relative["assets/".Length..]);
-            var parentDir = Path.GetDirectoryName(target)!;
-            EnsureDirectoryTracked(root, parentDir);
-
-            var existed = File.Exists(target);
-            var tempPath = Path.Combine(parentDir, $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.haa-tmp");
-            try
+            if (existed)
             {
-                File.Copy(input, tempPath, overwrite: true);
-                File.Move(tempPath, target, overwrite: true);
+                var backupTarget = ResolveUnder(backup, relative);
+                MoveFileSameVolumeOrFallback(target, backupTarget, overwrite: true);
                 _modified = true;
-                if (existed)
-                    ReplacedFiles.Add(relative);
-                else
-                    CreatedFiles.Add(relative);
+                ReplacedFiles.Add(relative);
+
+                MoveFileSameVolumeOrFallback(input, target, overwrite: true);
             }
-            finally
+            else
             {
-                try
-                {
-                    if (File.Exists(tempPath)) File.Delete(tempPath);
-                }
-                catch { }
+                var parentDir = Path.GetDirectoryName(target)!;
+                EnsureDirectoryTracked(root, parentDir);
+                MoveFileSameVolumeOrFallback(input, target, overwrite: true);
+                _modified = true;
+                CreatedFiles.Add(relative);
             }
         }
 
-        // 3. Remove ONLY retired managed assets/ files (previously listed under assets/ in filelist.txt
-        //    and absent from the new resource snapshot). Untracked user files remain untouched.
-        foreach (var relative in orderedRemove)
+        // 3. Move retired managed assets/ files into resource-rollback-<id>/ and prune empty parent directories.
+        //    Untracked user files remain untouched.
+        foreach (var relative in plannedDeletedFiles)
         {
             var target = ResolveUnder(assetsRoot, relative["assets/".Length..]);
             if (!File.Exists(target)) continue;
 
-            File.Delete(target);
+            var backupTarget = ResolveUnder(backup, relative);
+            MoveFileSameVolumeOrFallback(target, backupTarget, overwrite: true);
             _modified = true;
             DeletedManagedFiles.Add(relative);
             TryPruneEmptyAssetParents(assetsRoot, Path.GetDirectoryName(target));
         }
 
         // 4. Atomically update root filelist.txt (preserving all non-assets/ lines verbatim and
-        //    replacing assets/ lines with the sorted relative assets/ paths from the new resource ZIP).
+        //    replacing assets/ lines with the full sorted relative assets/ paths from the new resource ZIP,
+        //    including unchanged assets).
         UpdateFilelistAtomicallyForResource(root, backup, orderedMove);
 
         // 5. Mark unconfirmed confirmation marker as completed (inProgress: false) so the host can confirm
@@ -814,8 +947,7 @@ internal static class Program
                 var backupFile = ResolveUnder(_backupDirectory, relative);
                 if (!File.Exists(backupFile)) continue;
                 var target = ResolveUnder(assetsRoot, relative["assets/".Length..]);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(backupFile, target, true);
+                RestoreFile(backupFile, target);
             }
 
             for (var i = DeletedManagedFiles.Count - 1; i >= 0; i--)
@@ -824,8 +956,7 @@ internal static class Program
                 var backupFile = ResolveUnder(_backupDirectory, relative);
                 if (!File.Exists(backupFile)) continue;
                 var target = ResolveUnder(assetsRoot, relative["assets/".Length..]);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(backupFile, target, true);
+                RestoreFile(backupFile, target);
             }
         }
 
@@ -1110,16 +1241,15 @@ internal static class Program
     {
         foreach (var relative in CreatedFiles)
         {
-            var target = Path.Combine(root, relative);
+            var target = ResolveUnder(root, relative);
             if (File.Exists(target)) File.Delete(target);
         }
         if (_backupDirectory is null || !Directory.Exists(_backupDirectory)) return;
-        foreach (var source in Directory.EnumerateFiles(_backupDirectory, "*", SearchOption.AllDirectories))
+        foreach (var source in Directory.EnumerateFiles(_backupDirectory, "*", SearchOption.AllDirectories).ToArray())
         {
             var relative = Relative(_backupDirectory, source);
             var target = ResolveUnder(root, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(source, target, true);
+            RestoreFile(source, target);
         }
     }
 
