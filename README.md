@@ -41,13 +41,15 @@
 2. 在 **战斗配队** 中配置常用阵容与助战规则并保存。
 3. 回到 **一键长草** 勾选日常任务，点击 **Link Start!** 即可开始运行。
 
-## 本地构建
+## 本地开发与构建
+
+GitHub Actions（`.github/workflows/ci.yml` 与 `.github/workflows/exp-release.yml`）是正式发布验证与打包的权威链路；日常开发可在本地按需运行测试与试构建以获取快速反馈。完整的本地环境初始化、`pre-commit` 钩子与 CI 对齐命令见 [AGENTS.md](./AGENTS.md)，重大更新时的工作流同步要求见 [docs/workflow-sync-rule.md](./docs/workflow-sync-rule.md)。
 
 ```powershell
-# 运行全部 C# 与 Python 测试
+# 可选：本地运行全部 C# 与 Python 测试（开发反馈用）
 .\.venv\Scripts\python.exe .\tools\haa_build.py test-all
 
-# 本地试构建。正式包和预发布包请按 docs/releasing.md 构建
+# 可选：本地试构建（正式包和预发布包请通过 GitHub Actions 按 docs/releasing.md 发布）
 .\.venv\Scripts\python.exe .\tools\haa_build.py build --mode smoke --output dist/smoke/HAA
 ```
 

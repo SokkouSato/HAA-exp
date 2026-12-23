@@ -1,0 +1,36 @@
+default_install_hook_types: [pre-commit]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-json
+        # MaaFramework pipeline JSON files may use JSONC comments (e.g. native_adb_command.json).
+        exclude: ^assets/resource/.*/pipeline/.*\.json$
+      - id: check-merge-conflict
+      - id: end-of-file-fixer
+        # Preserve LF-pinned catalogs (heartpick_catalog.json, catalog_icons.json) and generated/vendored assets.
+        exclude: ^assets/
+      - id: trailing-whitespace
+        # Preserve LF-pinned catalogs and OCR keys.txt files where trailing spaces are significant characters.
+        exclude: ^assets/
+
+  - repo: local
+    hooks:
+      - id: check-fr-dp-matrix
+        name: Check FR-DP architecture matrix
+        entry: python -X utf8 tools/check_fr_dp_matrix.py docs/architecture/fr_dp_matrix.json --base docs/architecture/fr_dp_baseline.json --baseline-lock docs/architecture/fr_dp_baseline.sha256
+        language: python
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+
+      - id: check-workflow-coverage
+        name: Check GitHub Actions workflow coverage
+        entry: python -X utf8 tools/check_workflow_coverage.py
+        language: python
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
