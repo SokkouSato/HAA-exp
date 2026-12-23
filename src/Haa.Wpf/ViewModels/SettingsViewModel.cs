@@ -1852,8 +1852,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         var toRemove = ActiveProfile;
         var next = Profiles.First(p => !ReferenceEquals(p, toRemove));
         ActiveProfile = next;
-        Profiles.Remove(toRemove);
         _configStore.Current.Profiles.Remove(toRemove);
+        Profiles.Remove(toRemove);
         DeleteProfileCommand.RaiseCanExecuteChanged();
         _configStore.ScheduleSave();
     }

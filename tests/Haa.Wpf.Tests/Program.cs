@@ -3340,6 +3340,154 @@ ToolboxArchitectureGuardTests.Register(testRunner, repoRoot, interfaceDoc);
 ToolboxBugRegressionTests.Register(testRunner, interfaceDoc);
 HeartpickViewModelTests.Register(testRunner, repoRoot, interfaceDoc);
 
+testRunner.Add("PostAction.IsDoNothing_FalseClickNotifiesAndStaysTrue", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var pa = vm.TaskQueue.PostAction;
+        Assert.True(pa.IsDoNothing);
+
+        var notified = new List<string>();
+        pa.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null)
+                notified.Add(e.PropertyName);
+        };
+
+        pa.IsDoNothing = false;
+        Assert.True(pa.IsDoNothing);
+        Assert.True(notified.Contains(nameof(PostActionViewModel.IsDoNothing)));
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.Add("PostAction.RunOtherPicker_ExcludesActiveProfilePersistsAndUpdatesSummary", () =>
+{
+    using var vm = CreateMainVm(out var dir, out var dialogs, out _, out _);
+    try
+    {
+        var pa = vm.TaskQueue.PostAction;
+        Assert.False(pa.HasOtherProfiles);
+        Assert.Equal(0, pa.AvailableOtherProfiles.Count);
+
+        pa.ExitMode = PostActionExitMode.RunOther;
+        Assert.True(pa.IsRunOtherSelected);
+        Assert.Contains("未选择目标", pa.SummaryText);
+
+        var defaultProfile = vm.Settings.ActiveProfile;
+        dialogs.NextPromptText = "小号方案";
+        vm.Settings.CreateProfileCommand.Execute(null);
+        var altProfile = vm.Settings.ActiveProfile;
+        Assert.True(pa.HasOtherProfiles);
+        Assert.Equal(1, pa.AvailableOtherProfiles.Count);
+        Assert.Equal(defaultProfile.Id, pa.AvailableOtherProfiles[0].Id);
+
+        // Switch back to default profile and select altProfile as target
+        vm.Settings.ActiveProfile = defaultProfile;
+        Assert.Equal(1, pa.AvailableOtherProfiles.Count);
+        Assert.Equal(altProfile.Id, pa.AvailableOtherProfiles[0].Id);
+        Assert.False(pa.AvailableOtherProfiles.Any(p => string.Equals(p.Id, defaultProfile.Id, StringComparison.OrdinalIgnoreCase)));
+
+        pa.OtherProfileId = altProfile.Id;
+        Assert.Contains("小号方案", pa.SummaryText);
+
+        // Delete altProfile -> AvailableOtherProfiles updates and SummaryText falls back to warning label
+        vm.Settings.ActiveProfile = altProfile;
+        dialogs.NextConfirmResult = true;
+        vm.Settings.DeleteProfileCommand.Execute(null);
+        Assert.Equal(defaultProfile.Id, vm.Settings.ActiveProfile.Id);
+        Assert.Equal(0, pa.AvailableOtherProfiles.Count);
+        Assert.False(pa.HasOtherProfiles);
+        Assert.Contains("未选择目标", pa.SummaryText);
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.AddAsync("PostAction.DesktopChaining_SwitchesProfileAndPreventsCycleAndMissingTarget", async () =>
+{
+    var dir = Path.Combine(Path.GetTempPath(), $"haa-chain-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(dir);
+    try
+    {
+        var docNoAgent = interfaceDoc with { Agent = null };
+
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var ranEntries = new List<string>();
+        var session = new FakeSession
+        {
+            RunTaskHandler = (entry, _) =>
+            {
+                ranEntries.Add(entry);
+                return Task.FromResult(new MaaTaskRunResult(true, MaaStatus.Succeeded));
+            }
+        };
+
+        var configStore = new ConfigStore(dir, docNoAgent, TimeSpan.FromMilliseconds(20));
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+
+        MainViewModel? mainVm = null;
+        var postSys = new DefaultPostActionSystem
+        {
+            OnSwitchProfileWithResult = targetId => mainVm is not null
+                ? mainVm.SwitchAndRunProfileAsync(targetId)
+                : Task.FromResult(false)
+        };
+        var runner = new TaskRunner(
+            repoRoot,
+            runtimeFactory,
+            discovery,
+            agentLauncher: new FakeAgentLauncher(),
+            postActionSystem: postSys);
+        var updateSvc = new UpdateService(dir, "2.0.0");
+
+        using var vm = new MainViewModel(
+            dir, configStore, docNoAgent, discovery, runtimeFactory, runner, updateSvc,
+            new ImmediateDispatcher(), dialogs);
+        mainVm = vm;
+
+        // Create second profile B
+        var profileA = vm.Settings.ActiveProfile;
+        dialogs.NextPromptText = "方案B";
+        vm.Settings.CreateProfileCommand.Execute(null);
+        var profileB = vm.Settings.ActiveProfile;
+
+        foreach (var p in new[] { profileA, profileB })
+        {
+            p.Connection.AdbPath = @"C:\adb.exe";
+            p.Connection.Address = "emulator-5554";
+            foreach (var t in p.Tasks)
+                t.Enabled = false;
+        }
+        profileA.Tasks.First(t => t.Entry == "Startup.Entry").Enabled = true;
+        profileB.Tasks.First(t => t.Entry == "Reward.Entry").Enabled = true;
+
+        // 1. Valid chain A -> B (and B -> A cycle guard!)
+        profileA.PostAction.ExitMode = PostActionExitMode.RunOther;
+        profileA.PostAction.OtherProfileId = profileB.Id;
+        profileB.PostAction.ExitMode = PostActionExitMode.RunOther;
+        profileB.PostAction.OtherProfileId = profileA.Id;
+
+        vm.Settings.ActiveProfile = profileA;
+        await vm.TaskQueue.LinkStartOrStopAsync();
+
+        Assert.Equal(profileB.Id, vm.Settings.ActiveProfile.Id);
+        Assert.Equal(2, ranEntries.Count);
+        Assert.Equal("Startup.Entry", ranEntries[0]);
+        Assert.Equal("Reward.Entry", ranEntries[1]);
+        Assert.True(vm.TaskQueue.VisibleLogs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("循环")));
+
+        // 2. Missing target profile logs warning and does not switch
+        var missingResult = await vm.SwitchAndRunProfileAsync("non-existent-profile");
+        Assert.False(missingResult);
+        Assert.Equal(profileB.Id, vm.Settings.ActiveProfile.Id);
+        Assert.True(vm.TaskQueue.VisibleLogs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("未找到目标配置方案")));
+    }
+    finally { Cleanup(dir); }
+});
+
 return await testRunner.RunAsync();
 
 sealed class InlineScheduledTaskRunner(Func<string, IReadOnlyList<string>, ScheduledTaskCommandResult> handler)

@@ -912,6 +912,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         IsPostActionSelected = true;
         ActiveOptionFields.Clear();
         CombatTeamField = null;
+        PostAction.RefreshProfiles();
         MiddleMode = MiddlePanelMode.PostAction;
         OnPropertyChanged(nameof(IsSelectedTaskTemplateMissing));
         OnPropertyChanged(nameof(SelectedTaskTemplateMissingNotice));

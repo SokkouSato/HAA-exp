@@ -157,6 +157,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             scheduledTaskCommandRunner: scheduledTaskCommandRunner,
             exePathProvider: exePathProvider,
             retentionPolicy: _retentionPolicy);
+        Settings.Profiles.CollectionChanged += (_, _) => TaskQueue.PostAction.RefreshProfiles();
 
         _runner.PhaseChanged += OnRunnerPhaseChanged;
         _configStore.SaveFailed += OnConfigSaveFailed;
@@ -588,6 +589,62 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (!TaskQueue.IsRunning)
                 await TaskQueue.LinkStartOrStopAsync();
         });
+    }
+
+    public async Task<bool> SwitchAndRunProfileAsync(string targetProfileId, CancellationToken ct = default)
+    {
+        var normalizedId = targetProfileId?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(normalizedId))
+        {
+            _dispatcher.Invoke(() =>
+                TaskQueue.AppendLogOnUiThread(new HaaLogEntry(DateTime.Now, LogLevel.Warning, "HAA", "跳过切换配置：未指定目标配置方案。")));
+            return false;
+        }
+
+        Task? nextRunTask = null;
+        var switched = false;
+        _dispatcher.Invoke(() =>
+        {
+            var target = Settings.Profiles.FirstOrDefault(p =>
+                string.Equals(p.Id, normalizedId, StringComparison.OrdinalIgnoreCase));
+            if (target is null)
+            {
+                TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+                    DateTime.Now,
+                    LogLevel.Warning,
+                    "HAA",
+                    $"跳过切换配置：未找到目标配置方案（{normalizedId}）。"));
+                return;
+            }
+
+            if (ReferenceEquals(Settings.ActiveProfile, target) ||
+                string.Equals(Settings.ActiveProfile.Id, target.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+                    DateTime.Now,
+                    LogLevel.Warning,
+                    "HAA",
+                    $"跳过切换配置：目标配置与当前配置相同（{target.Name}）。"));
+                return;
+            }
+
+            TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+                DateTime.Now,
+                LogLevel.Info,
+                "HAA",
+                $"正在切换至配置「{target.Name}」并启动任务队列..."));
+            Settings.ActiveProfile = target;
+            switched = true;
+            if (!TaskQueue.IsRunning)
+                nextRunTask = TaskQueue.LinkStartOrStopAsync();
+        });
+
+        if (!switched)
+            return false;
+
+        if (nextRunTask is not null)
+            await nextRunTask.ConfigureAwait(false);
+        return true;
     }
 
     private void OnProfileSwitched(HaaProfile profile)
