@@ -34,5 +34,17 @@
                 ]
             }
         }
+    },
+    "Global.AutoCombat.FirstClearBonus": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "1st CLEAR",
+                    "CLEAR BONUS",
+                    "首次通關",
+                    "首通"
+                ]
+            }
+        }
     }
 }

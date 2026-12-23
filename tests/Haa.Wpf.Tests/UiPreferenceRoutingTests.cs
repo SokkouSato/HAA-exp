@@ -201,59 +201,75 @@ internal static class UiPreferenceRoutingTests
         {
             var calls = new List<(uint Message, string Tooltip)>();
             bool nextResult = true;
-            using var tray = new TrayIconService((msg, tip) =>
-            {
-                calls.Add((msg, tip));
-                return nextResult;
-            });
+            using var tray = new TrayIconService(
+                window: null,
+                onRestore: () => { },
+                isRunningProvider: () => false,
+                onToggleRun: () => { },
+                onExit: () => { },
+                notifyIconHandler: (uint msg, ref TrayIconService.NOTIFYICONDATA data) =>
+                {
+                    calls.Add((msg, data.szTip ?? ""));
+                    return nextResult;
+                },
+                taskbarCreatedMsg: 0xC100,
+                hwndOverride: (nint)1,
+                iconHandleProvider: () => (nint)1);
 
             // 1. First show -> NIM_ADD
-            tray.SetVisible(true, "HAA (Default)");
+            Assert.True(tray.SetVisible(true, "HAA (Default)"));
             Assert.True(tray.IsVisible);
             Assert.Equal(1, calls.Count);
-            Assert.Equal(TrayIconService.NimAdd, calls[0].Message);
+            Assert.Equal(TrayIconService.NIM_ADD, calls[0].Message);
             Assert.Equal("HAA (Default)", calls[0].Tooltip);
 
             // 2. Repeated show with identical tooltip (or whitespace-equivalent) -> skipped (0 NIM_MODIFY)
-            tray.SetVisible(true, "HAA (Default)");
-            tray.SetVisible(true, "  HAA (Default)  ");
+            Assert.True(tray.SetVisible(true, "HAA (Default)"));
+            Assert.True(tray.SetVisible(true, "  HAA (Default)  "));
             Assert.Equal(1, calls.Count);
 
             // 3. Tooltip changed -> NIM_MODIFY
-            tray.SetVisible(true, "HAA (Default) - v2.2.0");
+            Assert.True(tray.SetVisible(true, "HAA (Default) - v2.2.0"));
             Assert.Equal(2, calls.Count);
-            Assert.Equal(TrayIconService.NimModify, calls[1].Message);
+            Assert.Equal(TrayIconService.NIM_MODIFY, calls[1].Message);
             Assert.Equal("HAA (Default) - v2.2.0", calls[1].Tooltip);
 
             // 4. Same new tooltip again -> skipped
-            tray.SetVisible(true, "HAA (Default) - v2.2.0");
+            Assert.True(tray.SetVisible(true, "HAA (Default) - v2.2.0"));
             Assert.Equal(2, calls.Count);
 
-            // 5. Failed NIM_MODIFY does not overwrite cached tooltip, so retry invokes NIM_MODIFY again
+            // 5. Failed NIM_MODIFY clears native/cached state so retry re-adds via NIM_ADD
             nextResult = false;
-            tray.SetVisible(true, "HAA (Other)");
+            Assert.False(tray.SetVisible(true, "HAA (Other)"));
+            Assert.False(tray.IsVisible);
             Assert.Equal(3, calls.Count);
-            Assert.Equal(TrayIconService.NimModify, calls[2].Message);
+            Assert.Equal(TrayIconService.NIM_MODIFY, calls[2].Message);
 
             nextResult = true;
-            tray.SetVisible(true, "HAA (Other)");
+            Assert.True(tray.SetVisible(true, "HAA (Other)"));
+            Assert.True(tray.IsVisible);
             Assert.Equal(4, calls.Count);
-            Assert.Equal(TrayIconService.NimModify, calls[3].Message);
+            Assert.Equal(TrayIconService.NIM_ADD, calls[3].Message);
+            Assert.Equal("HAA (Other)", calls[3].Tooltip);
+
+            // Subsequent identical call after recovery -> skipped
+            Assert.True(tray.SetVisible(true, "HAA (Other)"));
+            Assert.Equal(4, calls.Count);
 
             // 6. Hide -> NIM_DELETE, repeated hide -> skipped
-            tray.SetVisible(false);
+            Assert.True(tray.SetVisible(false));
             Assert.False(tray.IsVisible);
             Assert.Equal(5, calls.Count);
-            Assert.Equal(TrayIconService.NimDelete, calls[4].Message);
+            Assert.Equal(TrayIconService.NIM_DELETE, calls[4].Message);
 
-            tray.SetVisible(false);
+            Assert.True(tray.SetVisible(false));
             Assert.Equal(5, calls.Count);
 
             // 7. Re-show with previous tooltip -> NIM_ADD (cache was cleared on delete)
-            tray.SetVisible(true, "HAA (Other)");
+            Assert.True(tray.SetVisible(true, "HAA (Other)"));
             Assert.True(tray.IsVisible);
             Assert.Equal(6, calls.Count);
-            Assert.Equal(TrayIconService.NimAdd, calls[5].Message);
+            Assert.Equal(TrayIconService.NIM_ADD, calls[5].Message);
         });
 
         runner.Add("UiPreferenceRouting.WallpaperSliderBenchmark_2000Logs_100Ticks", () =>
