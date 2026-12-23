@@ -7,6 +7,7 @@ import os
 import random
 import re
 import time
+from typing import Any
 from utils import logger, timeout_mgr, match_mgr, act_mgr, data_io, proj_path, info_share
 
 try:
@@ -693,11 +694,10 @@ class SelectSupport(CustomAction):
             return "atk" in low or bool(match_mgr.fuzzy_match(label, "ATK", 0.8))
         return False
 
-    def _read_info_view_mode(self, context: Context) -> int:
-        """读取右上角信息切换按钮状态：1 表示信息1（含 AR Lv），2 表示信息2（含 HP/ATK），0 表示未知。"""
-        img = self._cached_image(context)
+    def _detect_info_view_on_frame(self, context: Context, img) -> tuple[int, list[int] | None]:
+        """在已有帧上识别右上角信息切换按钮状态与坐标：1=信息1（含 AR Lv），2=信息2（含 HP/ATK），0=未知。"""
         if not self._is_real_image(img):
-            return 0
+            return 0, None
         res = context.run_recognition(
             "UtilsOCR",
             img,
@@ -706,41 +706,40 @@ class SelectSupport(CustomAction):
             },
         )
         items = (getattr(res, "all_results", None) or []) if res else []
-        text = " ".join(str(getattr(r, "text", "") or "") for r in items)
-        if "1" in text and "2" not in text:
-            return 1
-        if "2" in text and "1" not in text:
-            return 2
-        return 0
+        for it in items:
+            txt = str(getattr(it, "text", "") or "")
+            raw_box = getattr(it, "box", None)
+            btn_box = (
+                [int(raw_box[0]), int(raw_box[1]), int(raw_box[2]), int(raw_box[3])]
+                if (raw_box and len(raw_box) >= 4)
+                else None
+            )
+            if "1" in txt and "2" not in txt:
+                return 1, btn_box
+            if "2" in txt and "1" not in txt:
+                return 2, btn_box
+        return 0, None
 
     def _ensure_info_view(self, context: Context, target_mode: int) -> bool:
         """按需切换助战展示面板：target_mode=1（信息1: Level/Skill/S.A.Lv/AR Lv），target_mode=2（信息2: Level/Skill/S.A.Lv/HP/ATK）。"""
+        capture_state = bool(getattr(self, "_capture_info_view_state", False))
         img = self._capture_image(context)
         if not self._is_real_image(img):
+            if capture_state:
+                self._last_info_view_state = (0, img, None)
             return True
 
+        cur_mode = 0
+        btn_box: list[int] | None = None
+        clicked_without_verify = False
         for _ in range(2):
-            res = context.run_recognition(
-                "UtilsOCR",
-                img,
-                pipeline_override={
-                    "UtilsOCR": {"recognition": {"param": {"roi": [913, 94, 362, 65], "expected": [""]}}}
-                },
-            )
-            items = (getattr(res, "all_results", None) or []) if res else []
-            btn_box = None
-            cur_mode = 0
-            for it in items:
-                txt = str(getattr(it, "text", "") or "")
-                if "1" in txt and "2" not in txt:
-                    cur_mode = 1
-                    btn_box = getattr(it, "box", None)
-                    break
-                if "2" in txt and "1" not in txt:
-                    cur_mode = 2
-                    btn_box = getattr(it, "box", None)
-                    break
+            cur_mode, detected_box = self._detect_info_view_on_frame(context, img)
+            clicked_without_verify = False
+            if detected_box is not None:
+                btn_box = detected_box
             if cur_mode == target_mode:
+                if capture_state:
+                    self._last_info_view_state = (cur_mode, img, btn_box)
                 return True
             if btn_box and len(btn_box) >= 4:
                 cx = int(btn_box[0] + btn_box[2] // 2)
@@ -748,11 +747,85 @@ class SelectSupport(CustomAction):
                 self._post_click(context, cx, cy)
                 time.sleep(0.35)
                 img = self._capture_image(context)
+                clicked_without_verify = True
                 if not self._is_real_image(img):
+                    cur_mode = 0
+                    btn_box = None
+                    clicked_without_verify = False
                     break
             else:
                 break
+        if clicked_without_verify and self._is_real_image(img):
+            cur_mode, detected_box = self._detect_info_view_on_frame(context, img)
+            if detected_box is not None:
+                btn_box = detected_box
+        if capture_state:
+            self._last_info_view_state = (cur_mode, img, btn_box)
         return True
+
+    def _ensure_info_view_with_frame(
+        self,
+        context: Context,
+        target_mode: int,
+    ) -> tuple[int, Any, list[int] | None]:
+        """确保处于目标信息视图并返回 (verified_mode, captured_image, toggle_box)，兼容单测对 _ensure_info_view 的 mock。"""
+        self._last_info_view_state = None
+        self._capture_info_view_state = True
+        try:
+            ok = self._ensure_info_view(context, target_mode)
+            state = self._last_info_view_state
+        finally:
+            self._capture_info_view_state = False
+            self._last_info_view_state = None
+        if state is not None:
+            return state
+        img = self._capture_image(context)
+        return (target_mode if ok else 0), img, None
+
+    def _toggle_info_view_with_frame(
+        self,
+        context: Context,
+        target_mode: int,
+        toggle_box: list[int] | None,
+    ) -> tuple[int, Any, list[int] | None]:
+        """使用已缓存的切换按钮坐标切换至目标信息视图，并在新截帧上复核模式；失败或无坐标时回退完整校验。"""
+        if not toggle_box or len(toggle_box) < 4:
+            return self._ensure_info_view_with_frame(context, target_mode)
+
+        box = list(toggle_box[:4])
+        cur_mode = 0
+        img = None
+        for _ in range(2):
+            cx = int(box[0] + box[2] // 2)
+            cy = int(box[1] + box[3] // 2)
+            self._post_click(context, cx, cy)
+            time.sleep(0.35)
+            img = self._capture_image(context)
+            if not self._is_real_image(img):
+                return 0, img, box
+            cur_mode, detected_box = self._detect_info_view_on_frame(context, img)
+            if detected_box is not None:
+                box = detected_box
+            if cur_mode == target_mode:
+                return cur_mode, img, box
+            if cur_mode == 0 and detected_box is None:
+                return self._ensure_info_view_with_frame(context, target_mode)
+        return cur_mode, img, box
+
+    @staticmethod
+    def _merge_info1_onto_info2(cards: list[dict], info1_cards: list[dict]) -> None:
+        """按玩家身份或卡片纵向中心（±35px）将信息1的 AR_Lv 与战友状态合并到信息2卡片上。"""
+        for c2 in cards:
+            b2 = c2.get("_band") or [c2["box"][1] - 20, c2["box"][1] + 95]
+            p2 = (c2.get("_identity") or {}).get("player", "")
+            for c1 in info1_cards:
+                p1 = (c1.get("_identity") or {}).get("player", "")
+                b1 = c1.get("_band") or [0, 0]
+                if (p2 and p1 == p2) or abs((b1[0] + b1[1]) / 2 - (b2[0] + b2[1]) / 2) <= 35:
+                    c2["AR_Lv"] = c1.get("AR_Lv", 0)
+                    if c1.get("is_friend"):
+                        c2["is_friend"] = True
+                    break
 
     def _scan_info1_fields(
         self,
@@ -1339,10 +1412,13 @@ class SelectSupport(CustomAction):
         pages_scanned = 0
         active_tab = None
         scroll_depth = 0  # 游戏内切换属性页签时滚动条位置保持不变，因此跨页签追踪当前下滑深度
+        verified_mode = 0  # 跨页签、跨翻页追踪已验证的信息视图模式（1=信息1，2=信息2，0=未知）
+        toggle_box: list[int] | None = None
         referenced_fields = support_rules.extract_referenced_fields(rule)
         needs_full_ocr = bool(referenced_fields & {"Skill", "S.A.Lv", "is_friend"})
         needs_element = "element" in referenced_fields
         reloc_view = 2 if needs_info2 else 1
+        dual_view = bool(needs_info1 and needs_info2)
         seed_support_hint = {"SATK": 1} if needs_seed else ({"_require_ocr": True} if needs_full_ocr else None)
 
         for tab in tabs:
@@ -1356,7 +1432,7 @@ class SelectSupport(CustomAction):
 
             # 切换属性后若滚动条不在顶端，先回顶再从第 1 页完整扫描
             if scroll_depth > 0:
-                self._scroll_support_to_top(context, swipes_hint=scroll_depth, view_mode=reloc_view)
+                self._scroll_support_to_top(context, swipes_hint=scroll_depth, view_mode=verified_mode or reloc_view)
                 scroll_depth = 0
 
             last_fingerprint: list[str] = []
@@ -1366,58 +1442,174 @@ class SelectSupport(CustomAction):
                 if getattr(getattr(context, "tasker", None), "stopping", False) is True:
                     return False
 
-                # 按需切换信息面板
-                if needs_info2:
-                    self._ensure_info_view(context, 2)
-                elif needs_info1:
-                    self._ensure_info_view(context, 1)
+                if dual_view:
+                    current_image = self._capture_image(context)
+                    if not self._is_real_image(current_image):
+                        break
+                    if verified_mode not in (1, 2):
+                        det_mode, det_box = self._detect_info_view_on_frame(context, current_image)
+                        if det_box is not None:
+                            toggle_box = det_box
+                        if det_mode in (1, 2):
+                            verified_mode = det_mode
+                        else:
+                            verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 2)
+                            if det_box is not None:
+                                toggle_box = det_box
+                            if not self._is_real_image(current_image):
+                                break
 
-                current_image = self._capture_image(context)
-                if not self._is_real_image(current_image):
-                    break
+                    first_mode = verified_mode if verified_mode in (1, 2) else 2
+                    cards: list[dict] = []
+                    cur_fp: list[str] = []
+                    info1_cards: list[dict] = []
+                    recovered_page0 = False
 
-                if needs_info2:
-                    cards, cur_fp = self._scan_live_page_cards(
-                        context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
-                    )
-                    if page_idx == 0 and not cur_fp:
-                        self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
-                        current_image = self._capture_image(context)
-                        if not self._is_real_image(current_image):
+                    while True:
+                        if first_mode == 2:
+                            cards, cur_fp = self._scan_live_page_cards(
+                                context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
+                            )
+                            if page_idx == 0 and not cur_fp and not recovered_page0:
+                                recovered_page0 = True
+                                self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
+                                current_image = self._capture_image(context)
+                                if not self._is_real_image(current_image):
+                                    cards, cur_fp = [], []
+                                    break
+                                det_mode, det_box = self._detect_info_view_on_frame(context, current_image)
+                                if det_box is not None:
+                                    toggle_box = det_box
+                                if det_mode in (1, 2):
+                                    verified_mode = det_mode
+                                    first_mode = det_mode
+                                else:
+                                    verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 2)
+                                    if det_box is not None:
+                                        toggle_box = det_box
+                                    if not self._is_real_image(current_image):
+                                        cards, cur_fp = [], []
+                                        break
+                                    first_mode = verified_mode if verified_mode in (1, 2) else 2
+                                continue
+                            if cards:
+                                next_mode, info1_img, det_box = self._toggle_info_view_with_frame(
+                                    context, 1, toggle_box
+                                )
+                                if det_box is not None:
+                                    toggle_box = det_box
+                                verified_mode = next_mode
+                                if next_mode == 1 and self._is_real_image(info1_img):
+                                    info1_cards, _ = self._scan_info1_fields(
+                                        context, info1_img, tab, page_idx * 3, 0, require_ocr=False, read_level=False
+                                    )
+                                    self._merge_info1_onto_info2(cards, info1_cards)
                             break
+
+                        # first_mode == 1: 先扫描信息1暂存，再切一次到信息2扫描并合并
+                        info1_cards, info1_fp = self._scan_info1_fields(
+                            context, current_image, tab, page_idx * 3, 0, require_ocr=False, read_level=False
+                        )
+                        if page_idx == 0 and not info1_fp and not recovered_page0:
+                            recovered_page0 = True
+                            self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
+                            current_image = self._capture_image(context)
+                            if not self._is_real_image(current_image):
+                                cards, cur_fp = [], []
+                                break
+                            det_mode, det_box = self._detect_info_view_on_frame(context, current_image)
+                            if det_box is not None:
+                                toggle_box = det_box
+                            if det_mode in (1, 2):
+                                verified_mode = det_mode
+                                first_mode = det_mode
+                            else:
+                                verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 2)
+                                if det_box is not None:
+                                    toggle_box = det_box
+                                if not self._is_real_image(current_image):
+                                    cards, cur_fp = [], []
+                                    break
+                                first_mode = verified_mode if verified_mode in (1, 2) else 2
+                            continue
+
+                        if not info1_cards:
+                            cards, cur_fp = [], []
+                            break
+
+                        next_mode, info2_img, det_box = self._toggle_info_view_with_frame(
+                            context, 2, toggle_box
+                        )
+                        if det_box is not None:
+                            toggle_box = det_box
+                        verified_mode = next_mode
+                        if next_mode != 2 or not self._is_real_image(info2_img):
+                            cards, cur_fp = [], []
+                            break
+                        current_image = info2_img
                         cards, cur_fp = self._scan_live_page_cards(
                             context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
                         )
-                    # 同时需要信息1的 AR Lv 时，原页切换一次读取 AR_Lv 再合并
-                    if cards and needs_info1:
-                        self._ensure_info_view(context, 1)
-                        info1_img = self._capture_image(context)
-                        if self._is_real_image(info1_img):
-                            info1_cards, _ = self._scan_info1_fields(
-                                context, info1_img, tab, page_idx * 3, 0, require_ocr=False, read_level=False
-                            )
-                            for c2 in cards:
-                                b2 = c2.get("_band") or [c2["box"][1] - 20, c2["box"][1] + 95]
-                                p2 = (c2.get("_identity") or {}).get("player", "")
-                                for c1 in info1_cards:
-                                    p1 = (c1.get("_identity") or {}).get("player", "")
-                                    b1 = c1.get("_band") or [0, 0]
-                                    if (p2 and p1 == p2) or abs((b1[0] + b1[1]) / 2 - (b2[0] + b2[1]) / 2) <= 35:
-                                        c2["AR_Lv"] = c1.get("AR_Lv", 0)
-                                        if c1.get("is_friend"):
-                                            c2["is_friend"] = True
-                                        break
-                        self._ensure_info_view(context, 2)
+                        if cards:
+                            self._merge_info1_onto_info2(cards, info1_cards)
+                        break
+
+                    if not self._is_real_image(current_image):
+                        break
                 else:
-                    cards, cur_fp = self._scan_info1_fields(
-                        context,
-                        current_image,
-                        tab,
-                        page_idx * 3,
-                        len(all_candidates),
-                        require_ocr=needs_full_ocr,
-                        read_level=True,
-                    )
+                    target_view = 2 if needs_info2 else (1 if needs_info1 else 0)
+                    if target_view in (1, 2) and verified_mode != target_view:
+                        verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, target_view)
+                        if det_box is not None:
+                            toggle_box = det_box
+                    else:
+                        current_image = self._capture_image(context)
+                    if not self._is_real_image(current_image):
+                        break
+
+                    if needs_info2:
+                        cards, cur_fp = self._scan_live_page_cards(
+                            context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
+                        )
+                        if page_idx == 0 and not cur_fp:
+                            self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
+                            verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 2)
+                            if det_box is not None:
+                                toggle_box = det_box
+                            if not self._is_real_image(current_image):
+                                break
+                            cards, cur_fp = self._scan_live_page_cards(
+                                context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
+                            )
+                    else:
+                        cards, cur_fp = self._scan_info1_fields(
+                            context,
+                            current_image,
+                            tab,
+                            page_idx * 3,
+                            len(all_candidates),
+                            require_ocr=needs_full_ocr,
+                            read_level=True,
+                        )
+                        if page_idx == 0 and not cur_fp:
+                            self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
+                            if target_view == 1:
+                                verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 1)
+                                if det_box is not None:
+                                    toggle_box = det_box
+                            else:
+                                current_image = self._capture_image(context)
+                            if not self._is_real_image(current_image):
+                                break
+                            cards, cur_fp = self._scan_info1_fields(
+                                context,
+                                current_image,
+                                tab,
+                                page_idx * 3,
+                                len(all_candidates),
+                                require_ocr=needs_full_ocr,
+                                read_level=True,
+                            )
 
                 if not act_mgr.if_bottom(last_fingerprint, cur_fp):
                     break
@@ -1474,11 +1666,16 @@ class SelectSupport(CustomAction):
 
         if scroll_depth > 0 or winner_tab != active_tab:
             if scroll_depth > 0:
-                self._scroll_support_to_top(context, swipes_hint=scroll_depth, view_mode=reloc_view)
+                self._scroll_support_to_top(context, swipes_hint=scroll_depth, view_mode=verified_mode or reloc_view)
                 scroll_depth = 0
             for _ in range(winner_page):
                 self._swipe_support_list(context, down=True)
                 scroll_depth += 1
+
+            if verified_mode != reloc_view:
+                verified_mode, _, det_box = self._toggle_info_view_with_frame(context, reloc_view, toggle_box)
+                if det_box is not None:
+                    toggle_box = det_box
 
             # 重新定位目标卡片；未命中则在目标页附近逐页搜索，绝不沿用扫描时的过期坐标
             relocated = self._relocate_selected_box(context, view_mode=reloc_view)

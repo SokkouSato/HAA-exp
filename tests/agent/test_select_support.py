@@ -444,6 +444,379 @@ class SelectSupportTests(unittest.TestCase):
         m_i2b.assert_called_once()
         m_i1b.assert_not_called()
 
+    def _make_view_harness(self, *, initial_mode: int = 2, toggle_box=None, drop_toggles=None):
+        """Build a stateful mock context that simulates emulator screencaps, toggle clicks, and view OCR."""
+        import numpy as np
+
+        btn_box = list(toggle_box or [1060, 108, 120, 36])
+        drop_set = set(drop_toggles or ())
+        state = {
+            "mode": initial_mode,
+            "screencaps": 0,
+            "view_ocr": 0,
+            "toggle_clicks": 0,
+            "all_clicks": [],
+            "sleep_total": 0.0,
+            "frame_seq": 0,
+            "frames": {},
+        }
+
+        ctx = Mock()
+        ctx.tasker.stopping = False
+
+        def post_screencap():
+            state["screencaps"] += 1
+            state["frame_seq"] += 1
+            frame = np.full((720, 1280, 3), state["frame_seq"] % 255, dtype=np.uint8)
+            state["frames"][id(frame)] = (state["frame_seq"], state["mode"])
+            ctx.tasker.controller.cached_image = frame
+            return NS(wait=lambda: None)
+
+        def post_click(x, y):
+            state["all_clicks"].append((x, y))
+            bx, by, bw, bh = btn_box
+            if bx <= x <= bx + bw and by <= y <= by + bh:
+                state["toggle_clicks"] += 1
+                if state["toggle_clicks"] not in drop_set:
+                    state["mode"] = 1 if state["mode"] == 2 else 2
+            return NS(wait=lambda: None)
+
+        def run_recognition(name, img, pipeline_override=None):
+            roi = ((pipeline_override or {}).get("UtilsOCR") or {}).get("recognition", {}).get("param", {}).get("roi")
+            if name == "UtilsOCR" and roi == [913, 94, 362, 65]:
+                state["view_ocr"] += 1
+                _, frame_mode = state["frames"].get(id(img), (0, state["mode"]))
+                return NS(all_results=[NS(text=f"信息{frame_mode}", box=list(btn_box))])
+            return NS(all_results=[])
+
+        ctx.tasker.controller.post_screencap.side_effect = post_screencap
+        ctx.tasker.controller.post_click.side_effect = post_click
+        ctx.run_recognition.side_effect = run_recognition
+        return ctx, state
+
+    def test_v2_single_view_reuses_frame_and_skips_redundant_view_checks(self):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+
+        for label, search_level, max_pages, expected_tabs, expected_pages in [
+            ("1tab_4pages_mode2", "free", 4, 1, 4),
+            ("12tabs_11pages_mode2", 12, 11, 12, 132),
+        ]:
+            with self.subTest(case=label):
+                ctx, state = self._make_view_harness(initial_mode=2)
+                page_counter = {"n": 0}
+                scroll_view_modes = []
+                rule = sr.normalize_support_rule({
+                    "rule": {
+                        "search_level": search_level,
+                        "max_pages_per_tab": max_pages,
+                        "filters": [{"field": "ATK", "op": "gte", "value": 99999}],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                })
+
+                def fake_info2(_ctx, img, _hint, tab, poff, _gidx):
+                    page_counter["n"] += 1
+                    _, frame_mode = state["frames"][id(img)]
+                    self.assertEqual(frame_mode, 2)
+                    pid = f"{tab}_p{poff}_{page_counter['n']}"
+                    card = {
+                        "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8500, "AR_Lv": 0,
+                        "box": [730, 210, 220, 90], "_band": [190, 320],
+                        "_identity": {"player": pid, "HP": 9000, "ATK": 8500, "Level": 80},
+                    }
+                    return [card], [pid]
+
+                with (
+                    patch.object(self.action, "_click_support_tab", return_value=True),
+                    patch.object(self.action, "_swipe_support_list"),
+                    patch.object(
+                        self.action,
+                        "_scroll_support_to_top",
+                        side_effect=lambda _c, swipes_hint=3, view_mode=2: scroll_view_modes.append(view_mode),
+                    ),
+                    patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
+                    patch.object(self.module.time, "sleep", side_effect=lambda s: state.__setitem__("sleep_total", state["sleep_total"] + s)),
+                ):
+                    ok = self.action._run_v2_rule(ctx, rule, {})
+
+                self.assertFalse(ok)
+                self.assertEqual(page_counter["n"], expected_pages)
+                self.assertEqual(state["screencaps"], expected_pages)
+                self.assertEqual(state["view_ocr"], 1)
+                self.assertEqual(state["toggle_clicks"], 0)
+                self.assertAlmostEqual(state["sleep_total"], 0.0, places=5)
+                if expected_tabs > 1:
+                    self.assertEqual(scroll_view_modes, [2] * (expected_tabs - 1))
+
+    def test_v2_dual_view_alternates_scans_reuses_frames_and_merges_info1_to_info2(self):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+
+        for label, search_level, max_pages, start_mode, expected_pages in [
+            ("1tab_4pages_start_mode2", "free", 4, 2, 4),
+            ("1tab_4pages_start_mode1", "free", 4, 1, 4),
+            ("12tabs_11pages_start_mode2", 12, 11, 2, 132),
+        ]:
+            with self.subTest(case=label):
+                ctx, state = self._make_view_harness(initial_mode=start_mode)
+                scan_order = []
+                enrich_frame_modes = []
+                scroll_view_modes = []
+                captured_candidates = []
+
+                rule = sr.normalize_support_rule({
+                    "rule": {
+                        "search_level": search_level,
+                        "max_pages_per_tab": max_pages,
+                        "filters": [
+                            {"field": "ATK", "op": "gte", "value": 99999},
+                            {"field": "AR_Lv", "op": "gte", "value": 50},
+                        ],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                })
+
+                def fake_info2(_ctx, img, _hint, tab, poff, _gidx):
+                    _, frame_mode = state["frames"][id(img)]
+                    self.assertEqual(frame_mode, 2)
+                    scan_order.append(("info2", tab, poff))
+                    # Card 0 matches by player identity; Card 1 matches by _band vertical center (<=35px)
+                    c0 = {
+                        "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8500, "AR_Lv": 0,
+                        "box": [730, 210, 220, 90], "_band": [190, 320],
+                        "_identity": {"player": f"{tab}_{poff}_p0", "HP": 9000, "ATK": 8500, "Level": 80},
+                    }
+                    c1 = {
+                        "Level": 85, "Skill": 100, "S.A.Lv": 80, "HP": 9500, "ATK": 9200, "AR_Lv": 0,
+                        "box": [730, 410, 220, 90], "_band": [390, 520],
+                        "_identity": {"player": "", "HP": 9500, "ATK": 9200, "Level": 85},
+                    }
+                    return [c0, c1], [f"{tab}_{poff}_p0", f"{tab}_{poff}_p1"]
+
+                def fake_info1(_ctx, img, tab, poff, _gidx, **_kwargs):
+                    _, frame_mode = state["frames"][id(img)]
+                    self.assertEqual(frame_mode, 1)
+                    scan_order.append(("info1", tab, poff))
+                    i0 = {
+                        "Level": 0, "AR_Lv": 75, "is_friend": True,
+                        "_band": [195, 325],
+                        "_identity": {"player": f"{tab}_{poff}_p0"},
+                    }
+                    i1 = {
+                        "Level": 0, "AR_Lv": 90, "is_friend": False,
+                        "_band": [400, 530],
+                        "_identity": {"player": ""},
+                    }
+                    return [i0, i1], [f"I1_{tab}_{poff}_0", f"I1_{tab}_{poff}_1"]
+
+                def fake_enrich(_ctx, img, cards, *_args, **_kwargs):
+                    _, frame_mode = state["frames"][id(img)]
+                    enrich_frame_modes.append(frame_mode)
+                    captured_candidates.extend(cards)
+
+                with (
+                    patch.object(self.action, "_click_support_tab", return_value=True),
+                    patch.object(self.action, "_swipe_support_list"),
+                    patch.object(
+                        self.action,
+                        "_scroll_support_to_top",
+                        side_effect=lambda _c, swipes_hint=3, view_mode=2: scroll_view_modes.append(view_mode),
+                    ),
+                    patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
+                    patch.object(self.action, "_scan_info1_fields", side_effect=fake_info1),
+                    patch.object(self.action, "_enrich_cards_with_character_and_ar", side_effect=fake_enrich),
+                    patch.object(self.module.time, "sleep", side_effect=lambda s: state.__setitem__("sleep_total", state["sleep_total"] + s)),
+                ):
+                    ok = self.action._run_v2_rule(ctx, rule, {})
+
+                self.assertFalse(ok)
+                self.assertEqual(state["screencaps"], expected_pages * 2)
+                self.assertEqual(state["view_ocr"], expected_pages + 1)
+                self.assertEqual(state["toggle_clicks"], expected_pages)
+                self.assertAlmostEqual(state["sleep_total"], expected_pages * 0.35, places=5)
+                # Every page enriches with the info2 frame and merged AR_Lv / is_friend fields
+                self.assertEqual(enrich_frame_modes, [2] * expected_pages)
+                self.assertEqual(len(captured_candidates), expected_pages * 2)
+                for idx in range(0, len(captured_candidates), 2):
+                    self.assertEqual(captured_candidates[idx]["AR_Lv"], 75)
+                    self.assertTrue(captured_candidates[idx]["is_friend"])
+                    self.assertEqual(captured_candidates[idx + 1]["AR_Lv"], 90)
+                    self.assertFalse(captured_candidates[idx + 1]["is_friend"])
+                # Verify alternating order on the first 4 pages
+                if expected_pages == 4:
+                    views_only = [entry[0] for entry in scan_order]
+                    if start_mode == 2:
+                        self.assertEqual(views_only, ["info2", "info1", "info1", "info2", "info2", "info1", "info1", "info2"])
+                    else:
+                        self.assertEqual(views_only, ["info1", "info2", "info2", "info1", "info1", "info2", "info2", "info1"])
+
+    def test_v2_dual_view_retries_dropped_toggle_without_corrupting_cards(self):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+
+        # Drop toggle click #1 (page 0: mode 2 -> mode 1 fails once, then retry succeeds)
+        ctx, state = self._make_view_harness(initial_mode=2, drop_toggles={1})
+        rule = sr.normalize_support_rule({
+            "rule": {
+                "search_level": "free",
+                "max_pages_per_tab": 2,
+                "filters": [
+                    {"field": "ATK", "op": "gte", "value": 8000},
+                    {"field": "AR_Lv", "op": "gte", "value": 80},
+                ],
+                "sort": {"mode": "atk"},
+                "fallback": "fail",
+            }
+        })
+
+        def fake_info2(_ctx, img, _hint, _tab, poff, _gidx):
+            _, frame_mode = state["frames"][id(img)]
+            self.assertEqual(frame_mode, 2)
+            atk = 8500 if poff == 0 else 9500
+            return [{
+                "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": atk, "AR_Lv": 0,
+                "box": [730, 210, 220, 90], "_band": [190, 320],
+                "_identity": {"player": f"p{poff}", "HP": 9000, "ATK": atk, "Level": 80},
+            }], [f"p{poff}"]
+
+        def fake_info1(_ctx, img, _tab, poff, _gidx, **_kwargs):
+            _, frame_mode = state["frames"][id(img)]
+            self.assertEqual(frame_mode, 1)
+            return [{
+                "Level": 0, "AR_Lv": 88, "is_friend": True,
+                "_band": [192, 322], "_identity": {"player": f"p{poff}"},
+            }], [f"I1_p{poff}"]
+
+        with (
+            patch.object(self.action, "_click_support_tab", return_value=True),
+            patch.object(self.action, "_swipe_support_list"),
+            patch.object(self.action, "_scroll_support_to_top"),
+            patch.object(self.action, "_relocate_selected_box", return_value=[730, 210, 220, 90]),
+            patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
+            patch.object(self.action, "_scan_info1_fields", side_effect=fake_info1),
+            patch.object(self.action, "_identify_winner_card_if_needed"),
+            patch.object(self.module.time, "sleep", side_effect=lambda s: state.__setitem__("sleep_total", state["sleep_total"] + s)),
+        ):
+            ok = self.action._run_v2_rule(ctx, rule, {})
+
+        self.assertTrue(ok)
+        # Page 0: 1 dropped click + 1 retry click = 2 clicks; Page 1: 1 click -> total 3 toggle clicks
+        self.assertEqual(state["toggle_clicks"], 3)
+        self.assertEqual(self.action._best_identity["player"], "p3")
+
+    def test_v2_winner_relocation_aligns_view_when_last_page_ends_in_mode1(self):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+
+        # Start in mode 1, scan 2 pages:
+        # Page 0: info1 -> toggle -> info2 (ends in mode 2)
+        # Page 1: info2 -> toggle -> info1 (ends in mode 1!)
+        # Winner is on page 0 -> must scroll to top with view_mode=1, then align to mode 2 before relocate!
+        ctx, state = self._make_view_harness(initial_mode=1)
+        scroll_modes = []
+        reloc_observed = []
+
+        rule = sr.normalize_support_rule({
+            "rule": {
+                "search_level": "free",
+                "max_pages_per_tab": 2,
+                "filters": [
+                    {"field": "ATK", "op": "gte", "value": 8000},
+                    {"field": "AR_Lv", "op": "gte", "value": 50},
+                ],
+                "sort": {"mode": "atk"},
+                "fallback": "fail",
+            }
+        })
+
+        def fake_info2(_ctx, img, _hint, _tab, poff, _gidx):
+            _, frame_mode = state["frames"][id(img)]
+            self.assertEqual(frame_mode, 2)
+            atk = 9900 if poff == 0 else 8100
+            return [{
+                "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": atk, "AR_Lv": 0,
+                "box": [730, 210, 220, 90], "_band": [190, 320],
+                "_identity": {"player": f"p{poff}", "HP": 9000, "ATK": atk, "Level": 80},
+            }], [f"p{poff}"]
+
+        def fake_info1(_ctx, img, _tab, poff, _gidx, **_kwargs):
+            _, frame_mode = state["frames"][id(img)]
+            self.assertEqual(frame_mode, 1)
+            return [{
+                "Level": 0, "AR_Lv": 80, "is_friend": False,
+                "_band": [190, 320], "_identity": {"player": f"p{poff}"},
+            }], [f"I1_p{poff}"]
+
+        def fake_relocate(_ctx, view_mode=2):
+            reloc_observed.append((view_mode, state["mode"]))
+            return [730, 210, 220, 90]
+
+        with (
+            patch.object(self.action, "_click_support_tab", return_value=True),
+            patch.object(self.action, "_swipe_support_list"),
+            patch.object(
+                self.action,
+                "_scroll_support_to_top",
+                side_effect=lambda _c, swipes_hint=3, view_mode=2: scroll_modes.append((view_mode, state["mode"])),
+            ),
+            patch.object(self.action, "_relocate_selected_box", side_effect=fake_relocate),
+            patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
+            patch.object(self.action, "_scan_info1_fields", side_effect=fake_info1),
+            patch.object(self.action, "_identify_winner_card_if_needed"),
+            patch.object(self.module.time, "sleep"),
+        ):
+            ok = self.action._run_v2_rule(ctx, rule, {})
+
+        self.assertTrue(ok)
+        self.assertEqual(scroll_modes, [(1, 1)])
+        self.assertEqual(reloc_observed, [(2, 2)])
+        # 2 toggles during scanning + 1 toggle to align back to mode 2 for relocation
+        self.assertEqual(state["toggle_clicks"], 3)
+
+    def test_v2_page0_readiness_recovery_reverifies_view_mode(self):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+
+        ctx, state = self._make_view_harness(initial_mode=2)
+        scan_calls = {"n": 0}
+        rule = sr.normalize_support_rule({
+            "rule": {
+                "search_level": "free",
+                "max_pages_per_tab": 1,
+                "filters": [{"field": "ATK", "op": "gte", "value": 8000}],
+                "sort": {"mode": "atk"},
+                "fallback": "fail",
+            }
+        })
+
+        def fake_info2(_ctx, img, _hint, _tab, _poff, _gidx):
+            scan_calls["n"] += 1
+            if scan_calls["n"] == 1:
+                return [], []
+            return [{
+                "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8800, "AR_Lv": 0,
+                "box": [730, 210, 220, 90], "_band": [190, 320],
+                "_identity": {"player": "p0", "HP": 9000, "ATK": 8800, "Level": 80},
+            }], ["p0"]
+
+        with (
+            patch.object(self.action, "_click_support_tab", return_value=True),
+            patch.object(self.action, "_wait_support_ready") as m_wait,
+            patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
+            patch.object(self.action, "_identify_winner_card_if_needed"),
+            patch.object(self.module.time, "sleep"),
+        ):
+            ok = self.action._run_v2_rule(ctx, rule, {})
+
+        self.assertTrue(ok)
+        m_wait.assert_called_once()
+        self.assertEqual(scan_calls["n"], 2)
+        # Initial page-0 verification + post-readiness re-verification = 2 view OCR checks
+        self.assertEqual(state["view_ocr"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
