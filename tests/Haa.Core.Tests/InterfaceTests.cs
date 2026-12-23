@@ -708,5 +708,110 @@ public static class InterfaceTests
 
             Console.WriteLine($"    [Metric 3.3/NamespaceCycle] interfaceToConfigRefs={interfaceToConfig.Count} primitivesToCoreRefs={primitivesToCore.Count} optionValueNamespace={typeof(OptionValue).Namespace}");
         });
+
+        runner.Add("Interface.LoadLocalizationMap_EnforcesCanonicalPathContainment", () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"haa-i18n-containment-{Guid.NewGuid():N}");
+            var assets = Path.Combine(root, "assets");
+            var nestedDir = Path.Combine(assets, "i18n");
+            var outsideDir = Path.Combine(root, "outside_dir");
+            Directory.CreateDirectory(nestedDir);
+            Directory.CreateDirectory(outsideDir);
+
+            try
+            {
+                var outsideCanary = Path.Combine(root, "outside_canary.json");
+                File.WriteAllText(outsideCanary, """{"welcome_key": "CANARY_OUTSIDE_ASSETS_READ"}""");
+
+                var outsideDirCanary = Path.Combine(outsideDir, "canary.json");
+                File.WriteAllText(outsideDirCanary, """{"welcome_key": "CANARY_OUTSIDE_DIR_READ"}""");
+
+                var validLocale = Path.Combine(nestedDir, "zh_cn.json");
+                File.WriteAllText(validLocale, """{"welcome_key": "VALID_NESTED_LOCALE"}""");
+
+                var loader = new InterfaceLoader();
+
+                void WriteInterfaceJson(string relPath)
+                {
+                    var obj = new JsonObject
+                    {
+                        ["interface_version"] = 2,
+                        ["name"] = "HAA",
+                        ["welcome"] = "$welcome_key",
+                        ["languages"] = new JsonObject
+                        {
+                            ["zh_cn"] = relPath
+                        }
+                    };
+                    File.WriteAllText(Path.Combine(assets, "interface.json"), obj.ToJsonString());
+                }
+
+                // 1. Valid nested relative path succeeds
+                WriteInterfaceJson("i18n/zh_cn.json");
+                var validDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("VALID_NESTED_LOCALE", validDoc.Welcome);
+
+                // 2. Relative traversal ../outside_canary.json is blocked
+                WriteInterfaceJson("../outside_canary.json");
+                var relDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("$welcome_key", relDoc.Welcome);
+
+                // 3. Nested relative traversal i18n/../../outside_canary.json is blocked
+                WriteInterfaceJson("i18n/../../outside_canary.json");
+                var nestedRelDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("$welcome_key", nestedRelDoc.Welcome);
+
+                // 4. Absolute path to outside canary is blocked
+                WriteInterfaceJson(outsideCanary);
+                var absDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("$welcome_key", absDoc.Welcome);
+
+                // 5. Windows-style rooted/drive path is blocked on all platforms
+                WriteInterfaceJson(@"C:\outside_canary.json");
+                var winAbsDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                Assert.Equal("$welcome_key", winAbsDoc.Welcome);
+
+                // 6. Symlink escapes (file symlink and directory symlink) are blocked where supported
+                var fileLink = Path.Combine(assets, "link_outside.json");
+                var dirLink = Path.Combine(assets, "link_dir");
+                bool fileLinkCreated = false;
+                bool dirLinkCreated = false;
+                try
+                {
+                    File.CreateSymbolicLink(fileLink, outsideCanary);
+                    fileLinkCreated = true;
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+                {
+                }
+
+                if (fileLinkCreated)
+                {
+                    WriteInterfaceJson("link_outside.json");
+                    var fileLinkDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                    Assert.Equal("$welcome_key", fileLinkDoc.Welcome);
+                }
+
+                try
+                {
+                    Directory.CreateSymbolicLink(dirLink, outsideDir);
+                    dirLinkCreated = true;
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+                {
+                }
+
+                if (dirLinkCreated)
+                {
+                    WriteInterfaceJson("link_dir/canary.json");
+                    var dirLinkDoc = loader.Load(assets, "zh_cn", bypassCache: true);
+                    Assert.Equal("$welcome_key", dirLinkDoc.Welcome);
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        });
     }
 }
