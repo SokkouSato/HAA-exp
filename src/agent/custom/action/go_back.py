@@ -1,9 +1,20 @@
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
+from enum import Enum
 import json
 import time
 from utils import logger, timeout_mgr, ActionContext
+
+
+class GoBackState(Enum):
+    CAPTURE_AND_INSPECT = "capture_and_inspect"
+    WAIT_LOADING = "wait_loading"
+    RECONFIRM_AND_CLICK_BACK = "reconfirm_and_click_back"
+    DISMISS_MODAL = "dismiss_modal"
+    SETTLE_RECHECK = "settle_recheck"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
 
 
 @AgentServer.custom_action("GoBack")
@@ -14,10 +25,23 @@ class GoBack(CustomAction):
     # 与 global.json Global.HomePage 一致的底部高亮黄色「首页」图标区域（1280x720 基准）
     HOMEPAGE_ICON_ROI = (757, 604, 92, 83)
     HOMEPAGE_YELLOW_MIN_PIXELS = 100
+    MAX_BACK_CLICKS = 15
+    MAX_MODAL_DISMISS_ATTEMPTS = 4
+    MAX_SETTLE_RECHECKS = 2
     POST_CLICK_SETTLE_SECONDS = 0.6
     RECONFIRM_SETTLE_SECONDS = 0.25
     BLANK_TRANSITION_RECHECK_SECONDS = 0.35
     ANNOUNCEMENT_KEYWORDS = ("公告", "お知らせ", "notice", "news")
+    MODAL_RECOVERY_NODES = (
+        "Global.LoginReward.Ok",
+        "Global.LoginReward",
+        "Global.LoginReward.Header",
+        "Global.AnnouncementShutdown",
+        "Global.AnnouncementWebClose",
+        "Global.AnnouncementListCollapse",
+        "Global.NetworkError",
+        "Global.GoHomePage",
+    )
 
     @staticmethod
     def _is_real_image(image) -> bool:
@@ -126,6 +150,51 @@ class GoBack(CustomAction):
             },
         )
 
+    @staticmethod
+    def _is_recognition_hit(res) -> bool:
+        if res is None:
+            return False
+        hit = getattr(res, "hit", None)
+        if isinstance(hit, bool):
+            return hit
+        return getattr(res, "best_result", None) is not None
+
+    @staticmethod
+    def _extract_hit_box(res):
+        best = getattr(res, "best_result", None)
+        box = getattr(best, "box", None) if best is not None else None
+        if box is None:
+            box = getattr(res, "box", None)
+        return box if box is not None else [0, 0, 0, 0]
+
+    def _dismiss_known_modal(self, context: Context, image):
+        for node_name in self.MODAL_RECOVERY_NODES:
+            if getattr(getattr(context, "tasker", None), "stopping", False):
+                return None, False
+            rec = context.run_recognition(node_name, image)
+            if not self._is_recognition_hit(rec):
+                continue
+            if node_name == "Global.NetworkError":
+                close_res = context.run_recognition("Global.GetRidOfNetworkError", image)
+                if self._is_recognition_hit(close_res):
+                    action_res = context.run_action(
+                        "Global.GetRidOfNetworkError",
+                        self._extract_hit_box(close_res),
+                    )
+                    return node_name, bool(
+                        action_res is not None and getattr(action_res, "success", False)
+                    )
+                task_res = context.run_task("Global.GetRidOfNetworkError")
+                return node_name, bool(
+                    task_res is not None
+                    and getattr(getattr(task_res, "status", None), "succeeded", False)
+                )
+            action_res = context.run_action(node_name, self._extract_hit_box(rec))
+            return node_name, bool(
+                action_res is not None and getattr(action_res, "success", False)
+            )
+        return None, False
+
     def run(
         self,
         context: Context,
@@ -133,63 +202,109 @@ class GoBack(CustomAction):
     ) -> bool:
         try:
             param = self._parse_expected(argv.custom_action_param)
+            state = GoBackState.CAPTURE_AND_INSPECT
             clicks = 0
             probe_attempt = 0
             loading_logged = False
-            blank_rechecked = False
-            while clicks < 15:
-                if context.tasker.stopping or timeout_mgr.check_timeout(argv.node_name):
-                    return False
+            modal_attempts = 0
+            settle_rechecks = 0
+            current_image = None
+            real_img = False
+            pending_back_res = None
 
-                context.tasker.controller.post_screencap().wait()
-                current_image = context.tasker.controller.cached_image
-                real_img = self._is_real_image(current_image)
-
-                # 已到达主页时立即停止，绝不点击与返回按钮重叠的左上角「公告」横幅。
-                if real_img and self._is_homepage_frame(current_image):
-                    logger.success("返回主页成功")
-                    return True
-
-                # 实机画面优先检查 LOADING，避免在加载淡出期间误点残留的「返回」坐标。
-                if real_img:
-                    loading_res = self._recognize_loading(context, current_image)
-                    if getattr(loading_res, "best_result", None):
-                        if not loading_logged:
-                            logger.debug("页面加载中，等待完成...")
-                            loading_logged = True
-                        else:
-                            logger.debug("仍在加载，继续等待")
-                        if not ActionContext.sleep_probe(context, probe_attempt):
-                            return False
-                        probe_attempt += 1
-                        blank_rechecked = False
+            while state not in (GoBackState.SUCCEEDED, GoBackState.FAILED):
+                if state == GoBackState.CAPTURE_AND_INSPECT:
+                    if clicks >= self.MAX_BACK_CLICKS:
+                        logger.warning("尝试 15 次后仍未返回")
+                        state = GoBackState.FAILED
+                        continue
+                    if context.tasker.stopping or timeout_mgr.check_timeout(argv.node_name):
+                        state = GoBackState.FAILED
                         continue
 
-                back_res = self._recognize_back(context, current_image, param)
-                if self._is_valid_back_hit(back_res):
+                    context.tasker.controller.post_screencap().wait()
+                    current_image = context.tasker.controller.cached_image
+                    real_img = self._is_real_image(current_image)
+
+                    if real_img:
+                        # 已到达主页时立即停止，绝不点击与返回按钮重叠的左上角「公告」横幅。
+                        if self._is_homepage_frame(current_image):
+                            logger.success("返回主页成功")
+                            state = GoBackState.SUCCEEDED
+                            continue
+
+                        # 实机画面优先检查 LOADING，避免在加载淡出期间误点残留的「返回」坐标。
+                        loading_res = self._recognize_loading(context, current_image)
+                        if getattr(loading_res, "best_result", None):
+                            state = GoBackState.WAIT_LOADING
+                            continue
+
+                        back_res = self._recognize_back(context, current_image, param)
+                        if self._is_valid_back_hit(back_res):
+                            pending_back_res = back_res
+                            state = GoBackState.RECONFIRM_AND_CLICK_BACK
+                            continue
+
+                        if modal_attempts < self.MAX_MODAL_DISMISS_ATTEMPTS:
+                            state = GoBackState.DISMISS_MODAL
+                        else:
+                            state = GoBackState.SETTLE_RECHECK
+                        continue
+
+                    # 兼容非图像占位帧（单元测试场景）
+                    back_res = self._recognize_back(context, current_image, param)
+                    if self._is_valid_back_hit(back_res):
+                        pending_back_res = back_res
+                        state = GoBackState.RECONFIRM_AND_CLICK_BACK
+                        continue
+
+                    loading_res = self._recognize_loading(context, current_image)
+                    if getattr(loading_res, "best_result", None):
+                        state = GoBackState.WAIT_LOADING
+                        continue
+
+                    logger.success("返回主页成功")
+                    state = GoBackState.SUCCEEDED
+                    continue
+
+                if state == GoBackState.WAIT_LOADING:
+                    # 加载是高频轮询状态，不输出 INFO；跨多次返回/加载也不能刷屏。
+                    if not loading_logged:
+                        logger.debug("页面加载中，等待完成...")
+                        loading_logged = True
+                    else:
+                        logger.debug("仍在加载，继续等待")
+                    if not ActionContext.sleep_probe(context, probe_attempt):
+                        state = GoBackState.FAILED
+                        continue
+                    probe_attempt += 1
+                    settle_rechecks = 0
+                    state = GoBackState.CAPTURE_AND_INSPECT
+                    continue
+
+                if state == GoBackState.RECONFIRM_AND_CLICK_BACK:
+                    back_res = pending_back_res
+                    pending_back_res = None
                     # 实机点击前做短稳态复核（防 TOCTOU）：避免截到正在淡出回主页的残帧，
                     # 经 UtilsClick pre_wait_freezes 后把过期坐标直接点到主页左上角「公告」横幅上。
                     if real_img:
                         if not self._sleep_stoppable(context, self.RECONFIRM_SETTLE_SECONDS):
-                            return False
+                            state = GoBackState.FAILED
+                            continue
                         context.tasker.controller.post_screencap().wait()
                         confirm_image = context.tasker.controller.cached_image
                         if self._is_homepage_frame(confirm_image):
                             logger.success("返回主页成功")
-                            return True
+                            state = GoBackState.SUCCEEDED
+                            continue
                         confirm_loading = self._recognize_loading(context, confirm_image)
                         if getattr(confirm_loading, "best_result", None):
-                            if not loading_logged:
-                                logger.debug("页面加载中，等待完成...")
-                                loading_logged = True
-                            if not ActionContext.sleep_probe(context, probe_attempt):
-                                return False
-                            probe_attempt += 1
-                            blank_rechecked = False
+                            state = GoBackState.WAIT_LOADING
                             continue
                         confirm_back = self._recognize_back(context, confirm_image, param)
                         if not self._is_valid_back_hit(confirm_back):
-                            blank_rechecked = False
+                            settle_rechecks = 0
+                            state = GoBackState.CAPTURE_AND_INSPECT
                             continue
                         back_res = confirm_back
 
@@ -203,42 +318,48 @@ class GoBack(CustomAction):
                         },
                     )
                     if result is None or not result.success:
-                        return False
+                        state = GoBackState.FAILED
+                        continue
                     clicks += 1
                     probe_attempt = 0
                     loading_logged = False
-                    blank_rechecked = False
+                    settle_rechecks = 0
                     # 点击返回后等待页面过渡，防止 0ms 连点打到刚切出的主页左上角公告横幅。
                     if real_img and not self._sleep_stoppable(context, self.POST_CLICK_SETTLE_SECONDS):
-                        return False
-                    continue
-
-                if not real_img:
-                    loading_res = self._recognize_loading(context, current_image)
-                    if getattr(loading_res, "best_result", None):
-                        # 加载是高频轮询状态，不输出 INFO；跨多次返回/加载也不能刷屏。
-                        if not loading_logged:
-                            logger.debug("页面加载中，等待完成...")
-                            loading_logged = True
-                        else:
-                            logger.debug("仍在加载，继续等待")
-                        if not ActionContext.sleep_probe(context, probe_attempt):
-                            return False
-                        probe_attempt += 1
-                        # 下一轮重新截屏，同时检查返回和加载，不能复用加载前的返回结果。
+                        state = GoBackState.FAILED
                         continue
-
-                # 点击后若落入短暂黑屏/淡出过渡帧，短等一次再复核，避免过早返回或漏点父页返回。
-                if real_img and clicks > 0 and not blank_rechecked:
-                    blank_rechecked = True
-                    if not self._sleep_stoppable(context, self.BLANK_TRANSITION_RECHECK_SECONDS):
-                        return False
+                    state = GoBackState.CAPTURE_AND_INSPECT
                     continue
 
-                logger.success("返回主页成功")
-                return True
+                if state == GoBackState.DISMISS_MODAL:
+                    matched_node, dismissed = self._dismiss_known_modal(context, current_image)
+                    if matched_node is not None:
+                        modal_attempts += 1
+                        if dismissed:
+                            logger.debug(f"GoBack 已尝试关闭弹窗节点: {matched_node}")
+                            probe_attempt = 0
+                            loading_logged = False
+                            settle_rechecks = 0
+                            if not self._sleep_stoppable(context, self.POST_CLICK_SETTLE_SECONDS):
+                                state = GoBackState.FAILED
+                                continue
+                            state = GoBackState.CAPTURE_AND_INSPECT
+                            continue
+                    state = GoBackState.SETTLE_RECHECK
+                    continue
 
-            logger.warning("尝试 15 次后仍未返回")
-            return False
+                if state == GoBackState.SETTLE_RECHECK:
+                    if settle_rechecks < self.MAX_SETTLE_RECHECKS:
+                        settle_rechecks += 1
+                        if not self._sleep_stoppable(context, self.BLANK_TRANSITION_RECHECK_SECONDS):
+                            state = GoBackState.FAILED
+                            continue
+                        state = GoBackState.CAPTURE_AND_INSPECT
+                    else:
+                        logger.warning("未确认返回主页，停止 GoBack 并交由上层恢复")
+                        state = GoBackState.FAILED
+                    continue
+
+            return state == GoBackState.SUCCEEDED
         finally:
             timeout_mgr.stop_monitoring(argv.node_name)
