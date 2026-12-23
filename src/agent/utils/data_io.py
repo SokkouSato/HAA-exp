@@ -5,6 +5,7 @@ import tempfile
 import time
 import os
 import shutil
+
 try:
     from . import proj_path, logger
 except ImportError:
@@ -43,6 +44,7 @@ class IOUtils:
         if isinstance(data, dict) and data:
             _JSON_CACHE[key] = data
         return data if isinstance(data, dict) else {}
+
     @staticmethod
     def _atomic_write_json(file_path: str, data: dict) -> bool:
         target = Path(file_path)
@@ -203,7 +205,7 @@ class IOUtils:
                 logger.info(f"任务 {mission} 已标记为完成")
         IOUtils.write_app_state("weekly_missions", missions)
         return True
-    
+
     @staticmethod
     def find_target_files(root_path: Path, target_file: str) -> dict:
         """
@@ -231,7 +233,9 @@ class IOUtils:
 
         def _is_contained_file(candidate: Path, resolved_root: Path) -> bool:
             try:
-                return candidate.is_file() and candidate.resolve().is_relative_to(resolved_root)
+                return candidate.is_file() and candidate.resolve().is_relative_to(
+                    resolved_root
+                )
             except (OSError, ValueError):
                 return False
 
@@ -271,7 +275,9 @@ class IOUtils:
                 matched_file = files[0]
                 break
             if len(files) > 1:
-                logger.info(f"在 {r} 中找到 {len(files)} 个同名文件 {target_clean}，尝试精确路径匹配")
+                logger.info(
+                    f"在 {r} 中找到 {len(files)} 个同名文件 {target_clean}，尝试精确路径匹配"
+                )
                 for f in files:
                     if f.relative_to(r).as_posix().lower() == target_clean.lower():
                         matched_file = f

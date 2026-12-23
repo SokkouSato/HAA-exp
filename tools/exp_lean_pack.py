@@ -52,7 +52,9 @@ import haa_build  # noqa: E402
 
 DEFAULT_ASSETS_DIR = REPO_ROOT / "assets"
 _DEFAULT_V6_OCR_ENV = os.environ.get("HAA_V6_OCR_DIR", "").strip()
-DEFAULT_V6_OCR_DIR: Path | None = Path(_DEFAULT_V6_OCR_ENV) if _DEFAULT_V6_OCR_ENV else None
+DEFAULT_V6_OCR_DIR: Path | None = (
+    Path(_DEFAULT_V6_OCR_ENV) if _DEFAULT_V6_OCR_ENV else None
+)
 _DEFAULT_VENV_SITE_ENV = os.environ.get("HAA_VENV_SITE", "").strip()
 _REPO_VENV_SITE = REPO_ROOT / ".venv" / "Lib" / "site-packages"
 DEFAULT_VENV_SITE: Path | None = (
@@ -87,7 +89,9 @@ def _is_ignored_asset(rel_parts: tuple[str, ...], filename: str) -> bool:
     if any(p == "__pycache__" for p in rel_parts):
         return True
     low = filename.lower()
-    return low in (".gitignore", haa_build.RESOURCE_STATE_FILENAME) or low.endswith((".pyc", ".pyo"))
+    return low in (".gitignore", haa_build.RESOURCE_STATE_FILENAME) or low.endswith(
+        (".pyc", ".pyo")
+    )
 
 
 def _safe_rel_posix(rel: str) -> str:
@@ -117,7 +121,11 @@ def _is_anomaly_image(img_path: Path, rel_posix: str) -> tuple[bool, str | None]
 def _find_skin1_replacement(image_root: Path, bad_rel: str) -> str | None:
     """Given ``character/<name>/<elem>/default/...``, returns first valid ``skin1`` PNG."""
     parts = bad_rel.split("/")
-    if len(parts) < 5 or parts[0].lower() != "character" or parts[3].lower() != "default":
+    if (
+        len(parts) < 5
+        or parts[0].lower() != "character"
+        or parts[3].lower() != "default"
+    ):
         return None
     skin1_dir = image_root / parts[0] / parts[1] / parts[2] / "skin1"
     if not skin1_dir.is_dir():
@@ -158,8 +166,10 @@ def _rewrite_catalog_suffix_to_jpg(rel_path: str) -> str:
 def _bucket_for_asset_rel(rel_posix: str, catalog_display_rels: set[str]) -> str:
     """Assigns each staged ``assets/`` relative POSIX path to a reporting bucket."""
     if rel_posix.startswith("resource/base/image/character/"):
-        img_rel = rel_posix[len("resource/base/image/"):]
-        stem_png = img_rel[:-4] + ".png" if img_rel.lower().endswith(".jpg") else img_rel
+        img_rel = rel_posix[len("resource/base/image/") :]
+        stem_png = (
+            img_rel[:-4] + ".png" if img_rel.lower().endswith(".jpg") else img_rel
+        )
         if img_rel in catalog_display_rels or stem_png in catalog_display_rels:
             return "base/image/character (catalog)"
         return "base/image/character (other skins)"
@@ -204,7 +214,9 @@ def stage_baseline_assets(src_assets: Path, dst_assets: Path) -> None:
             shutil.copytree(
                 src_sub,
                 dst_assets / sub,
-                ignore=shutil.ignore_patterns(".gitignore", "__pycache__", "*.pyc", "*.pyo"),
+                ignore=shutil.ignore_patterns(
+                    ".gitignore", "__pycache__", "*.pyc", "*.pyo"
+                ),
                 dirs_exist_ok=True,
             )
 
@@ -239,7 +251,9 @@ def _measure_assets_zip(
     total_files = 0
     total_unpacked = 0
 
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    with zipfile.ZipFile(
+        zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf:
         for f in sorted(staged_assets.rglob("*")):
             if not f.is_file():
                 continue
@@ -284,13 +298,17 @@ def _measure_assets_zip(
         "zip_bytes": archive_bytes,
         "zip_mib": _mib(archive_bytes),
         "zip_entries_compressed_bytes": sum(
-            v["zip_bytes"] for k, v in buckets.items() if k != "ocr/tiny_weights (optional)"
+            v["zip_bytes"]
+            for k, v in buckets.items()
+            if k != "ocr/tiny_weights (optional)"
         ),
         "buckets": ordered_buckets,
     }
 
 
-def validate_staged_catalog(staged_assets: Path, *, require_min_dim: int = MIN_ICON_DIM) -> dict[str, Any]:
+def validate_staged_catalog(
+    staged_assets: Path, *, require_min_dim: int = MIN_ICON_DIM
+) -> dict[str, Any]:
     """Validates every reference in staged ``catalog_icons.json`` exists & decodes cleanly."""
     cat_path = staged_assets / "index" / "catalog_icons.json"
     img_root = staged_assets / "resource" / "base" / "image"
@@ -320,7 +338,9 @@ def validate_staged_catalog(staged_assets: Path, *, require_min_dim: int = MIN_I
             with Image.open(full) as im:
                 im.load()
                 w, h = im.size
-            if section in ("characters", "ar") and (w < require_min_dim or h < require_min_dim):
+            if section in ("characters", "ar") and (
+                w < require_min_dim or h < require_min_dim
+            ):
                 too_small.append(f"{section}:{key}:{safe_rel} ({w}x{h})")
         except Exception as exc:
             corrupt.append(f"{section}:{key}:{safe_rel} ({exc})")
@@ -372,7 +392,9 @@ def apply_lean_pipeline(
 ) -> dict[str, Any]:
     """Stages a lean copy of ``src_assets`` into ``dst_assets`` applying Hammers A, B, C."""
     if strategy not in STRATEGIES:
-        raise ValueError(f"Unsupported strategy: {strategy!r} (expected one of {STRATEGIES})")
+        raise ValueError(
+            f"Unsupported strategy: {strategy!r} (expected one of {STRATEGIES})"
+        )
 
     stage_baseline_assets(src_assets, dst_assets)
     img_root = dst_assets / "resource" / "base" / "image"
@@ -391,9 +413,13 @@ def apply_lean_pipeline(
         if is_bad:
             repl = _find_skin1_replacement(img_root, rel)
             if repl is None:
-                raise RuntimeError(f"Catalog entry {key} points to anomaly {rel} ({reason}) with no skin1 fallback")
+                raise RuntimeError(
+                    f"Catalog entry {key} points to anomaly {rel} ({reason}) with no skin1 fallback"
+                )
             cat["characters"][key] = repl
-            replacements.append({"key": key, "from": rel, "to": repl, "reason": str(reason)})
+            replacements.append(
+                {"key": key, "from": rel, "to": repl, "reason": str(reason)}
+            )
 
     catalog_char_rels = {v for v in cat.get("characters", {}).values() if v}
     catalog_ar_rels = {v for v in cat.get("ar", {}).values() if v}
@@ -416,7 +442,10 @@ def apply_lean_pipeline(
                 excluded_anomalies.append({"path": rel_posix, "reason": str(reason)})
                 p.unlink()
                 continue
-            if strategy == "npz-indexed-skins" and rel_posix not in catalog_display_rels:
+            if (
+                strategy == "npz-indexed-skins"
+                and rel_posix not in catalog_display_rels
+            ):
                 p.unlink()
                 pruned_non_catalog_skins += 1
                 continue
@@ -455,12 +484,21 @@ def apply_lean_pipeline(
             png_bytes_total += b
             jpg_bytes_total += a
 
-    rewritten_chars = {k: _rewrite_catalog_suffix_to_jpg(v) for k, v in cat.get("characters", {}).items()}
-    rewritten_ar = {k: _rewrite_catalog_suffix_to_jpg(v) for k, v in cat.get("ar", {}).items()}
+    rewritten_chars = {
+        k: _rewrite_catalog_suffix_to_jpg(v)
+        for k, v in cat.get("characters", {}).items()
+    }
+    rewritten_ar = {
+        k: _rewrite_catalog_suffix_to_jpg(v) for k, v in cat.get("ar", {}).items()
+    }
     cat["characters"] = rewritten_chars
     cat["ar"] = rewritten_ar
     tmp_cat = cat_path.with_suffix(".json.tmp")
-    tmp_cat.write_text(json.dumps(cat, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    tmp_cat.write_text(
+        json.dumps(cat, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     os.replace(tmp_cat, cat_path)
 
     # --- Hammer C: Consolidate 4-server OCR to single base v6 Small OCR (3 required files only) ---
@@ -468,10 +506,14 @@ def apply_lean_pipeline(
     if v6_ocr_dir is not None:
         if not v6_ocr_dir.is_dir():
             raise FileNotFoundError(f"v6 Small OCR directory not found: {v6_ocr_dir}")
-        required_ocr_files = getattr(haa_build, "OCR_REQUIRED_FILES", ("det.onnx", "rec.onnx", "keys.txt"))
+        required_ocr_files = getattr(
+            haa_build, "OCR_REQUIRED_FILES", ("det.onnx", "rec.onnx", "keys.txt")
+        )
         missing_ocr = [f for f in required_ocr_files if not (v6_ocr_dir / f).is_file()]
         if missing_ocr:
-            raise FileNotFoundError(f"v6 Small OCR directory {v6_ocr_dir} missing required file(s): {missing_ocr}")
+            raise FileNotFoundError(
+                f"v6 Small OCR directory {v6_ocr_dir} missing required file(s): {missing_ocr}"
+            )
         base_ocr = dst_assets / "resource" / "base" / "model" / "ocr"
         if base_ocr.exists():
             shutil.rmtree(base_ocr)
@@ -500,7 +542,9 @@ def apply_lean_pipeline(
     # --- Validation gate ---
     validation = validate_staged_catalog(dst_assets)
     if not validation["ok"]:
-        raise RuntimeError(f"Lean catalog validation failed for strategy={strategy}: {validation}")
+        raise RuntimeError(
+            f"Lean catalog validation failed for strategy={strategy}: {validation}"
+        )
 
     return {
         "strategy": strategy,
@@ -521,7 +565,9 @@ def apply_lean_pipeline(
 def _measure_files_zip(files: list[Path], base: Path | None) -> dict[str, Any]:
     raw = sum(p.stat().st_size for p in files)
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    with zipfile.ZipFile(
+        buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf:
         for p in sorted(files):
             arc = p.relative_to(base).as_posix() if base else p.name
             zf.write(p, arc)
@@ -550,14 +596,18 @@ def measure_non_asset_runtime(
             maa_dlls = sorted(
                 p
                 for p in maa_bin.iterdir()
-                if p.is_file() and p.suffix.lower() == ".dll" and p.name.lower() not in haa_build.EXCLUDED_MAA_DLLS
+                if p.is_file()
+                and p.suffix.lower() == ".dll"
+                and p.name.lower() not in haa_build.EXCLUDED_MAA_DLLS
             )
             components["maa_native_dlls"] = _measure_files_zip(maa_dlls, maa_bin)
 
         agent_bin = venv_site / "MaaAgentBinary"
         if agent_bin.is_dir():
             ab_files = sorted(
-                p for p in agent_bin.rglob("*") if p.is_file() and "minicap" not in p.relative_to(agent_bin).parts
+                p
+                for p in agent_bin.rglob("*")
+                if p.is_file() and "minicap" not in p.relative_to(agent_bin).parts
             )
             components["maa_agent_binary"] = _measure_files_zip(ab_files, agent_bin)
 
@@ -576,7 +626,9 @@ def measure_non_asset_runtime(
     if measure_python and venv_site is not None and venv_site.is_dir():
         with tempfile.TemporaryDirectory(prefix="haa_exp_py_") as td:
             py_dir = Path(td) / "python"
-            haa_build.assemble_embeddable_python(py_dir, Path(sys.base_prefix), venv_site)
+            haa_build.assemble_embeddable_python(
+                py_dir, Path(sys.base_prefix), venv_site
+            )
             py_files = sorted(p for p in py_dir.rglob("*") if p.is_file())
             components["embeddable_python"] = _measure_files_zip(py_files, py_dir)
     else:
@@ -590,8 +642,12 @@ def measure_non_asset_runtime(
         }
 
     non_dotnet_zip_mib = round(sum(c["zip_mib"] for c in components.values()), 2)
-    non_dotnet_unpacked_mib = round(sum(c["unpacked_mib"] for c in components.values()), 2)
-    dotnet_sc_zip_mib = round(max(0.0, BASELINE_NON_ASSET_COMPRESSED_MIB - non_dotnet_zip_mib), 2)
+    non_dotnet_unpacked_mib = round(
+        sum(c["unpacked_mib"] for c in components.values()), 2
+    )
+    dotnet_sc_zip_mib = round(
+        max(0.0, BASELINE_NON_ASSET_COMPRESSED_MIB - non_dotnet_zip_mib), 2
+    )
 
     return {
         "measured_components": components,
@@ -680,7 +736,9 @@ def _build_projections(
     tiny_mib = _mib(tiny_weight_bytes) if tiny_weight_bytes > 0 else 0.0
 
     def combo(dotnet: dict[str, Any]) -> dict[str, float]:
-        base_raw = round(assets_unpacked_mib + non_dotnet_raw + dotnet["unpacked_mib"], 2)
+        base_raw = round(
+            assets_unpacked_mib + non_dotnet_raw + dotnet["unpacked_mib"], 2
+        )
         base_zip = round(assets_zip_mib + non_dotnet_zip + dotnet["zip_mib"], 2)
         out = {"unpacked_mib": base_raw, "zip_mib": base_zip}
         if tiny_mib > 0:
@@ -710,10 +768,12 @@ def run_experiment(
         raise FileNotFoundError(f"Assets directory not found: {assets_dir}")
     resolved_ocr = Path(v6_ocr_dir).resolve() if v6_ocr_dir is not None else None
 
-    cat_src = json.loads((assets_dir / "index" / "catalog_icons.json").read_text(encoding="utf-8"))
-    base_catalog_display_rels = {v for v in cat_src.get("characters", {}).values() if v} | {
-        v for v in cat_src.get("ar", {}).values() if v
-    }
+    cat_src = json.loads(
+        (assets_dir / "index" / "catalog_icons.json").read_text(encoding="utf-8")
+    )
+    base_catalog_display_rels = {
+        v for v in cat_src.get("characters", {}).values() if v
+    } | {v for v in cat_src.get("ar", {}).values() if v}
 
     runtime_info = measure_non_asset_runtime(
         repo_root=assets_dir.parent,
@@ -758,14 +818,21 @@ def run_experiment(
                 tiny_weight_bytes=tiny_weight_bytes,
             )
             # Replace set before JSON serialization
-            meta_json = {k: v for k, v in meta.items() if k != "catalog_display_png_rels"}
+            meta_json = {
+                k: v for k, v in meta.items() if k != "catalog_display_png_rels"
+            }
             stats["meta"] = meta_json
             stats["delta_vs_baseline"] = {
                 "files": stats["files"] - baseline_stats["files"],
-                "unpacked_mib": round(stats["unpacked_mib"] - baseline_stats["unpacked_mib"], 2),
+                "unpacked_mib": round(
+                    stats["unpacked_mib"] - baseline_stats["unpacked_mib"], 2
+                ),
                 "zip_mib": round(stats["zip_mib"] - baseline_stats["zip_mib"], 2),
                 "zip_pct": round(
-                    (stats["zip_mib"] - baseline_stats["zip_mib"]) / baseline_stats["zip_mib"] * 100, 1
+                    (stats["zip_mib"] - baseline_stats["zip_mib"])
+                    / baseline_stats["zip_mib"]
+                    * 100,
+                    1,
                 )
                 if baseline_stats["zip_mib"] > 0
                 else 0.0,
@@ -787,12 +854,17 @@ def run_experiment(
             strategy_results[strat] = stats
 
     skin_delta: dict[str, Any] | None = None
-    if "keep-all-skins-jpg" in strategy_results and "npz-indexed-skins" in strategy_results:
+    if (
+        "keep-all-skins-jpg" in strategy_results
+        and "npz-indexed-skins" in strategy_results
+    ):
         k_all = strategy_results["keep-all-skins-jpg"]
         k_idx = strategy_results["npz-indexed-skins"]
         skin_delta = {
             "extra_files_kept": k_all["files"] - k_idx["files"],
-            "extra_unpacked_mib": round(k_all["unpacked_mib"] - k_idx["unpacked_mib"], 2),
+            "extra_unpacked_mib": round(
+                k_all["unpacked_mib"] - k_idx["unpacked_mib"], 2
+            ),
             "extra_zip_mib": round(k_all["zip_mib"] - k_idx["zip_mib"], 2),
         }
 
@@ -821,10 +893,16 @@ def render_markdown_report(result: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"- 源资源目录: `{result['assets_dir']}`")
     lines.append(f"- v6 Small OCR 目录: `{result['v6_ocr_dir']}`")
-    lines.append(f"- JPEG 质量: `Q{result['jpeg_quality']}`（仅转换 `character/` 与 `ar/`；88 张 UI/管线模板保持无损 PNG）")
-    lines.append("- 运行环境: 全程 `tempfile.TemporaryDirectory()` 实测 DEFLATE-9 ZIP，退出即清理，零 `dist/` 残留，零本地 `.NET` 编译。")
+    lines.append(
+        f"- JPEG 质量: `Q{result['jpeg_quality']}`（仅转换 `character/` 与 `ar/`；88 张 UI/管线模板保持无损 PNG）"
+    )
+    lines.append(
+        "- 运行环境: 全程 `tempfile.TemporaryDirectory()` 实测 DEFLATE-9 ZIP，退出即清理，零 `dist/` 残留，零本地 `.NET` 编译。"
+    )
     if result.get("tiny_weight_bytes", 0) > 0:
-        lines.append(f"- 附加可选 Tiny OCR FP16 权重: `{result['tiny_weight_bytes']:,}` B (`{result['tiny_weight_mib']:.2f}` MiB)")
+        lines.append(
+            f"- 附加可选 Tiny OCR FP16 权重: `{result['tiny_weight_bytes']:,}` B (`{result['tiny_weight_mib']:.2f}` MiB)"
+        )
     lines.append("")
 
     # 1. Headline summary
@@ -860,7 +938,9 @@ def render_markdown_report(result: dict[str, Any]) -> str:
     lines.append("## 2. 逐桶实测明细（文件数 / 解压 MiB / 桶内 ZIP MiB）")
     lines.append("")
     all_bucket_keys = sorted(
-        set(base["buckets"].keys()).union(*(s["buckets"].keys() for s in strats.values()))
+        set(base["buckets"].keys()).union(
+            *(s["buckets"].keys() for s in strats.values())
+        )
     )
     header = "| 桶 | Baseline (数 / 解压 / ZIP) |"
     sep = "|---|---:|"
@@ -891,7 +971,9 @@ def render_markdown_report(result: dict[str, Any]) -> str:
     lines.append("| 组件 | 文件数 | 解压 MiB | ZIP MiB |")
     lines.append("|---|---:|---:|---:|")
     for ck, cv in rt["measured_components"].items():
-        lines.append(f"| `{ck}` | {cv['files']:,} | {cv['unpacked_mib']:.2f} | {cv['zip_mib']:.2f} |")
+        lines.append(
+            f"| `{ck}` | {cv['files']:,} | {cv['unpacked_mib']:.2f} | {cv['zip_mib']:.2f} |"
+        )
     lines.append(
         f"| **非 .NET 小计** | — | **{rt['non_dotnet_subtotal_unpacked_mib']:.2f}** | **{rt['non_dotnet_subtotal_zip_mib']:.2f}** |"
     )
@@ -906,7 +988,9 @@ def render_markdown_report(result: dict[str, Any]) -> str:
     lines.append("")
     lines.append("### 完整安装包 `HAA-win-x64.zip` 推演总账")
     lines.append("")
-    lines.append("| 方案 | 自包含 解压 MiB | 自包含 ZIP MiB | FD 模式 解压 MiB | FD 模式 ZIP MiB |")
+    lines.append(
+        "| 方案 | 自包含 解压 MiB | 自包含 ZIP MiB | FD 模式 解压 MiB | FD 模式 ZIP MiB |"
+    )
     lines.append("|---|---:|---:|---:|---:|")
     bp = base["projections"]
     lines.append(
@@ -930,10 +1014,16 @@ def render_markdown_report(result: dict[str, Any]) -> str:
             f"- 转换 PNG → JPEG Q{meta['jpeg_quality']}: **{meta['converted_to_jpeg_count']:,}** 张 "
             f"(`{_mib(meta['converted_png_bytes']):.2f}` MiB → `{_mib(meta['converted_jpg_bytes']):.2f}` MiB)"
         )
-        lines.append(f"- 剔除异常图: **{len(meta['excluded_anomalies'])}** 张（含 36×25 残图 + 8 张编号后 `evil` 透明眼睛差分图）")
-        lines.append(f"- 剔除非目录皮肤 PNG: **{meta['pruned_non_catalog_skins']:,}** 张")
+        lines.append(
+            f"- 剔除异常图: **{len(meta['excluded_anomalies'])}** 张（含 36×25 残图 + 8 张编号后 `evil` 透明眼睛差分图）"
+        )
+        lines.append(
+            f"- 剔除非目录皮肤 PNG: **{meta['pruned_non_catalog_skins']:,}** 张"
+        )
         for rep in meta["replacements"]:
-            lines.append(f"- `catalog_icons.json` 异常替换: `{rep['key']}`: `{rep['from']}` → `{rep['to']}` ({rep['reason']})")
+            lines.append(
+                f"- `catalog_icons.json` 异常替换: `{rep['key']}`: `{rep['from']}` → `{rep['to']}` ({rep['reason']})"
+            )
         ocr = meta["ocr"]
         lines.append(
             f"- OCR 收口: applied=`{ocr['applied']}`, files=`{ocr.get('files', [])}`, cleared=`{ocr.get('cleared_servers', [])}`"
@@ -948,7 +1038,9 @@ def render_markdown_report(result: dict[str, Any]) -> str:
     # 5. Codebase audit for non-default skins / .png assumptions
     lines.append("## 5. 非默认皮肤文件 / `.png` 硬编码调用点审计")
     lines.append("")
-    lines.append("| 位置 | 现状行为 | `keep-all-skins-jpg` 影响 | `npz-indexed-skins` 影响 |")
+    lines.append(
+        "| 位置 | 现状行为 | `keep-all-skins-jpg` 影响 | `npz-indexed-skins` 影响 |"
+    )
     lines.append("|---|---|---|---|")
     for item in result["code_audit"]:
         lines.append(
@@ -959,29 +1051,70 @@ def render_markdown_report(result: dict[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Experimental lean packer & size bill simulator (zero disk residue).")
-    parser.add_argument("--assets", type=Path, default=DEFAULT_ASSETS_DIR, help="Source assets/ directory")
+    parser = argparse.ArgumentParser(
+        description="Experimental lean packer & size bill simulator (zero disk residue)."
+    )
+    parser.add_argument(
+        "--assets",
+        type=Path,
+        default=DEFAULT_ASSETS_DIR,
+        help="Source assets/ directory",
+    )
     parser.add_argument(
         "--v6-ocr-dir",
         type=Path,
         default=DEFAULT_V6_OCR_DIR,
         help="Path to v6 Small OCR model directory (or set HAA_V6_OCR_DIR)",
     )
-    parser.add_argument("--no-v6-ocr", action="store_true", help="Skip Hammer C (OCR swap)")
-    parser.add_argument("--tiny-weight-bytes", type=int, default=0, help="Optional FP16 tiny OCR weight bytes")
-    parser.add_argument("--jpeg-quality", type=int, default=85, help="JPEG quality for UI/character/AR images")
+    parser.add_argument(
+        "--no-v6-ocr", action="store_true", help="Skip Hammer C (OCR swap)"
+    )
+    parser.add_argument(
+        "--tiny-weight-bytes",
+        type=int,
+        default=0,
+        help="Optional FP16 tiny OCR weight bytes",
+    )
+    parser.add_argument(
+        "--jpeg-quality",
+        type=int,
+        default=85,
+        help="JPEG quality for UI/character/AR images",
+    )
     parser.add_argument(
         "--strategy",
         choices=("both", *STRATEGIES),
         default="both",
         help="Skin retention strategy to simulate",
     )
-    parser.add_argument("--workers", type=int, default=8, help="Thread workers for PNG->JPEG conversion")
-    parser.add_argument("--skip-python-measure", action="store_true", help="Reuse cached embeddable Python measurement")
-    parser.add_argument("--report", action="store_true", help="Print Markdown volume bill report to stdout")
-    parser.add_argument("--format", choices=("markdown", "json", "both"), default="markdown")
-    parser.add_argument("--output-json", type=Path, default=None, help="Optional path to write JSON report")
-    parser.add_argument("--output-md", type=Path, default=None, help="Optional path to write Markdown report")
+    parser.add_argument(
+        "--workers", type=int, default=8, help="Thread workers for PNG->JPEG conversion"
+    )
+    parser.add_argument(
+        "--skip-python-measure",
+        action="store_true",
+        help="Reuse cached embeddable Python measurement",
+    )
+    parser.add_argument(
+        "--report",
+        action="store_true",
+        help="Print Markdown volume bill report to stdout",
+    )
+    parser.add_argument(
+        "--format", choices=("markdown", "json", "both"), default="markdown"
+    )
+    parser.add_argument(
+        "--output-json",
+        type=Path,
+        default=None,
+        help="Optional path to write JSON report",
+    )
+    parser.add_argument(
+        "--output-md",
+        type=Path,
+        default=None,
+        help="Optional path to write Markdown report",
+    )
     args = parser.parse_args(argv)
 
     strats = STRATEGIES if args.strategy == "both" else (args.strategy,)
@@ -998,7 +1131,9 @@ def main(argv: list[str] | None = None) -> int:
     md = render_markdown_report(result)
     if args.output_json:
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        args.output_json.write_text(
+            json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
     if args.output_md:
         args.output_md.parent.mkdir(parents=True, exist_ok=True)
         args.output_md.write_text(md + "\n", encoding="utf-8")

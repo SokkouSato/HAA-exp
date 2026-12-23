@@ -16,11 +16,19 @@ from test_activity_entry import ROOT, ScreenController
 
 def action_calls(path, entry):
     tree = ast.parse(path.read_text(encoding="utf-8-sig"))
-    return sorted((node for node in ast.walk(tree)
-                   if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                   and node.func.attr == "run_action" and node.args
-                   and isinstance(node.args[0], ast.Constant) and node.args[0].value == entry),
-                  key=lambda node: node.lineno)
+    return sorted(
+        (
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "run_action"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == entry
+        ),
+        key=lambda node: node.lineno,
+    )
 
 
 class WaitController(ScreenController):
@@ -53,13 +61,17 @@ class WaitController(ScreenController):
 
 
 def _team_list_roi():
-    tree = ast.parse((ROOT / "src/agent/custom/action/team_select.py").read_text(encoding="utf-8-sig"))
+    tree = ast.parse(
+        (ROOT / "src/agent/custom/action/team_select.py").read_text(
+            encoding="utf-8-sig"
+        )
+    )
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == "TeamSelect":
             for stmt in node.body:
-                if (
-                    isinstance(stmt, ast.Assign)
-                    and any(isinstance(t, ast.Name) and t.id == "TEAM_LIST_ROI" for t in stmt.targets)
+                if isinstance(stmt, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "TEAM_LIST_ROI"
+                    for t in stmt.targets
                 ):
                     return ast.literal_eval(stmt.value)
     raise AssertionError("TeamSelect.TEAM_LIST_ROI not found")
@@ -73,34 +85,51 @@ class RunCall(CustomAction):
 
     def run(self, context, argv):
         self.controller.captures = 0
-        result = eval(self.code, {
-            "context": context,
-            "self": SimpleNamespace(TEAM_LIST_ROI=_team_list_roi()),
-            "begin": [450, 560, 10, 10],
-            "end": [450, 220, 10, 10],
-            "back_res": SimpleNamespace(best_result=SimpleNamespace(box=[32, 45, 64, 36])),
-        })
+        result = eval(
+            self.code,
+            {
+                "context": context,
+                "self": SimpleNamespace(TEAM_LIST_ROI=_team_list_roi()),
+                "begin": [450, 560, 10, 10],
+                "end": [450, 220, 10, 10],
+                "back_res": SimpleNamespace(
+                    best_result=SimpleNamespace(box=[32, 45, 64, 36])
+                ),
+            },
+        )
         return result is not None and result.success
 
 
 class ActionWaitTests(unittest.TestCase):
     def replay(self, filename, entry):
         call = action_calls(ROOT / "src/agent/custom/action" / filename, entry)[0]
-        source = json.loads((ROOT / "assets/resource/base/pipeline/Utils.json").read_text(encoding="utf-8"))
+        source = json.loads(
+            (ROOT / "assets/resource/base/pipeline/Utils.json").read_text(
+                encoding="utf-8"
+            )
+        )
         node = source[entry]
         # Only scale duration; retain production target and actual call arguments.
         wait = node["pre_wait_freezes"]
         wait = dict(wait) if isinstance(wait, dict) else {"time": wait}
         wait.update(time=10, rate_limit=1, timeout=500)
-        node.update(pre_wait_freezes=wait, pre_delay=0, post_delay=0, duration=1, end_hold=0)
-        pipeline = {entry: node, "Replay": {
-            "pre_delay": 0, "post_delay": 0,
-            "action": {"type": "Custom", "param": {"custom_action": "RunCall"}},
-        }}
+        node.update(
+            pre_wait_freezes=wait, pre_delay=0, post_delay=0, duration=1, end_hold=0
+        )
+        pipeline = {
+            entry: node,
+            "Replay": {
+                "pre_delay": 0,
+                "post_delay": 0,
+                "action": {"type": "Custom", "param": {"custom_action": "RunCall"}},
+            },
+        }
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
-            (bundle / "pipeline/test.json").write_text(json.dumps(pipeline), encoding="utf-8")
+            (bundle / "pipeline/test.json").write_text(
+                json.dumps(pipeline), encoding="utf-8"
+            )
             controller = WaitController()
             resource = Resource()
             resource.register_custom_action("RunCall", RunCall(call, controller))
@@ -109,8 +138,11 @@ class ActionWaitTests(unittest.TestCase):
             tasker = Tasker()
             self.assertTrue(tasker.bind(resource, controller))
             self.assertTrue(tasker.post_task("Replay").wait().status.succeeded)
-            self.assertGreaterEqual(controller.captures_before_action, 2,
-                                    "Stable-image wait was skipped before the action")
+            self.assertGreaterEqual(
+                controller.captures_before_action,
+                2,
+                "Stable-image wait was skipped before the action",
+            )
 
     def test_return_click_waits_on_button(self):
         self.replay("go_back.py", "UtilsClick")
@@ -132,10 +164,23 @@ class ActionWaitTests(unittest.TestCase):
                             if not isinstance(node, ast.Dict):
                                 continue
                             for key, value in zip(node.keys, node.values, strict=False):
-                                if isinstance(key, ast.Constant) and key.value == "pre_wait_freezes" and isinstance(value, ast.Dict):
-                                    has_target = any(isinstance(k, ast.Constant) and k.value == "target" for k in value.keys)
-                    with self.subTest(path=str(path.relative_to(ROOT)), line=call.lineno):
-                        self.assertTrue(has_box or has_target, "No box or explicit pre_wait_freezes.target")
+                                if (
+                                    isinstance(key, ast.Constant)
+                                    and key.value == "pre_wait_freezes"
+                                    and isinstance(value, ast.Dict)
+                                ):
+                                    has_target = any(
+                                        isinstance(k, ast.Constant)
+                                        and k.value == "target"
+                                        for k in value.keys
+                                    )
+                    with self.subTest(
+                        path=str(path.relative_to(ROOT)), line=call.lineno
+                    ):
+                        self.assertTrue(
+                            has_box or has_target,
+                            "No box or explicit pre_wait_freezes.target",
+                        )
 
 
 if __name__ == "__main__":

@@ -14,34 +14,38 @@ RESOURCE_BUNDLES = ("base", "resource_en", "resource_jp", "resource_tw")
 NON_CN_BUNDLES = ("resource_en", "resource_jp", "resource_tw")
 CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 # Base OCR nodes whose expected patterns intentionally embed CN/TW/JP/EN tokens shared across all locales.
-SHARED_CJK_OCR_ALLOWLIST = frozenset({
-    "Global.AutoCombat.Drink1",
-    "Global.AutoCombat.PreDrink",
-})
+SHARED_CJK_OCR_ALLOWLIST = frozenset(
+    {
+        "Global.AutoCombat.Drink1",
+        "Global.AutoCombat.PreDrink",
+    }
+)
 # Canonical MaaFramework Pipeline Node properties (self-contained for fresh checkouts).
-NODE_ALLOWED_FIELDS = frozenset({
-    "action",
-    "anchor",
-    "attach",
-    "enabled",
-    "focus",
-    "interrupt",
-    "inverse",
-    "is_sub",
-    "max_hit",
-    "next",
-    "on_error",
-    "post_delay",
-    "post_wait_freezes",
-    "pre_delay",
-    "pre_wait_freezes",
-    "rate_limit",
-    "recognition",
-    "repeat",
-    "repeat_delay",
-    "repeat_wait_freezes",
-    "timeout",
-})
+NODE_ALLOWED_FIELDS = frozenset(
+    {
+        "action",
+        "anchor",
+        "attach",
+        "enabled",
+        "focus",
+        "interrupt",
+        "inverse",
+        "is_sub",
+        "max_hit",
+        "next",
+        "on_error",
+        "post_delay",
+        "post_wait_freezes",
+        "pre_delay",
+        "pre_wait_freezes",
+        "rate_limit",
+        "recognition",
+        "repeat",
+        "repeat_delay",
+        "repeat_wait_freezes",
+        "timeout",
+    }
+)
 
 
 def _strip_jsonc(text: str) -> str:
@@ -195,7 +199,11 @@ class PipelineContractTests(unittest.TestCase):
                 data = _load_jsonc(path)
                 rel = path.relative_to(REPO_ROOT).as_posix()
                 for node_name, node_def in data.items():
-                    if node_name in merged and isinstance(merged[node_name], dict) and isinstance(node_def, dict):
+                    if (
+                        node_name in merged
+                        and isinstance(merged[node_name], dict)
+                        and isinstance(node_def, dict)
+                    ):
                         merged[node_name] = {**merged[node_name], **node_def}
                     else:
                         merged[node_name] = node_def
@@ -219,19 +227,32 @@ class PipelineContractTests(unittest.TestCase):
                 for task in self.interface.get("task", []):
                     entry = task.get("entry")
                     if entry:
-                        self.assertIn(entry, nodes, f"{bundle}: missing task entry {entry}")
+                        self.assertIn(
+                            entry, nodes, f"{bundle}: missing task entry {entry}"
+                        )
                 for opt_name, opt in self.interface.get("option", {}).items():
                     cases = opt.get("cases", [])
                     items = cases if isinstance(cases, list) and cases else [opt]
                     for item in items:
-                        override = item.get("pipeline_override") if isinstance(item, dict) else None
+                        override = (
+                            item.get("pipeline_override")
+                            if isinstance(item, dict)
+                            else None
+                        )
                         if not isinstance(override, dict):
                             continue
                         for target_node, patch in override.items():
-                            self.assertIn(target_node, nodes, f"{bundle}: option {opt_name} overrides unknown node {target_node}")
+                            self.assertIn(
+                                target_node,
+                                nodes,
+                                f"{bundle}: option {opt_name} overrides unknown node {target_node}",
+                            )
                             if isinstance(patch, dict):
                                 unknown = set(patch.keys()) - self.node_allowed_fields
-                                self.assertFalse(unknown, f"{bundle}: option {opt_name} -> {target_node} invalid fields {unknown}")
+                                self.assertFalse(
+                                    unknown,
+                                    f"{bundle}: option {opt_name} -> {target_node} invalid fields {unknown}",
+                                )
 
     def test_pipeline_references_and_bounded_timeouts(self):
         for bundle in RESOURCE_BUNDLES:
@@ -253,9 +274,15 @@ class PipelineContractTests(unittest.TestCase):
                         continue
                     src = sources.get(node_name, bundle)
                     for path, value in _iter_timeout_fields(node_def):
-                        self.assertIsInstance(value, int, f"{src}:{node_name} {path} must be int")
-                        self.assertNotIsInstance(value, bool, f"{src}:{node_name} {path} must not be bool")
-                        self.assertGreater(value, 0, f"{src}:{node_name} {path}={value} must be > 0")
+                        self.assertIsInstance(
+                            value, int, f"{src}:{node_name} {path} must be int"
+                        )
+                        self.assertNotIsInstance(
+                            value, bool, f"{src}:{node_name} {path} must not be bool"
+                        )
+                        self.assertGreater(
+                            value, 0, f"{src}:{node_name} {path}={value} must be > 0"
+                        )
 
                     for edge_key in ("next", "on_error", "interrupt"):
                         edges = node_def.get(edge_key, [])
@@ -265,27 +292,45 @@ class PipelineContractTests(unittest.TestCase):
                             if not isinstance(edge, str):
                                 continue
                             if edge.startswith("[Anchor]"):
-                                target = edge[len("[Anchor]"):]
-                                self.assertIn(target, anchors, f"{src}:{node_name} {edge_key} unknown anchor {target}")
+                                target = edge[len("[Anchor]") :]
+                                self.assertIn(
+                                    target,
+                                    anchors,
+                                    f"{src}:{node_name} {edge_key} unknown anchor {target}",
+                                )
                                 continue
                             target = re.sub(r"^\[(?:JumpBack)\]", "", edge)
-                            self.assertIn(target, nodes, f"{src}:{node_name} {edge_key} dangling target {edge}")
+                            self.assertIn(
+                                target,
+                                nodes,
+                                f"{src}:{node_name} {edge_key} dangling target {edge}",
+                            )
 
                     action = node_def.get("action")
                     if isinstance(action, dict) and action.get("type") == "Custom":
                         cname = (action.get("param") or {}).get("custom_action")
                         if cname:
-                            self.assertIn(cname, self.actions, f"{src}:{node_name} missing custom_action {cname}")
+                            self.assertIn(
+                                cname,
+                                self.actions,
+                                f"{src}:{node_name} missing custom_action {cname}",
+                            )
                     reco = node_def.get("recognition")
                     if isinstance(reco, dict) and reco.get("type") == "Custom":
                         rname = (reco.get("param") or {}).get("custom_recognition")
                         if rname:
-                            self.assertIn(rname, self.recognitions, f"{src}:{node_name} missing custom_recognition {rname}")
+                            self.assertIn(
+                                rname,
+                                self.recognitions,
+                                f"{src}:{node_name} missing custom_recognition {rname}",
+                            )
 
     def test_agent_pipeline_overrides_avoid_invalid_schema_keys(self):
         forbidden = {"expect", "text", "pre_wait_freeze"}
         for py_file in sorted(AGENT_DIR.rglob("*.py")):
-            tree = ast.parse(py_file.read_text(encoding="utf-8-sig"), filename=str(py_file))
+            tree = ast.parse(
+                py_file.read_text(encoding="utf-8-sig"), filename=str(py_file)
+            )
             rel = py_file.relative_to(REPO_ROOT).as_posix()
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -317,7 +362,11 @@ class PipelineContractTests(unittest.TestCase):
         for bundle, checks in expected_tokens.items():
             nodes, _ = self._load_bundle_nodes(bundle)
             for node_name, required_token in checks.items():
-                expected = (nodes[node_name].get("recognition") or {}).get("param", {}).get("expected", [])
+                expected = (
+                    (nodes[node_name].get("recognition") or {})
+                    .get("param", {})
+                    .get("expected", [])
+                )
                 self.assertIn(
                     required_token,
                     expected,
@@ -328,10 +377,20 @@ class PipelineContractTests(unittest.TestCase):
         base_nodes, _ = self._load_bundle_nodes("base")
         for node_name in ("CheckWeeklyMissions.OpenMissionInterface", "Reward.Click"):
             roi = base_nodes[node_name]["recognition"]["param"]["roi"]
-            self.assertGreaterEqual(roi[1] + roi[3], 610, f"{node_name} ROI clips home button label")
-            self.assertGreaterEqual(roi[0] + roi[2], 195, f"{node_name} ROI clips right edge of label")
-        self.assertIn("巴比伦", base_nodes["Dungeon.Gold.Choice"]["recognition"]["param"]["expected"])
-        self.assertIn("洞窟", base_nodes["Dungeon.Gold.Episode"]["recognition"]["param"]["expected"])
+            self.assertGreaterEqual(
+                roi[1] + roi[3], 610, f"{node_name} ROI clips home button label"
+            )
+            self.assertGreaterEqual(
+                roi[0] + roi[2], 195, f"{node_name} ROI clips right edge of label"
+            )
+        self.assertIn(
+            "巴比伦",
+            base_nodes["Dungeon.Gold.Choice"]["recognition"]["param"]["expected"],
+        )
+        self.assertIn(
+            "洞窟",
+            base_nodes["Dungeon.Gold.Episode"]["recognition"]["param"]["expected"],
+        )
 
     def _load_raw_bundle_nodes(self, bundle_name: str):
         directory = ASSETS_DIR / "resource" / bundle_name / "pipeline"
@@ -343,7 +402,11 @@ class PipelineContractTests(unittest.TestCase):
             data = _load_jsonc(path)
             rel = path.relative_to(REPO_ROOT).as_posix()
             for node_name, node_def in data.items():
-                if node_name in raw_nodes and isinstance(raw_nodes[node_name], dict) and isinstance(node_def, dict):
+                if (
+                    node_name in raw_nodes
+                    and isinstance(raw_nodes[node_name], dict)
+                    and isinstance(node_def, dict)
+                ):
                     raw_nodes[node_name] = {**raw_nodes[node_name], **node_def}
                 else:
                     raw_nodes[node_name] = node_def
@@ -370,29 +433,30 @@ class PipelineContractTests(unittest.TestCase):
             for bundle in NON_CN_BUNDLES:
                 bundle_nodes = locale_raw_bundles[bundle]
                 override_def = bundle_nodes.get(node_name)
-                override_expected = _extract_ocr_expected(override_def, require_ocr_type=False)
+                override_expected = _extract_ocr_expected(
+                    override_def, require_ocr_type=False
+                )
                 if not override_expected:
-                    missing.append(f"{bundle} missing OCR override for {node_name} ({src})")
+                    missing.append(
+                        f"{bundle} missing OCR override for {node_name} ({src})"
+                    )
 
         self.assertEqual(
             missing,
             [],
-            "Base CJK OCR nodes missing non-CN locale overrides:\n" + "\n".join(missing),
+            "Base CJK OCR nodes missing non-CN locale overrides:\n"
+            + "\n".join(missing),
         )
 
     def test_base_cjk_ocr_nodes_have_non_cn_locale_overrides(self):
         base_nodes, base_sources = self._load_raw_bundle_nodes("base")
         locale_raw_bundles = {
-            bundle: self._load_raw_bundle_nodes(bundle)[0]
-            for bundle in NON_CN_BUNDLES
+            bundle: self._load_raw_bundle_nodes(bundle)[0] for bundle in NON_CN_BUNDLES
         }
         self._assert_cjk_locale_parity(base_nodes, base_sources, locale_raw_bundles)
 
         # Verify the gate actually rejects a missing non-allowlisted override.
-        mutated = {
-            bundle: dict(nodes)
-            for bundle, nodes in locale_raw_bundles.items()
-        }
+        mutated = {bundle: dict(nodes) for bundle, nodes in locale_raw_bundles.items()}
         mutated["resource_en"].pop("Global.AutoCombat.FirstClearBonus")
         with self.assertRaises(AssertionError):
             self._assert_cjk_locale_parity(base_nodes, base_sources, mutated)
@@ -402,7 +466,10 @@ class PipelineContractTests(unittest.TestCase):
         node = base_nodes["CheckWeeklyMissions.toHomePage"]
         on_error = node.get("on_error", [])
         self.assertIsInstance(on_error, list)
-        self.assertTrue(on_error, "CheckWeeklyMissions.toHomePage must define on_error recovery edges")
+        self.assertTrue(
+            on_error,
+            "CheckWeeklyMissions.toHomePage must define on_error recovery edges",
+        )
         self.assertTrue(
             any("Global.Entry" in edge for edge in on_error),
             f"CheckWeeklyMissions.toHomePage on_error should route through Global.Entry, got {on_error}",

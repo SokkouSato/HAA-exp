@@ -16,7 +16,8 @@ def load_timeout():
     logger_module = ModuleType("support_test_utils.logger")
     logger_module.logger = Mock()
     spec = importlib.util.spec_from_file_location(
-        "support_test_utils.timeout", ROOT / "src/agent/utils/timeout.py")
+        "support_test_utils.timeout", ROOT / "src/agent/utils/timeout.py"
+    )
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, {"support_test_utils.logger": logger_module}):
         spec.loader.exec_module(module)
@@ -27,31 +28,54 @@ class SelectSupportTests(unittest.TestCase):
     def setUp(self):
         self.timeout = load_timeout()
         self.shared = NS(select_support_fast=True)
-        helper = load_agent_module("agent/utils/action_helpers.py", info_share=self.shared)
+        helper = load_agent_module(
+            "agent/utils/action_helpers.py", info_share=self.shared
+        )
         self.module = load_agent_module(
-            "agent/custom/action/select_support.py", info_share=self.shared,
-            act_mgr=helper.act_mgr, timeout_mgr=self.timeout.timeout_mgr,
-            proj_path=NS(AUTO_COMBAT_DIR="unused", UI_FILE="unused",
-                         CHAR_FILE="unused", IMAGE_DIR=Path("unused")))
-        self.module.match_mgr.group_info.return_value = (["first"], [[45, 190, 400, 150]])
-        self.module.match_mgr.merge_res_dicts.side_effect = lambda old, new: {**old, **new}
+            "agent/custom/action/select_support.py",
+            info_share=self.shared,
+            act_mgr=helper.act_mgr,
+            timeout_mgr=self.timeout.timeout_mgr,
+            proj_path=NS(
+                AUTO_COMBAT_DIR="unused",
+                UI_FILE="unused",
+                CHAR_FILE="unused",
+                IMAGE_DIR=Path("unused"),
+            ),
+        )
+        self.module.match_mgr.group_info.return_value = (
+            ["first"],
+            [[45, 190, 400, 150]],
+        )
+        self.module.match_mgr.merge_res_dicts.side_effect = lambda old, new: {
+            **old,
+            **new,
+        }
         self.action = self.module.SelectSupport()
         self.ctx = Mock()
         self.miss = NS(box=None, best_result=None)
         self.ctx.run_recognition.return_value = self.miss
-        self.argv = NS(node_name="Global.AutoCombat.SelectSupport", custom_action_param=json.dumps({
-            "ATK": "", "HP": "", "Level": "", "Skill": "", "name": "", "id": 0}))
+        self.argv = NS(
+            node_name="Global.AutoCombat.SelectSupport",
+            custom_action_param=json.dumps(
+                {"ATK": "", "HP": "", "Level": "", "Skill": "", "name": "", "id": 0}
+            ),
+        )
 
     def run_at(self, now):
         with patch.object(self.timeout.time, "time", return_value=now):
             return self.action.run(self.ctx, self.argv)
 
     def assert_clean(self):
-        self.assertNotIn(self.argv.node_name, self.timeout.timeout_mgr._monitoring_tasks)
+        self.assertNotIn(
+            self.argv.node_name, self.timeout.timeout_mgr._monitoring_tasks
+        )
 
     def set_match(self):
         box = [100, 200, 40, 40]
-        detail = {"kyouma": {"02": {"res_1": {"box": box, "Level": "70", "ATK": "9000"}}}}
+        detail = {
+            "kyouma": {"02": {"res_1": {"box": box, "Level": "70", "ATK": "9000"}}}
+        }
         result = NS(box=box, best_result=NS(detail=detail))
         self.argv.custom_action_param = json.dumps({"name": "kyouma", "id": 2})
         self.ctx.run_recognition.return_value = result
@@ -90,7 +114,8 @@ class SelectSupportTests(unittest.TestCase):
         self.set_match()
         self.argv.custom_action_param = json.dumps("default.json")
         self.module.data_io.find_target_files.return_value = {
-            "team": {"SUPPORT": {"name": "kyouma", "id": 2}}}
+            "team": {"SUPPORT": {"name": "kyouma", "id": 2}}
+        }
         self.assertTrue(self.run_at(1000))
         self.ctx.tasker.controller.post_click.assert_called_once()
         self.assert_clean()
@@ -115,7 +140,10 @@ class SelectSupportTests(unittest.TestCase):
         self.set_element_filter()
         self.ctx.run_recognition.side_effect = [self.miss, self.miss, hit]
         self.module.match_mgr.group_info.side_effect = [
-            (["first"], []), (["first"], []), (["filtered"], [[45, 190, 400, 150]])]
+            (["first"], []),
+            (["first"], []),
+            (["filtered"], [[45, 190, 400, 150]]),
+        ]
         self.assertTrue(self.run_at(1000))
         self.ctx.tasker.controller.post_click.assert_called_once()
         self.assert_clean()
@@ -146,7 +174,9 @@ class SelectSupportTests(unittest.TestCase):
         self.assertTrue(self.run_at(1850))
         self.assert_clean()
 
-    def test_empty_filter_fields_are_skipped_and_multi_page_composite_scoring_picks_best(self):
+    def test_empty_filter_fields_are_skipped_and_multi_page_composite_scoring_picks_best(
+        self,
+    ):
         # 用户只填 ATK，其余字段留空；开启 fast 模式仍会扫多页并按属性克制 + 战力择优
         self.action.UI_DATA = {
             "support": {
@@ -156,9 +186,17 @@ class SelectSupportTests(unittest.TestCase):
         }
         self.shared.select_support_fast = True
         self.shared.current_quest_name = "突破界限的试炼·火 (3)"
-        self.argv.custom_action_param = json.dumps({
-            "name": "", "id": "", "AR": "", "Level": "", "Skill": "", "HP": "", "ATK": "2000"
-        })
+        self.argv.custom_action_param = json.dumps(
+            {
+                "name": "",
+                "id": "",
+                "AR": "",
+                "Level": "",
+                "Skill": "",
+                "HP": "",
+                "ATK": "2000",
+            }
+        )
 
         def ocr_card(level, atk, y):
             return NS(
@@ -185,14 +223,19 @@ class SelectSupportTests(unittest.TestCase):
             (["p2"], [[45, 175, 400, 150]]),
         ]
         self.ctx.run_recognition.side_effect = [
-            self.miss, ocr_card("35", "1800", 175),
-            self.miss, ocr_card("80", "4500", 175),
-            self.miss, ocr_card("65", "3200", 175),
+            self.miss,
+            ocr_card("35", "1800", 175),
+            self.miss,
+            ocr_card("80", "4500", 175),
+            self.miss,
+            ocr_card("65", "3200", 175),
         ]
         self.assertTrue(self.run_at(1000))
         # 验证优中选优选中了第1页的80级4500攻水属性助战，且优先切到了 water 克制属性页
         templates = [
-            c.kwargs["pipeline_override"]["UtilsTemplateMatch"]["recognition"]["param"]["template"]
+            c.kwargs["pipeline_override"]["UtilsTemplateMatch"]["recognition"]["param"][
+                "template"
+            ]
             for c in self.ctx.run_task.call_args_list
         ]
         self.assertEqual(templates[0], "fight/support/support_water.png")
@@ -201,12 +244,28 @@ class SelectSupportTests(unittest.TestCase):
         self.assert_clean()
 
     def test_choose_best_prefers_counter_element_and_skips_blank_limits(self):
-        helper = load_agent_module("agent/utils/action_helpers.py", info_share=self.shared)
+        helper = load_agent_module(
+            "agent/utils/action_helpers.py", info_share=self.shared
+        )
         results = {
             "_any": {
                 "00": {
-                    "res_0": {"Level": 70, "ATK": 3000, "HP": 9000, "Skill": 100, "S.A.Lv": 1, "element": "wood"},
-                    "res_1": {"Level": 70, "ATK": 3000, "HP": 9000, "Skill": 100, "S.A.Lv": 1, "element": "water"},
+                    "res_0": {
+                        "Level": 70,
+                        "ATK": 3000,
+                        "HP": 9000,
+                        "Skill": 100,
+                        "S.A.Lv": 1,
+                        "element": "wood",
+                    },
+                    "res_1": {
+                        "Level": 70,
+                        "ATK": 3000,
+                        "HP": 9000,
+                        "Skill": 100,
+                        "S.A.Lv": 1,
+                        "element": "water",
+                    },
                 }
             }
         }
@@ -220,12 +279,28 @@ class SelectSupportTests(unittest.TestCase):
         self.assertEqual(picked, "res_1")
 
     def test_choose_best_highest_atk_prefers_max_atk_over_level_and_element(self):
-        helper = load_agent_module("agent/utils/action_helpers.py", info_share=self.shared)
+        helper = load_agent_module(
+            "agent/utils/action_helpers.py", info_share=self.shared
+        )
         results = {
             "_any": {
                 "00": {
-                    "res_0": {"Level": 90, "ATK": 5100, "HP": 12000, "Skill": 100, "S.A.Lv": 10, "element": "water"},
-                    "res_1": {"Level": 70, "ATK": 7221, "HP": 6862, "Skill": 100, "S.A.Lv": 1, "element": "fire"},
+                    "res_0": {
+                        "Level": 90,
+                        "ATK": 5100,
+                        "HP": 12000,
+                        "Skill": 100,
+                        "S.A.Lv": 10,
+                        "element": "water",
+                    },
+                    "res_1": {
+                        "Level": 70,
+                        "ATK": 7221,
+                        "HP": 6862,
+                        "Skill": 100,
+                        "S.A.Lv": 1,
+                        "element": "fire",
+                    },
                 }
             }
         }
@@ -239,13 +314,29 @@ class SelectSupportTests(unittest.TestCase):
         self.assertEqual(picked, "res_1")
 
     def test_choose_best_highest_atk_does_not_use_composite_tiebreakers(self):
-        helper = load_agent_module("agent/utils/action_helpers.py", info_share=self.shared)
+        helper = load_agent_module(
+            "agent/utils/action_helpers.py", info_share=self.shared
+        )
         results = {
             "_any": {
                 "00": {
                     # 先扫描到的同 ATK 卡片应保持优先，不能因等级/属性综合分更高而换成 res_1。
-                    "res_0": {"Level": 60, "ATK": 7000, "HP": 6000, "Skill": 80, "S.A.Lv": 1, "element": "fire"},
-                    "res_1": {"Level": 90, "ATK": 7000, "HP": 12000, "Skill": 100, "S.A.Lv": 10, "element": "water"},
+                    "res_0": {
+                        "Level": 60,
+                        "ATK": 7000,
+                        "HP": 6000,
+                        "Skill": 80,
+                        "S.A.Lv": 1,
+                        "element": "fire",
+                    },
+                    "res_1": {
+                        "Level": 90,
+                        "ATK": 7000,
+                        "HP": 12000,
+                        "Skill": 100,
+                        "S.A.Lv": 10,
+                        "element": "water",
+                    },
                 }
             }
         }
@@ -264,10 +355,24 @@ class SelectSupportTests(unittest.TestCase):
 
         self.ctx.tasker.controller.cached_image = _FakeArray()
         candidates = [
-            {"box": [730, 175, 220, 140], "Level": 90, "ATK": 5100,
-             "HP": 12000, "Skill": 100, "S.A.Lv": 10, "element": "water"},
-            {"box": [730, 335, 220, 140], "Level": 70, "ATK": 7221,
-             "HP": 6862, "Skill": 100, "S.A.Lv": 1, "element": "fire"},
+            {
+                "box": [730, 175, 220, 140],
+                "Level": 90,
+                "ATK": 5100,
+                "HP": 12000,
+                "Skill": 100,
+                "S.A.Lv": 10,
+                "element": "water",
+            },
+            {
+                "box": [730, 335, 220, 140],
+                "Level": 70,
+                "ATK": 7221,
+                "HP": 6862,
+                "Skill": 100,
+                "S.A.Lv": 1,
+                "element": "fire",
+            },
         ]
 
         def fake_page_scan(_context, _image, _support, _element, page, _global_idx):
@@ -278,16 +383,24 @@ class SelectSupportTests(unittest.TestCase):
 
         # 默认参数 select_mode=best + fast=True，实际必须进入 highest_atk，而非综合评分。
         self.shared.select_support_fast = True
-        with patch.object(self.action, "_scan_live_page_cards", side_effect=fake_page_scan):
+        with patch.object(
+            self.action, "_scan_live_page_cards", side_effect=fake_page_scan
+        ):
             selected = self.action._scan_and_select_support(
-                self.ctx, {}, [], "best", [45, 190, 400, 530],
+                self.ctx,
+                {},
+                [],
+                "best",
+                [45, 190, 400, 530],
                 preferred_element="water",
             )
         self.assertTrue(selected)
         self.assertEqual(self.action.raw_box, candidates[1]["box"])
         self.assertEqual(self.action.swipe_time, 1)
 
-    def test_live_page_scan_skips_no_member_keeps_no_equipment_and_targets_card_body(self):
+    def test_live_page_scan_skips_no_member_keeps_no_equipment_and_targets_card_body(
+        self,
+    ):
         class _FakeArray:
             shape = (720, 1280, 3)
 
@@ -316,8 +429,12 @@ class SelectSupportTests(unittest.TestCase):
             NS(text="ATK", box=[730, 450, 47, 26]),
             NS(text="6540", box=[834, 450, 53, 27]),
         ]
-        self.ctx.run_recognition.return_value = NS(all_results=ocr_items, filtered_results=ocr_items)
-        cards, fps = self.action._scan_live_page_cards(self.ctx, fake_img, None, "water", 0, 0)
+        self.ctx.run_recognition.return_value = NS(
+            all_results=ocr_items, filtered_results=ocr_items
+        )
+        cards, fps = self.action._scan_live_page_cards(
+            self.ctx, fake_img, None, "water", 0, 0
+        )
         self.assertEqual(fps, ["ひろ", "渡渡鳥"])
         self.assertEqual(len(cards), 1)
         self.assertEqual(cards[0]["Level"], 80)
@@ -335,13 +452,25 @@ class SelectSupportTests(unittest.TestCase):
 
         fake_img = _FakeArray()
         self.ctx.tasker.controller.cached_image = fake_img
-        self.ctx.run_recognition.return_value = NS(all_results=[NS(text="选择属性 水", box=[18, 100, 80, 30])])
-        self.assertTrue(self.action._click_support_tab(self.ctx, "fight/support/support_water.png", element="water"))
+        self.ctx.run_recognition.return_value = NS(
+            all_results=[NS(text="选择属性 水", box=[18, 100, 80, 30])]
+        )
+        self.assertTrue(
+            self.action._click_support_tab(
+                self.ctx, "fight/support/support_water.png", element="water"
+            )
+        )
         self.ctx.tasker.controller.post_click.assert_not_called()
 
-        self.ctx.run_recognition.return_value = NS(all_results=[NS(text="FREE", box=[38, 125, 40, 35])])
+        self.ctx.run_recognition.return_value = NS(
+            all_results=[NS(text="FREE", box=[38, 125, 40, 35])]
+        )
         with patch.object(self.action, "_wait_support_ready"):
-            self.assertTrue(self.action._click_support_tab(self.ctx, "fight/support/support_water.png", element="water"))
+            self.assertTrue(
+                self.action._click_support_tab(
+                    self.ctx, "fight/support/support_water.png", element="water"
+                )
+            )
         self.ctx.tasker.controller.post_click.assert_called_once_with(278, 131)
 
     def test_group_avatar_info_skips_default_kyouma_when_param_empty(self):
@@ -358,8 +487,12 @@ class SelectSupportTests(unittest.TestCase):
             ),
         )
         reco = recutils_helper.GroupAvatarInfo()
-        res_none = reco.analyze(self.ctx, NS(image=object(), custom_recognition_param="null"))
-        res_empty = reco.analyze(self.ctx, NS(image=object(), custom_recognition_param="{}"))
+        res_none = reco.analyze(
+            self.ctx, NS(image=object(), custom_recognition_param="null")
+        )
+        res_empty = reco.analyze(
+            self.ctx, NS(image=object(), custom_recognition_param="{}")
+        )
         self.assertIsNone(res_none.box)
         self.assertIsNone(res_empty.box)
         self.ctx.run_recognition.assert_not_called()
@@ -376,15 +509,40 @@ class SelectSupportTests(unittest.TestCase):
         self.shared.select_support_fast = True
 
         sample_card = {
-            "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8500, "AR_Lv": 0,
-            "box": [730, 210, 220, 90], "_band": [190, 320],
+            "Level": 80,
+            "Skill": 100,
+            "S.A.Lv": 80,
+            "HP": 9000,
+            "ATK": 8500,
+            "AR_Lv": 0,
+            "box": [730, 210, 220, 90],
+            "_band": [190, 320],
             "_identity": {"player": "p1", "HP": 9000, "ATK": 8500, "Level": 80},
         }
 
         for label, raw_rule, expect_require_ocr in [
-            ("sa_filter", {"custom_filter": True, "filter_expression": "sa >= 50", "sort": {"mode": "atk"}}, True),
-            ("salv_score", {"sort": {"mode": "expression", "expression": "salv * 100 + atk"}}, True),
-            ("plain_atk", {"filters": [{"field": "ATK", "op": "gte", "value": 8000}], "sort": {"mode": "atk"}}, False),
+            (
+                "sa_filter",
+                {
+                    "custom_filter": True,
+                    "filter_expression": "sa >= 50",
+                    "sort": {"mode": "atk"},
+                },
+                True,
+            ),
+            (
+                "salv_score",
+                {"sort": {"mode": "expression", "expression": "salv * 100 + atk"}},
+                True,
+            ),
+            (
+                "plain_atk",
+                {
+                    "filters": [{"field": "ATK", "op": "gte", "value": 8000}],
+                    "sort": {"mode": "atk"},
+                },
+                False,
+            ),
         ]:
             with self.subTest(case=label):
                 seen_hints = []
@@ -397,7 +555,9 @@ class SelectSupportTests(unittest.TestCase):
                 with (
                     patch.object(self.action, "_click_support_tab", return_value=True),
                     patch.object(self.action, "_ensure_info_view", return_value=True),
-                    patch.object(self.action, "_scan_live_page_cards", side_effect=fake_scan),
+                    patch.object(
+                        self.action, "_scan_live_page_cards", side_effect=fake_scan
+                    ),
                     patch.object(self.action, "_identify_winner_card_if_needed"),
                 ):
                     self.assertTrue(self.action._run_v2_rule(self.ctx, rule, {}))
@@ -421,7 +581,11 @@ class SelectSupportTests(unittest.TestCase):
             "_identity": {"player": "I1_85_50_10", "Level": 85, "AR_Lv": 50},
         }
         with (
-            patch.object(self.action, "_scan_info1_fields", return_value=([info1_card], ["I1_85_50_10"])) as m_i1,
+            patch.object(
+                self.action,
+                "_scan_info1_fields",
+                return_value=([info1_card], ["I1_85_50_10"]),
+            ) as m_i1,
             patch.object(self.action, "_scan_live_page_cards") as m_i2,
         ):
             box1 = self.action._relocate_selected_box(self.ctx, view_mode=1)
@@ -430,21 +594,37 @@ class SelectSupportTests(unittest.TestCase):
         m_i2.assert_not_called()
 
         # info2 mode must call _scan_live_page_cards and match by HP + ATK + Level
-        self.action._best_identity = {"player": "", "Level": 85, "HP": 11240, "ATK": 12568}
+        self.action._best_identity = {
+            "player": "",
+            "Level": 85,
+            "HP": 11240,
+            "ATK": 12568,
+        }
         info2_card = {
             "box": [730, 198, 220, 90],
-            "_identity": {"player": "F85_11240_12568_10", "Level": 85, "HP": 11240, "ATK": 12568},
+            "_identity": {
+                "player": "F85_11240_12568_10",
+                "Level": 85,
+                "HP": 11240,
+                "ATK": 12568,
+            },
         }
         with (
             patch.object(self.action, "_scan_info1_fields") as m_i1b,
-            patch.object(self.action, "_scan_live_page_cards", return_value=([info2_card], ["F85_11240_12568_10"])) as m_i2b,
+            patch.object(
+                self.action,
+                "_scan_live_page_cards",
+                return_value=([info2_card], ["F85_11240_12568_10"]),
+            ) as m_i2b,
         ):
             box2 = self.action._relocate_selected_box(self.ctx, view_mode=2)
         self.assertEqual(box2, [730, 198, 220, 90])
         m_i2b.assert_called_once()
         m_i1b.assert_not_called()
 
-    def _make_view_harness(self, *, initial_mode: int = 2, toggle_box=None, drop_toggles=None):
+    def _make_view_harness(
+        self, *, initial_mode: int = 2, toggle_box=None, drop_toggles=None
+    ):
         """Build a stateful mock context that simulates emulator screencaps, toggle clicks, and view OCR."""
         import numpy as np
 
@@ -482,7 +662,12 @@ class SelectSupportTests(unittest.TestCase):
             return NS(wait=lambda: None)
 
         def run_recognition(name, img, pipeline_override=None):
-            roi = ((pipeline_override or {}).get("UtilsOCR") or {}).get("recognition", {}).get("param", {}).get("roi")
+            roi = (
+                ((pipeline_override or {}).get("UtilsOCR") or {})
+                .get("recognition", {})
+                .get("param", {})
+                .get("roi")
+            )
             if name == "UtilsOCR" and roi == [913, 94, 362, 65]:
                 state["view_ocr"] += 1
                 _, frame_mode = state["frames"].get(id(img), (0, state["mode"]))
@@ -506,25 +691,47 @@ class SelectSupportTests(unittest.TestCase):
                 ctx, state = self._make_view_harness(initial_mode=2)
                 page_counter = {"n": 0}
                 scroll_view_modes = []
-                rule = sr.normalize_support_rule({
-                    "rule": {
-                        "search_level": search_level,
-                        "max_pages_per_tab": max_pages,
-                        "filters": [{"field": "ATK", "op": "gte", "value": 99999}],
-                        "sort": {"mode": "atk"},
-                        "fallback": "fail",
+                rule = sr.normalize_support_rule(
+                    {
+                        "rule": {
+                            "search_level": search_level,
+                            "max_pages_per_tab": max_pages,
+                            "filters": [{"field": "ATK", "op": "gte", "value": 99999}],
+                            "sort": {"mode": "atk"},
+                            "fallback": "fail",
+                        }
                     }
-                })
+                )
 
-                def fake_info2(_ctx, img, _hint, tab, poff, _gidx, _counter=page_counter, _state=state):
+                def fake_info2(
+                    _ctx,
+                    img,
+                    _hint,
+                    tab,
+                    poff,
+                    _gidx,
+                    _counter=page_counter,
+                    _state=state,
+                ):
                     _counter["n"] += 1
                     _, frame_mode = _state["frames"][id(img)]
                     self.assertEqual(frame_mode, 2)
                     pid = f"{tab}_p{poff}_{_counter['n']}"
                     card = {
-                        "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8500, "AR_Lv": 0,
-                        "box": [730, 210, 220, 90], "_band": [190, 320],
-                        "_identity": {"player": pid, "HP": 9000, "ATK": 8500, "Level": 80},
+                        "Level": 80,
+                        "Skill": 100,
+                        "S.A.Lv": 80,
+                        "HP": 9000,
+                        "ATK": 8500,
+                        "AR_Lv": 0,
+                        "box": [730, 210, 220, 90],
+                        "_band": [190, 320],
+                        "_identity": {
+                            "player": pid,
+                            "HP": 9000,
+                            "ATK": 8500,
+                            "Level": 80,
+                        },
                     }
                     return [card], [pid]
 
@@ -534,10 +741,20 @@ class SelectSupportTests(unittest.TestCase):
                     patch.object(
                         self.action,
                         "_scroll_support_to_top",
-                        side_effect=lambda _c, swipes_hint=3, view_mode=2, _modes=scroll_view_modes: _modes.append(view_mode),
+                        side_effect=lambda _c, swipes_hint=3, view_mode=2, _modes=scroll_view_modes: (
+                            _modes.append(view_mode)
+                        ),
                     ),
-                    patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
-                    patch.object(self.module.time, "sleep", side_effect=lambda s, _st=state: _st.__setitem__("sleep_total", _st["sleep_total"] + s)),
+                    patch.object(
+                        self.action, "_scan_live_page_cards", side_effect=fake_info2
+                    ),
+                    patch.object(
+                        self.module.time,
+                        "sleep",
+                        side_effect=lambda s, _st=state: _st.__setitem__(
+                            "sleep_total", _st["sleep_total"] + s
+                        ),
+                    ),
                 ):
                     ok = self.action._run_v2_rule(ctx, rule, {})
 
@@ -550,7 +767,9 @@ class SelectSupportTests(unittest.TestCase):
                 if expected_tabs > 1:
                     self.assertEqual(scroll_view_modes, [2] * (expected_tabs - 1))
 
-    def test_v2_dual_view_alternates_scans_reuses_frames_and_merges_info1_to_info2(self):
+    def test_v2_dual_view_alternates_scans_reuses_frames_and_merges_info1_to_info2(
+        self,
+    ):
         sr = self.module.support_rules
         self.shared.select_support_fast = False
 
@@ -566,53 +785,101 @@ class SelectSupportTests(unittest.TestCase):
                 scroll_view_modes = []
                 captured_candidates = []
 
-                rule = sr.normalize_support_rule({
-                    "rule": {
-                        "search_level": search_level,
-                        "max_pages_per_tab": max_pages,
-                        "filters": [
-                            {"field": "ATK", "op": "gte", "value": 99999},
-                            {"field": "AR_Lv", "op": "gte", "value": 50},
-                        ],
-                        "sort": {"mode": "atk"},
-                        "fallback": "fail",
+                rule = sr.normalize_support_rule(
+                    {
+                        "rule": {
+                            "search_level": search_level,
+                            "max_pages_per_tab": max_pages,
+                            "filters": [
+                                {"field": "ATK", "op": "gte", "value": 99999},
+                                {"field": "AR_Lv", "op": "gte", "value": 50},
+                            ],
+                            "sort": {"mode": "atk"},
+                            "fallback": "fail",
+                        }
                     }
-                })
+                )
 
-                def fake_info2(_ctx, img, _hint, tab, poff, _gidx, _state=state, _order=scan_order):
+                def fake_info2(
+                    _ctx, img, _hint, tab, poff, _gidx, _state=state, _order=scan_order
+                ):
                     _, frame_mode = _state["frames"][id(img)]
                     self.assertEqual(frame_mode, 2)
                     _order.append(("info2", tab, poff))
                     # Card 0 matches by player identity; Card 1 matches by _band vertical center (<=35px)
                     c0 = {
-                        "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8500, "AR_Lv": 0,
-                        "box": [730, 210, 220, 90], "_band": [190, 320],
-                        "_identity": {"player": f"{tab}_{poff}_p0", "HP": 9000, "ATK": 8500, "Level": 80},
+                        "Level": 80,
+                        "Skill": 100,
+                        "S.A.Lv": 80,
+                        "HP": 9000,
+                        "ATK": 8500,
+                        "AR_Lv": 0,
+                        "box": [730, 210, 220, 90],
+                        "_band": [190, 320],
+                        "_identity": {
+                            "player": f"{tab}_{poff}_p0",
+                            "HP": 9000,
+                            "ATK": 8500,
+                            "Level": 80,
+                        },
                     }
                     c1 = {
-                        "Level": 85, "Skill": 100, "S.A.Lv": 80, "HP": 9500, "ATK": 9200, "AR_Lv": 0,
-                        "box": [730, 410, 220, 90], "_band": [390, 520],
-                        "_identity": {"player": "", "HP": 9500, "ATK": 9200, "Level": 85},
+                        "Level": 85,
+                        "Skill": 100,
+                        "S.A.Lv": 80,
+                        "HP": 9500,
+                        "ATK": 9200,
+                        "AR_Lv": 0,
+                        "box": [730, 410, 220, 90],
+                        "_band": [390, 520],
+                        "_identity": {
+                            "player": "",
+                            "HP": 9500,
+                            "ATK": 9200,
+                            "Level": 85,
+                        },
                     }
                     return [c0, c1], [f"{tab}_{poff}_p0", f"{tab}_{poff}_p1"]
 
-                def fake_info1(_ctx, img, tab, poff, _gidx, _state=state, _order=scan_order, **_kwargs):
+                def fake_info1(
+                    _ctx,
+                    img,
+                    tab,
+                    poff,
+                    _gidx,
+                    _state=state,
+                    _order=scan_order,
+                    **_kwargs,
+                ):
                     _, frame_mode = _state["frames"][id(img)]
                     self.assertEqual(frame_mode, 1)
                     _order.append(("info1", tab, poff))
                     i0 = {
-                        "Level": 0, "AR_Lv": 75, "is_friend": True,
+                        "Level": 0,
+                        "AR_Lv": 75,
+                        "is_friend": True,
                         "_band": [195, 325],
                         "_identity": {"player": f"{tab}_{poff}_p0"},
                     }
                     i1 = {
-                        "Level": 0, "AR_Lv": 90, "is_friend": False,
+                        "Level": 0,
+                        "AR_Lv": 90,
+                        "is_friend": False,
                         "_band": [400, 530],
                         "_identity": {"player": ""},
                     }
                     return [i0, i1], [f"I1_{tab}_{poff}_0", f"I1_{tab}_{poff}_1"]
 
-                def fake_enrich(_ctx, img, cards, *_args, _state=state, _modes=enrich_frame_modes, _captured=captured_candidates, **_kwargs):
+                def fake_enrich(
+                    _ctx,
+                    img,
+                    cards,
+                    *_args,
+                    _state=state,
+                    _modes=enrich_frame_modes,
+                    _captured=captured_candidates,
+                    **_kwargs,
+                ):
                     _, frame_mode = _state["frames"][id(img)]
                     _modes.append(frame_mode)
                     _captured.extend(cards)
@@ -623,12 +890,28 @@ class SelectSupportTests(unittest.TestCase):
                     patch.object(
                         self.action,
                         "_scroll_support_to_top",
-                        side_effect=lambda _c, swipes_hint=3, view_mode=2, _modes=scroll_view_modes: _modes.append(view_mode),
+                        side_effect=lambda _c, swipes_hint=3, view_mode=2, _modes=scroll_view_modes: (
+                            _modes.append(view_mode)
+                        ),
                     ),
-                    patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
-                    patch.object(self.action, "_scan_info1_fields", side_effect=fake_info1),
-                    patch.object(self.action, "_enrich_cards_with_character_and_ar", side_effect=fake_enrich),
-                    patch.object(self.module.time, "sleep", side_effect=lambda s, _st=state: _st.__setitem__("sleep_total", _st["sleep_total"] + s)),
+                    patch.object(
+                        self.action, "_scan_live_page_cards", side_effect=fake_info2
+                    ),
+                    patch.object(
+                        self.action, "_scan_info1_fields", side_effect=fake_info1
+                    ),
+                    patch.object(
+                        self.action,
+                        "_enrich_cards_with_character_and_ar",
+                        side_effect=fake_enrich,
+                    ),
+                    patch.object(
+                        self.module.time,
+                        "sleep",
+                        side_effect=lambda s, _st=state: _st.__setitem__(
+                            "sleep_total", _st["sleep_total"] + s
+                        ),
+                    ),
                 ):
                     ok = self.action._run_v2_rule(ctx, rule, {})
 
@@ -636,7 +919,9 @@ class SelectSupportTests(unittest.TestCase):
                 self.assertEqual(state["screencaps"], expected_pages * 2)
                 self.assertEqual(state["view_ocr"], expected_pages + 1)
                 self.assertEqual(state["toggle_clicks"], expected_pages)
-                self.assertAlmostEqual(state["sleep_total"], expected_pages * 0.35, places=5)
+                self.assertAlmostEqual(
+                    state["sleep_total"], expected_pages * 0.35, places=5
+                )
                 # Every page enriches with the info2 frame and merged AR_Lv / is_friend fields
                 self.assertEqual(enrich_frame_modes, [2] * expected_pages)
                 self.assertEqual(len(captured_candidates), expected_pages * 2)
@@ -649,9 +934,33 @@ class SelectSupportTests(unittest.TestCase):
                 if expected_pages == 4:
                     views_only = [entry[0] for entry in scan_order]
                     if start_mode == 2:
-                        self.assertEqual(views_only, ["info2", "info1", "info1", "info2", "info2", "info1", "info1", "info2"])
+                        self.assertEqual(
+                            views_only,
+                            [
+                                "info2",
+                                "info1",
+                                "info1",
+                                "info2",
+                                "info2",
+                                "info1",
+                                "info1",
+                                "info2",
+                            ],
+                        )
                     else:
-                        self.assertEqual(views_only, ["info1", "info2", "info2", "info1", "info1", "info2", "info2", "info1"])
+                        self.assertEqual(
+                            views_only,
+                            [
+                                "info1",
+                                "info2",
+                                "info2",
+                                "info1",
+                                "info1",
+                                "info2",
+                                "info2",
+                                "info1",
+                            ],
+                        )
 
     def test_v2_dual_view_retries_dropped_toggle_without_corrupting_cards(self):
         sr = self.module.support_rules
@@ -659,46 +968,74 @@ class SelectSupportTests(unittest.TestCase):
 
         # Drop toggle click #1 (page 0: mode 2 -> mode 1 fails once, then retry succeeds)
         ctx, state = self._make_view_harness(initial_mode=2, drop_toggles={1})
-        rule = sr.normalize_support_rule({
-            "rule": {
-                "search_level": "free",
-                "max_pages_per_tab": 2,
-                "filters": [
-                    {"field": "ATK", "op": "gte", "value": 8000},
-                    {"field": "AR_Lv", "op": "gte", "value": 80},
-                ],
-                "sort": {"mode": "atk"},
-                "fallback": "fail",
+        rule = sr.normalize_support_rule(
+            {
+                "rule": {
+                    "search_level": "free",
+                    "max_pages_per_tab": 2,
+                    "filters": [
+                        {"field": "ATK", "op": "gte", "value": 8000},
+                        {"field": "AR_Lv", "op": "gte", "value": 80},
+                    ],
+                    "sort": {"mode": "atk"},
+                    "fallback": "fail",
+                }
             }
-        })
+        )
 
         def fake_info2(_ctx, img, _hint, _tab, poff, _gidx):
             _, frame_mode = state["frames"][id(img)]
             self.assertEqual(frame_mode, 2)
             atk = 8500 if poff == 0 else 9500
-            return [{
-                "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": atk, "AR_Lv": 0,
-                "box": [730, 210, 220, 90], "_band": [190, 320],
-                "_identity": {"player": f"p{poff}", "HP": 9000, "ATK": atk, "Level": 80},
-            }], [f"p{poff}"]
+            return [
+                {
+                    "Level": 80,
+                    "Skill": 100,
+                    "S.A.Lv": 80,
+                    "HP": 9000,
+                    "ATK": atk,
+                    "AR_Lv": 0,
+                    "box": [730, 210, 220, 90],
+                    "_band": [190, 320],
+                    "_identity": {
+                        "player": f"p{poff}",
+                        "HP": 9000,
+                        "ATK": atk,
+                        "Level": 80,
+                    },
+                }
+            ], [f"p{poff}"]
 
         def fake_info1(_ctx, img, _tab, poff, _gidx, **_kwargs):
             _, frame_mode = state["frames"][id(img)]
             self.assertEqual(frame_mode, 1)
-            return [{
-                "Level": 0, "AR_Lv": 88, "is_friend": True,
-                "_band": [192, 322], "_identity": {"player": f"p{poff}"},
-            }], [f"I1_p{poff}"]
+            return [
+                {
+                    "Level": 0,
+                    "AR_Lv": 88,
+                    "is_friend": True,
+                    "_band": [192, 322],
+                    "_identity": {"player": f"p{poff}"},
+                }
+            ], [f"I1_p{poff}"]
 
         with (
             patch.object(self.action, "_click_support_tab", return_value=True),
             patch.object(self.action, "_swipe_support_list"),
             patch.object(self.action, "_scroll_support_to_top"),
-            patch.object(self.action, "_relocate_selected_box", return_value=[730, 210, 220, 90]),
+            patch.object(
+                self.action, "_relocate_selected_box", return_value=[730, 210, 220, 90]
+            ),
             patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
             patch.object(self.action, "_scan_info1_fields", side_effect=fake_info1),
             patch.object(self.action, "_identify_winner_card_if_needed"),
-            patch.object(self.module.time, "sleep", side_effect=lambda s: state.__setitem__("sleep_total", state["sleep_total"] + s)),
+            patch.object(
+                self.module.time,
+                "sleep",
+                side_effect=lambda s: state.__setitem__(
+                    "sleep_total", state["sleep_total"] + s
+                ),
+            ),
         ):
             ok = self.action._run_v2_rule(ctx, rule, {})
 
@@ -719,36 +1056,56 @@ class SelectSupportTests(unittest.TestCase):
         scroll_modes = []
         reloc_observed = []
 
-        rule = sr.normalize_support_rule({
-            "rule": {
-                "search_level": "free",
-                "max_pages_per_tab": 2,
-                "filters": [
-                    {"field": "ATK", "op": "gte", "value": 8000},
-                    {"field": "AR_Lv", "op": "gte", "value": 50},
-                ],
-                "sort": {"mode": "atk"},
-                "fallback": "fail",
+        rule = sr.normalize_support_rule(
+            {
+                "rule": {
+                    "search_level": "free",
+                    "max_pages_per_tab": 2,
+                    "filters": [
+                        {"field": "ATK", "op": "gte", "value": 8000},
+                        {"field": "AR_Lv", "op": "gte", "value": 50},
+                    ],
+                    "sort": {"mode": "atk"},
+                    "fallback": "fail",
+                }
             }
-        })
+        )
 
         def fake_info2(_ctx, img, _hint, _tab, poff, _gidx):
             _, frame_mode = state["frames"][id(img)]
             self.assertEqual(frame_mode, 2)
             atk = 9900 if poff == 0 else 8100
-            return [{
-                "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": atk, "AR_Lv": 0,
-                "box": [730, 210, 220, 90], "_band": [190, 320],
-                "_identity": {"player": f"p{poff}", "HP": 9000, "ATK": atk, "Level": 80},
-            }], [f"p{poff}"]
+            return [
+                {
+                    "Level": 80,
+                    "Skill": 100,
+                    "S.A.Lv": 80,
+                    "HP": 9000,
+                    "ATK": atk,
+                    "AR_Lv": 0,
+                    "box": [730, 210, 220, 90],
+                    "_band": [190, 320],
+                    "_identity": {
+                        "player": f"p{poff}",
+                        "HP": 9000,
+                        "ATK": atk,
+                        "Level": 80,
+                    },
+                }
+            ], [f"p{poff}"]
 
         def fake_info1(_ctx, img, _tab, poff, _gidx, **_kwargs):
             _, frame_mode = state["frames"][id(img)]
             self.assertEqual(frame_mode, 1)
-            return [{
-                "Level": 0, "AR_Lv": 80, "is_friend": False,
-                "_band": [190, 320], "_identity": {"player": f"p{poff}"},
-            }], [f"I1_p{poff}"]
+            return [
+                {
+                    "Level": 0,
+                    "AR_Lv": 80,
+                    "is_friend": False,
+                    "_band": [190, 320],
+                    "_identity": {"player": f"p{poff}"},
+                }
+            ], [f"I1_p{poff}"]
 
         def fake_relocate(_ctx, view_mode=2):
             reloc_observed.append((view_mode, state["mode"]))
@@ -760,9 +1117,13 @@ class SelectSupportTests(unittest.TestCase):
             patch.object(
                 self.action,
                 "_scroll_support_to_top",
-                side_effect=lambda _c, swipes_hint=3, view_mode=2: scroll_modes.append((view_mode, state["mode"])),
+                side_effect=lambda _c, swipes_hint=3, view_mode=2: scroll_modes.append(
+                    (view_mode, state["mode"])
+                ),
             ),
-            patch.object(self.action, "_relocate_selected_box", side_effect=fake_relocate),
+            patch.object(
+                self.action, "_relocate_selected_box", side_effect=fake_relocate
+            ),
             patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
             patch.object(self.action, "_scan_info1_fields", side_effect=fake_info1),
             patch.object(self.action, "_identify_winner_card_if_needed"),
@@ -782,25 +1143,35 @@ class SelectSupportTests(unittest.TestCase):
 
         ctx, state = self._make_view_harness(initial_mode=2)
         scan_calls = {"n": 0}
-        rule = sr.normalize_support_rule({
-            "rule": {
-                "search_level": "free",
-                "max_pages_per_tab": 1,
-                "filters": [{"field": "ATK", "op": "gte", "value": 8000}],
-                "sort": {"mode": "atk"},
-                "fallback": "fail",
+        rule = sr.normalize_support_rule(
+            {
+                "rule": {
+                    "search_level": "free",
+                    "max_pages_per_tab": 1,
+                    "filters": [{"field": "ATK", "op": "gte", "value": 8000}],
+                    "sort": {"mode": "atk"},
+                    "fallback": "fail",
+                }
             }
-        })
+        )
 
         def fake_info2(_ctx, img, _hint, _tab, _poff, _gidx):
             scan_calls["n"] += 1
             if scan_calls["n"] == 1:
                 return [], []
-            return [{
-                "Level": 80, "Skill": 100, "S.A.Lv": 80, "HP": 9000, "ATK": 8800, "AR_Lv": 0,
-                "box": [730, 210, 220, 90], "_band": [190, 320],
-                "_identity": {"player": "p0", "HP": 9000, "ATK": 8800, "Level": 80},
-            }], ["p0"]
+            return [
+                {
+                    "Level": 80,
+                    "Skill": 100,
+                    "S.A.Lv": 80,
+                    "HP": 9000,
+                    "ATK": 8800,
+                    "AR_Lv": 0,
+                    "box": [730, 210, 220, 90],
+                    "_band": [190, 320],
+                    "_identity": {"player": "p0", "HP": 9000, "ATK": 8800, "Level": 80},
+                }
+            ], ["p0"]
 
         with (
             patch.object(self.action, "_click_support_tab", return_value=True),

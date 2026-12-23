@@ -48,7 +48,9 @@ def _make_bgr_frame(*, homepage: bool = False) -> np.ndarray:
 class FormationFixesTests(unittest.TestCase):
     def setUp(self):
         self.shared = NS(current_lang="cn", IGNORE_LIST=[], auto_combat_mode=False)
-        self.helper = load_agent_module("agent/utils/action_helpers.py", info_share=self.shared)
+        self.helper = load_agent_module(
+            "agent/utils/action_helpers.py", info_share=self.shared
+        )
         self.module = load_agent_module(
             "agent/custom/action/formation.py",
             info_share=self.shared,
@@ -93,7 +95,9 @@ class FormationFixesTests(unittest.TestCase):
                 ctx = self._make_ctx()
                 ok = self.action.run(
                     ctx,
-                    NS(node_name="Global.AutoCombat.Formation", custom_action_param=raw),
+                    NS(
+                        node_name="Global.AutoCombat.Formation", custom_action_param=raw
+                    ),
                 )
                 self.assertTrue(ok)
                 ctx.run_task.assert_not_called()
@@ -101,11 +105,18 @@ class FormationFixesTests(unittest.TestCase):
 
     def test_support_only_preset_skips_disband(self):
         ctx = self._make_ctx()
-        payload = {"team": {"SUPPORT": {"position": 4, "rule": {"fallback": "highest_atk"}}}}
-        with patch.object(self.module.data_io, "find_target_files", return_value=payload):
+        payload = {
+            "team": {"SUPPORT": {"position": 4, "rule": {"fallback": "highest_atk"}}}
+        }
+        with patch.object(
+            self.module.data_io, "find_target_files", return_value=payload
+        ):
             ok = self.action.run(
                 ctx,
-                NS(node_name="Global.AutoCombat.Formation", custom_action_param="support_only.json"),
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="support_only.json",
+                ),
             )
         self.assertTrue(ok)
         ctx.run_task.assert_not_called()
@@ -115,7 +126,12 @@ class FormationFixesTests(unittest.TestCase):
         ctx = self._make_ctx()
 
         def recognize(entry, image, pipeline_override=None):
-            param = (pipeline_override or {}).get(entry, {}).get("recognition", {}).get("param", {})
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
             roi = param.get("roi")
             if roi == self.action.TEAM_COST_ROI:
                 return _ocr()  # Support screen has no TOTAL COST
@@ -128,100 +144,160 @@ class FormationFixesTests(unittest.TestCase):
             return _ocr()
 
         ctx.run_recognition.side_effect = recognize
-        payload = {"team": {"LEADER": {"name": "moritaka", "id": 4}, "SUPPORT": {"position": 4}}}
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "SUPPORT": {"position": 4},
+            }
+        }
         self.module.logger.error.reset_mock()
 
-        with patch.object(self.module.data_io, "find_target_files", return_value=payload), \
-             patch.object(self.module.ActionContext, "sleep_probe", return_value=True):
+        with (
+            patch.object(
+                self.module.data_io, "find_target_files", return_value=payload
+            ),
+            patch.object(self.module.ActionContext, "sleep_probe", return_value=True),
+        ):
             ok = self.action.run(
                 ctx,
-                NS(node_name="Global.AutoCombat.Formation", custom_action_param="preset.json"),
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
             )
 
         self.assertFalse(ok)
         # Only Global.GoBackToHomePage should be invoked via run_task (never UtilsOCR for disband)
-        disband_calls = [c for c in ctx.run_task.call_args_list if c.args and c.args[0] == "UtilsOCR"]
+        disband_calls = [
+            c for c in ctx.run_task.call_args_list if c.args and c.args[0] == "UtilsOCR"
+        ]
         self.assertEqual(disband_calls, [])
         ctx.run_task.assert_called_once_with("Global.GoBackToHomePage")
-        err_msgs = [str(c.args[0]) for c in self.module.logger.error.call_args_list if c.args]
+        err_msgs = [
+            str(c.args[0]) for c in self.module.logger.error.call_args_list if c.args
+        ]
         self.assertTrue(any("助战选择界面" in m for m in err_msgs), err_msgs)
         self.assertFalse(any("未找到解散按钮" in m for m in err_msgs), err_msgs)
 
     def test_already_empty_team_skips_disband_clicks(self):
         """When TOTAL COST is 0/98, skip clicking Disband completely and proceed to title scan."""
         ctx = self._make_ctx()
-        payload = {"team": {"LEADER": {"name": "moritaka", "id": 4}, "SUPPORT": {"position": 4}}}
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "SUPPORT": {"position": 4},
+            }
+        }
         titles = [
             NS(text="LEADER", box=[50, 105, 110, 30], score=0.98),
             NS(text="SUPPORT", box=[566, 105, 110, 30], score=0.98),
         ]
-        self.module.match_mgr.fuzzy_match.side_effect = (
-            lambda text, target, *a, **kw: str(target).upper() in str(text).upper()
+        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
+            str(target).upper() in str(text).upper()
         )
         self.helper.act_mgr.choose_filter = Mock(return_value=True)
         # Return empty on TraverseMatch so we stop cleanly after proving disband was skipped
         ctx.run_recognition.side_effect = [
             _ocr(("0/98", [1130, 510, 80, 30])),  # pre_cost read -> 0/98
-            NS(filtered_results=titles, all_results=titles, best_result=titles[0]),  # TITLE_ROI
+            NS(
+                filtered_results=titles, all_results=titles, best_result=titles[0]
+            ),  # TITLE_ROI
             NS(filtered_results=[], all_results=[], best_result=None),
             NS(filtered_results=[], all_results=[], best_result=None),
             NS(filtered_results=[], all_results=[], best_result=None),
         ]
 
-        with patch.object(self.module.data_io, "find_target_files", return_value=payload):
+        with patch.object(
+            self.module.data_io, "find_target_files", return_value=payload
+        ):
             ok = self.action.run(
                 ctx,
-                NS(node_name="Global.AutoCombat.Formation", custom_action_param="preset.json"),
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
             )
 
         self.assertFalse(ok)
-        disband_calls = [c for c in ctx.run_task.call_args_list if c.args and c.args[0] == "UtilsOCR"]
+        disband_calls = [
+            c for c in ctx.run_task.call_args_list if c.args and c.args[0] == "UtilsOCR"
+        ]
         self.assertEqual(disband_calls, [], "Empty team (0/98) must NOT click Disband")
 
     def test_non_empty_team_disbands_and_uses_widened_roi_and_fallback_tokens(self):
         ctx = self._make_ctx()
-        payload = {"team": {"LEADER": {"name": "moritaka", "id": 4}, "SUPPORT": {"position": 4}}}
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "SUPPORT": {"position": 4},
+            }
+        }
         # pre_cost = 24/98 -> must disband -> after disband cost = 0/98 -> title scan returns empty so stops cleanly
         ctx.run_recognition.side_effect = [
             _ocr(("24/98", [1130, 510, 80, 30])),  # pre_cost
-            _ocr(("0/98", [1130, 510, 80, 30])),   # post-disband cost
-            None,                                   # TITLE_ROI -> exit cleanly
+            _ocr(("0/98", [1130, 510, 80, 30])),  # post-disband cost
+            None,  # TITLE_ROI -> exit cleanly
         ]
 
-        with patch.object(self.module.data_io, "find_target_files", return_value=payload):
+        with patch.object(
+            self.module.data_io, "find_target_files", return_value=payload
+        ):
             ok = self.action.run(
                 ctx,
-                NS(node_name="Global.AutoCombat.Formation", custom_action_param="preset.json"),
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
             )
 
         self.assertFalse(ok)
-        disband_calls = [c for c in ctx.run_task.call_args_list if c.args and c.args[0] == "UtilsOCR"]
+        disband_calls = [
+            c for c in ctx.run_task.call_args_list if c.args and c.args[0] == "UtilsOCR"
+        ]
         self.assertEqual(len(disband_calls), 3)
         step1_cfg = disband_calls[0].kwargs["pipeline_override"]["UtilsOCR"]
-        self.assertEqual(step1_cfg["recognition"]["param"]["roi"], self.action.DISBAND_ROI)
-        self.assertEqual(step1_cfg["recognition"]["param"]["expected"], ["解散队伍", "解散"])
+        self.assertEqual(
+            step1_cfg["recognition"]["param"]["roi"], self.action.DISBAND_ROI
+        )
+        self.assertEqual(
+            step1_cfg["recognition"]["param"]["expected"], ["解散队伍", "解散"]
+        )
         self.assertEqual(step1_cfg["timeout"], 5000)
 
     def test_disband_missing_recovers_when_recheck_cost_is_zero(self):
         ctx = self._make_ctx()
-        payload = {"team": {"LEADER": {"name": "moritaka", "id": 4}, "SUPPORT": {"position": 4}}}
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "SUPPORT": {"position": 4},
+            }
+        }
         # Simulate pre_cost read as non-zero or None via title hit, disband step 1 fails, recheck cost is 0/98
         ctx.run_recognition.side_effect = [
             _ocr(("16/98", [1130, 510, 80, 30])),  # pre_cost
-            _ocr(("0/98", [1130, 510, 80, 30])),   # recheck_cost after disband step 1 failed
-            None,                                   # TITLE_ROI -> exit cleanly
+            _ocr(
+                ("0/98", [1130, 510, 80, 30])
+            ),  # recheck_cost after disband step 1 failed
+            None,  # TITLE_ROI -> exit cleanly
         ]
         # First run_task (disband step 1) fails; second is _safe_go_back_home
         ctx.run_task.side_effect = [_task_result(False), _task_result(True)]
         self.module.logger.error.reset_mock()
 
-        with patch.object(self.module.data_io, "find_target_files", return_value=payload):
+        with patch.object(
+            self.module.data_io, "find_target_files", return_value=payload
+        ):
             self.action.run(
                 ctx,
-                NS(node_name="Global.AutoCombat.Formation", custom_action_param="preset.json"),
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
             )
 
-        err_msgs = [str(c.args[0]) for c in self.module.logger.error.call_args_list if c.args]
+        err_msgs = [
+            str(c.args[0]) for c in self.module.logger.error.call_args_list if c.args
+        ]
         self.assertFalse(any("未找到解散按钮" in m for m in err_msgs), err_msgs)
 
     def test_loading_before_formation_waits_and_recovers(self):
@@ -229,12 +305,21 @@ class FormationFixesTests(unittest.TestCase):
         calls = {"cost": 0}
 
         def recognize(entry, image, pipeline_override=None):
-            param = (pipeline_override or {}).get(entry, {}).get("recognition", {}).get("param", {})
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
             roi = param.get("roi")
             if roi == self.action.TEAM_COST_ROI:
                 calls["cost"] += 1
                 # First 2 initial retries fail (screen still loading), 3rd succeeds with 0/98
-                return _ocr(("0/98", [1130, 510, 80, 30])) if calls["cost"] >= 3 else _ocr()
+                return (
+                    _ocr(("0/98", [1130, 510, 80, 30]))
+                    if calls["cost"] >= 3
+                    else _ocr()
+                )
             if roi == self.action.LOADING_ROI:
                 return _ocr(("LOADING", [30, 620, 120, 30]))
             return _ocr()
@@ -259,7 +344,10 @@ class TeamSelectFixesTests(unittest.TestCase):
                 ctx.tasker.stopping = False
                 ok = self.action.run(
                     ctx,
-                    NS(node_name="Global.AutoCombat.TeamSelect", custom_action_param=raw),
+                    NS(
+                        node_name="Global.AutoCombat.TeamSelect",
+                        custom_action_param=raw,
+                    ),
                 )
                 self.assertTrue(ok)
                 ctx.run_task.assert_not_called()
@@ -267,14 +355,21 @@ class TeamSelectFixesTests(unittest.TestCase):
     def test_open_team_modal_fails_fast_when_stuck_on_support_screen(self):
         ctx = Mock()
         ctx.tasker.stopping = False
-        ctx.tasker.controller.post_screencap.return_value.wait.return_value = NS(status=NS(succeeded=True))
+        ctx.tasker.controller.post_screencap.return_value.wait.return_value = NS(
+            status=NS(succeeded=True)
+        )
         ctx.tasker.controller.cached_image = _make_bgr_frame(homepage=False)
         ctx.run_task.side_effect = [_task_result(False), _task_result(True)]
 
         def recognize(entry, image, pipeline_override=None):
             if entry == "Global.TeamSelectClose":
                 return NS(hit=False)
-            param = (pipeline_override or {}).get(entry, {}).get("recognition", {}).get("param", {})
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
             if param.get("roi") == self.action.SUPPORT_RANK_ROI:
                 return _ocr(("RANK", [55, 220, 45, 20]))
             return NS(hit=False, best_result=None, filtered_results=[])
@@ -288,21 +383,30 @@ class TeamSelectFixesTests(unittest.TestCase):
 
         self.assertFalse(ok)
         # Only 1 UtilsOCR attempt before detecting support screen + 1 GoBackToHomePage
-        ocr_calls = [c for c in ctx.run_task.call_args_list if c.args and c.args[0] == "UtilsOCR"]
+        ocr_calls = [
+            c for c in ctx.run_task.call_args_list if c.args and c.args[0] == "UtilsOCR"
+        ]
         self.assertEqual(len(ocr_calls), 1)
 
 
 class GoBackAnnouncementGuardTests(unittest.TestCase):
     def setUp(self):
         self.module = load_agent_module("agent/custom/action/go_back.py")
-        self.argv = NS(node_name="Global.GoBackToHomePage", custom_action_param='"返回"')
+        self.argv = NS(
+            node_name="Global.GoBackToHomePage", custom_action_param='"返回"'
+        )
 
     def _run(self, ctx):
-        with patch.object(self.module.time, "sleep") as sleep_mock, redirect_stdout(io.StringIO()):
+        with (
+            patch.object(self.module.time, "sleep") as sleep_mock,
+            redirect_stdout(io.StringIO()),
+        ):
             ok = self.module.GoBack().run(ctx, self.argv)
         return ok, [c.args[0] for c in sleep_mock.call_args_list]
 
-    def test_homepage_frame_stops_immediately_and_never_clicks_top_left_announcement(self):
+    def test_homepage_frame_stops_immediately_and_never_clicks_top_left_announcement(
+        self,
+    ):
         """Reproduces Fig 5: on Homepage, GoBack must never click top-left announcement banner."""
         home_img = _make_bgr_frame(homepage=True)
         ctx = Mock()
@@ -383,7 +487,11 @@ class GoBackAnnouncementGuardTests(unittest.TestCase):
         def recognize(entry, image, pipeline_override):
             expected = pipeline_override[entry]["recognition"]["param"]["expected"]
             if expected == "LOADING":
-                return _ocr(("LOADING", [30, 620, 120, 30])) if image is sub_img else _ocr()
+                return (
+                    _ocr(("LOADING", [30, 620, 120, 30]))
+                    if image is sub_img
+                    else _ocr()
+                )
             # Even if '返回' would also match on loading frames, LOADING must win and prevent clicks
             return _ocr(("返回", [32, 40, 72, 36]))
 

@@ -52,7 +52,9 @@ def _get_support_rules() -> Any:
         return _SUPPORT_RULES_MOD
     if not _SUPPORT_RULES_PATH.is_file():
         raise FileNotFoundError(f"support_rules.py not found: {_SUPPORT_RULES_PATH}")
-    spec = importlib.util.spec_from_file_location("haa_replay_support_rules", _SUPPORT_RULES_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "haa_replay_support_rules", _SUPPORT_RULES_PATH
+    )
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Failed to load spec for {_SUPPORT_RULES_PATH}")
     mod = importlib.util.module_from_spec(spec)
@@ -111,7 +113,9 @@ def load_replay_records(path: str | Path) -> tuple[list[dict[str, Any]], int]:
             else:
                 skipped += 1
     if not records and skipped > 0:
-        raise ValueError(f"No valid replay records found in {dump_path} (skipped={skipped})")
+        raise ValueError(
+            f"No valid replay records found in {dump_path} (skipped={skipped})"
+        )
     return records, skipped
 
 
@@ -125,7 +129,9 @@ def load_rule_file(path: str | Path) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"Rule file must contain a JSON object: {rule_path}")
 
-    if isinstance(raw.get("team"), dict) and isinstance(raw["team"].get("SUPPORT"), dict):
+    if isinstance(raw.get("team"), dict) and isinstance(
+        raw["team"].get("SUPPORT"), dict
+    ):
         raw_support = raw["team"]["SUPPORT"]
     elif isinstance(raw.get("SUPPORT"), dict):
         raw_support = raw["SUPPORT"]
@@ -163,7 +169,9 @@ def hydrate_candidate(card: dict[str, Any]) -> dict[str, Any]:
             out["character_name"] = cid_text.lower()
             out["character_id"] = 0
     else:
-        out.setdefault("character_name", str(card.get("character_name") or "").strip().lower())
+        out.setdefault(
+            "character_name", str(card.get("character_name") or "").strip().lower()
+        )
 
     ar_id = str(card.get("ar_id") or "").strip()
     if ar_id:
@@ -203,7 +211,9 @@ def _canonical_card_view(card: dict[str, Any] | None) -> dict[str, Any] | None:
         elif key == "ar_id":
             view[key] = str(val or "").strip()
         else:
-            view[key] = "" if val is None else (val.strip() if isinstance(val, str) else val)
+            view[key] = (
+                "" if val is None else (val.strip() if isinstance(val, str) else val)
+            )
     return view
 
 
@@ -228,10 +238,16 @@ def _candidate_matches_rule(
         return False
     if rule.get("custom_filter") and rule.get("filter_expression"):
         try:
-            return bool(sr.eval_filter_expression(rule["filter_expression"], hydrated_card, ar_data))
+            return bool(
+                sr.eval_filter_expression(
+                    rule["filter_expression"], hydrated_card, ar_data
+                )
+            )
         except ValueError:
             return False
-    filters_ok, _ = sr.evaluate_filter_tree(hydrated_card, list(rule.get("filters") or []), ar_data)
+    filters_ok, _ = sr.evaluate_filter_tree(
+        hydrated_card, list(rule.get("filters") or []), ar_data
+    )
     return bool(filters_ok)
 
 
@@ -269,8 +285,10 @@ def verify_replay(
     sr = _get_support_rules()
     records, skipped = load_replay_records(dump_path)
     norm_rules = [_normalize_rule_dict(sr, rec.get("rule")) for rec in records]
-    resolved_ar_data = ar_data if ar_data is not None else (
-        _load_default_ar_data() if _needs_ar_data(sr, norm_rules) else {}
+    resolved_ar_data = (
+        ar_data
+        if ar_data is not None
+        else (_load_default_ar_data() if _needs_ar_data(sr, norm_rules) else {})
     )
 
     t0 = time.perf_counter()
@@ -291,18 +309,20 @@ def verify_replay(
         else:
             mismatch_count += 1
 
-        decisions.append({
-            "index": idx,
-            "consistent": consistent,
-            "pages_scanned": int(rec.get("pages_scanned") or 0),
-            "candidate_count": len(raw_candidates),
-            "recorded_selected": recorded_selected,
-            "replayed_selected": replayed_selected,
-            "replayed_score": replayed_score,
-            "replayed_matched": replayed_matched,
-            "replayed_reason": replayed_reason,
-            "diff_fields": diff_fields,
-        })
+        decisions.append(
+            {
+                "index": idx,
+                "consistent": consistent,
+                "pages_scanned": int(rec.get("pages_scanned") or 0),
+                "candidate_count": len(raw_candidates),
+                "recorded_selected": recorded_selected,
+                "replayed_selected": replayed_selected,
+                "replayed_score": replayed_score,
+                "replayed_matched": replayed_matched,
+                "replayed_reason": replayed_reason,
+                "diff_fields": diff_fields,
+            }
+        )
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
     total = len(records)
@@ -335,8 +355,14 @@ def diff_replay(
     records, skipped = load_replay_records(dump_path)
     new_rule = load_rule_file(rule_path)
     old_rules = [_normalize_rule_dict(sr, rec.get("rule")) for rec in records]
-    resolved_ar_data = ar_data if ar_data is not None else (
-        _load_default_ar_data() if _needs_ar_data(sr, old_rules + [new_rule]) else {}
+    resolved_ar_data = (
+        ar_data
+        if ar_data is not None
+        else (
+            _load_default_ar_data()
+            if _needs_ar_data(sr, old_rules + [new_rule])
+            else {}
+        )
     )
 
     t0 = time.perf_counter()
@@ -354,9 +380,13 @@ def diff_replay(
 
         if old_selected is not None:
             old_hyd = hydrate_candidate(old_selected)
-            old_score: float | None = round(float(sr.score_candidate(old_hyd, old_rule)), 4)
+            old_score: float | None = round(
+                float(sr.score_candidate(old_hyd, old_rule)), 4
+            )
             old_hit = _candidate_matches_rule(sr, old_hyd, old_rule, resolved_ar_data)
-            old_card_new_score: float | None = round(float(sr.score_candidate(old_hyd, new_rule)), 4)
+            old_card_new_score: float | None = round(
+                float(sr.score_candidate(old_hyd, new_rule)), 4
+            )
         else:
             old_score = None
             old_hit = False
@@ -377,24 +407,26 @@ def diff_replay(
             else None
         )
 
-        decisions.append({
-            "index": idx,
-            "changed": changed,
-            "pages_scanned": int(rec.get("pages_scanned") or 0),
-            "candidate_count": len(raw_candidates),
-            "old_selected": old_selected,
-            "new_selected": new_selected,
-            "old_hit": old_hit,
-            "new_hit": new_matched,
-            "hit_changed": old_hit != new_matched,
-            "hit_transition": f"{'hit' if old_hit else 'miss'}->{'hit' if new_matched else 'miss'}",
-            "old_score": old_score,
-            "old_card_new_score": old_card_new_score,
-            "new_score": new_score,
-            "score_delta": score_delta,
-            "new_reason": new_reason,
-            "diff_fields": diff_fields,
-        })
+        decisions.append(
+            {
+                "index": idx,
+                "changed": changed,
+                "pages_scanned": int(rec.get("pages_scanned") or 0),
+                "candidate_count": len(raw_candidates),
+                "old_selected": old_selected,
+                "new_selected": new_selected,
+                "old_hit": old_hit,
+                "new_hit": new_matched,
+                "hit_changed": old_hit != new_matched,
+                "hit_transition": f"{'hit' if old_hit else 'miss'}->{'hit' if new_matched else 'miss'}",
+                "old_score": old_score,
+                "old_card_new_score": old_card_new_score,
+                "new_score": new_score,
+                "score_delta": score_delta,
+                "new_reason": new_reason,
+                "diff_fields": diff_fields,
+            }
+        )
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
     total = len(records)
@@ -505,7 +537,9 @@ def main(argv: list[str] | None = None) -> int:
         _emit_output(report, args.as_json)
         return code
     except Exception as exc:
-        _emit_output({"mode": "error", "status": "error", "error": str(exc)}, args.as_json)
+        _emit_output(
+            {"mode": "error", "status": "error", "error": str(exc)}, args.as_json
+        )
         return 1
 
 

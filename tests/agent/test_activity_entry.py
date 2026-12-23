@@ -49,7 +49,8 @@ class ActivityScreen(CustomRecognition):
         # The first-clear return leaves a quest card in the home-entry ROI.
         # This is the OCR text and box captured on 2026-10-02 at 16:00:26.
         if self.state["screen"] == "quests" and any(
-            re.search(pattern, "活动（自由）") for pattern in self.state["entry_patterns"]
+            re.search(pattern, "活动（自由）")
+            for pattern in self.state["entry_patterns"]
         ):
             return [596, 606, 84, 19]
         return None
@@ -69,8 +70,7 @@ class ActivityAction(CustomAction):
                 return True
             self.state["opens"] += 1
             self.state["screen"] = (
-                "quests" if self.state["opens"] > self.state["failed_opens"]
-                else "map"
+                "quests" if self.state["opens"] > self.state["failed_opens"] else "map"
             )
         elif argv.node_name == "Activity.Select":
             return self.state["screen"] == "quests"
@@ -82,36 +82,64 @@ class ActivityAction(CustomAction):
 
 
 class ActivityEntryTests(unittest.TestCase):
-    def replay(self, failed_opens, screen="home", entry_visible=True,
-               first_clear_return=False):
-        state = dict(screen=screen, opens=0, failed_opens=failed_opens,
-                     entry_visible=entry_visible, started_combat=False, visited=[],
-                     wrong_quest_clicks=0)
-        pipeline = json.loads((ROOT / "assets/resource/base/pipeline/combat/activity.json")
-                              .read_text(encoding="utf-8"))
-        state["entry_patterns"] = pipeline["Activity.Go"]["recognition"]["param"]["expected"]
+    def replay(
+        self, failed_opens, screen="home", entry_visible=True, first_clear_return=False
+    ):
+        state = dict(
+            screen=screen,
+            opens=0,
+            failed_opens=failed_opens,
+            entry_visible=entry_visible,
+            started_combat=False,
+            visited=[],
+            wrong_quest_clicks=0,
+        )
+        pipeline = json.loads(
+            (ROOT / "assets/resource/base/pipeline/combat/activity.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        state["entry_patterns"] = pipeline["Activity.Go"]["recognition"]["param"][
+            "expected"
+        ]
         entry = "Activity.Entry"
         if first_clear_return:
             # Use the interface producer's real return target, not a duplicate
             # route invented by this test. The reward page has just closed.
-            interface = json.loads((ROOT / "assets/interface.json").read_text(encoding="utf-8"))
+            interface = json.loads(
+                (ROOT / "assets/interface.json").read_text(encoding="utf-8")
+            )
             entry = "Global.AutoCombat.BacktoEntry"
-            pipeline[entry] = interface["option"]["custom_stage_Activity"]["pipeline_override"][entry]
+            pipeline[entry] = interface["option"]["custom_stage_Activity"][
+                "pipeline_override"
+            ][entry]
         # Stub only device/agent boundaries; run the production next/on_error,
         # JumpBack and max_hit logic in the real MaaFramework scheduler.
         for name in ("Global.Entry", "Global.AutoCombat.Entry"):
             pipeline[name] = {"next": []}
-        for name in ("Activity.Go", "Activity.Select", "Global.Entry",
-                     "Global.AutoCombat.Entry"):
+        for name in (
+            "Activity.Go",
+            "Activity.Select",
+            "Global.Entry",
+            "Global.AutoCombat.Entry",
+        ):
             pipeline[name]["action"] = {
-                "type": "Custom", "param": {"custom_action": "ReplayAction"}
+                "type": "Custom",
+                "param": {"custom_action": "ReplayAction"},
             }
         pipeline["Activity.Go"]["recognition"] = {
-            "type": "Custom", "param": {"custom_recognition": "ReplayScreen"}
+            "type": "Custom",
+            "param": {"custom_recognition": "ReplayScreen"},
         }
         for node in pipeline.values():
-            node.update(pre_delay=0, post_delay=0, pre_wait_freezes=0,
-                        post_wait_freezes=0, timeout=10, rate_limit=1)
+            node.update(
+                pre_delay=0,
+                post_delay=0,
+                pre_wait_freezes=0,
+                post_wait_freezes=0,
+                timeout=10,
+                rate_limit=1,
+            )
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
@@ -174,7 +202,9 @@ class ActivityEntryTests(unittest.TestCase):
 
     def test_first_clear_return_selects_from_current_list_without_reopening(self):
         state, succeeded = self.replay(
-            failed_opens=0, screen="quests", first_clear_return=True,
+            failed_opens=0,
+            screen="quests",
+            first_clear_return=True,
         )
         self.assertTrue(succeeded, state["visited"])
         self.assertTrue(state["started_combat"], state["visited"])
@@ -190,12 +220,21 @@ class ActivityEntryTests(unittest.TestCase):
             ("resource_en", ("Event", "Current Events"), "Event (Free)"),
         ):
             with self.subTest(resource=resource):
-                path = ROOT / "assets/resource" / resource / "pipeline/combat/activity.json"
+                path = (
+                    ROOT
+                    / "assets/resource"
+                    / resource
+                    / "pipeline/combat/activity.json"
+                )
                 node = json.loads(path.read_text(encoding="utf-8"))["Activity.Go"]
                 patterns = node["recognition"]["param"]["expected"]
                 for label in labels:
-                    self.assertTrue(any(re.search(pattern, label) for pattern in patterns), label)
-                self.assertFalse(any(re.search(pattern, category) for pattern in patterns))
+                    self.assertTrue(
+                        any(re.search(pattern, label) for pattern in patterns), label
+                    )
+                self.assertFalse(
+                    any(re.search(pattern, category) for pattern in patterns)
+                )
 
 
 if __name__ == "__main__":

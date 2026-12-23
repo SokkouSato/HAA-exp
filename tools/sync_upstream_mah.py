@@ -226,7 +226,9 @@ def load_json_doc(path: Path) -> dict[str, Any]:
 def dump_json_doc(path: Path, data: dict[str, Any]) -> None:
     """Write a dictionary to a UTF-8 JSON file with 4-space indentation."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=4) + "\n", encoding="utf-8"
+    )
 
 
 def _normalize_lang(lang: str) -> str:
@@ -239,7 +241,11 @@ def _normalize_lang(lang: str) -> str:
 def _rewrite_weekly_json_paths(node: Any) -> None:
     if isinstance(node, dict):
         for k, v in node.items():
-            if k == "json_path" and isinstance(v, str) and v.startswith("MAH.weekly_missions"):
+            if (
+                k == "json_path"
+                and isinstance(v, str)
+                and v.startswith("MAH.weekly_missions")
+            ):
                 node[k] = "HAA.weekly_missions" + v[len("MAH.weekly_missions") :]
             else:
                 _rewrite_weekly_json_paths(v)
@@ -248,7 +254,9 @@ def _rewrite_weekly_json_paths(node: Any) -> None:
             _rewrite_weekly_json_paths(item)
 
 
-def compatibilize_interface_doc(doc: dict[str, Any], version_override: str | None = None) -> dict[str, Any]:
+def compatibilize_interface_doc(
+    doc: dict[str, Any], version_override: str | None = None
+) -> dict[str, Any]:
     """Compatibilize an upstream MAH interface.json dictionary for HAA."""
     out = copy.deepcopy(doc)
     out["name"] = "HAA"
@@ -279,14 +287,20 @@ def compatibilize_interface_doc(doc: dict[str, Any], version_override: str | Non
         out["option"] = options
 
     if "select_support_fast" not in options:
-        options["select_support_fast"] = copy.deepcopy(DEFAULT_SELECT_SUPPORT_FAST_OPTION)
+        options["select_support_fast"] = copy.deepcopy(
+            DEFAULT_SELECT_SUPPORT_FAST_OPTION
+        )
 
     choose_stage_ap = options.get("choose_stage_AP")
-    if isinstance(choose_stage_ap, dict) and isinstance(choose_stage_ap.get("cases"), list):
+    if isinstance(choose_stage_ap, dict) and isinstance(
+        choose_stage_ap.get("cases"), list
+    ):
         for case in choose_stage_ap["cases"]:
             if not isinstance(case, dict):
                 continue
-            case_opts = case.get("option") if isinstance(case.get("option"), list) else []
+            case_opts = (
+                case.get("option") if isinstance(case.get("option"), list) else []
+            )
             if (
                 case.get("name") == "自定义每日任务"
                 or case.get("label") == "$custom_stage_AP"
@@ -315,7 +329,8 @@ def compatibilize_interface_doc(doc: dict[str, Any], version_override: str | Non
                 continue
             default_val = inp.get("default")
             if is_select_json or (
-                isinstance(default_val, str) and default_val.strip().lower() in {"default.json", "flower.json"}
+                isinstance(default_val, str)
+                and default_val.strip().lower() in {"default.json", "flower.json"}
             ):
                 inp["default"] = ""
 
@@ -330,7 +345,9 @@ def compatibilize_locale_doc(doc: dict[str, Any], lang: str) -> dict[str, Any]:
     show_path = out.get("current_progress_show_path")
     if isinstance(show_path, str):
         normalized_path = show_path.replace("\\", "/")
-        if normalized_path == "./config/config.json" or normalized_path.endswith("config/config.json"):
+        if normalized_path == "./config/config.json" or normalized_path.endswith(
+            "config/config.json"
+        ):
             out["current_progress_show_path"] = "./data/state.json"
 
     for key, value in LOCALE_SELECT_SUPPORT_FAST[norm_lang].items():
@@ -362,12 +379,19 @@ def compatibilize_global_combat_pipeline(
 
     if isinstance(target_pipeline, dict):
         for fc_node in FIRST_CLEAR_NODES:
-            if fc_node in target_pipeline and isinstance(target_pipeline[fc_node], dict):
+            if fc_node in target_pipeline and isinstance(
+                target_pipeline[fc_node], dict
+            ):
                 out[fc_node] = copy.deepcopy(target_pipeline[fc_node])
 
-        if "Global.AutoCombat.FirstClear" in out and isinstance(out.get("Global.AutoCombat.Count"), dict):
+        if "Global.AutoCombat.FirstClear" in out and isinstance(
+            out.get("Global.AutoCombat.Count"), dict
+        ):
             count_next = out["Global.AutoCombat.Count"].get("next")
-            if isinstance(count_next, list) and "Global.AutoCombat.FirstClear" not in count_next:
+            if (
+                isinstance(count_next, list)
+                and "Global.AutoCombat.FirstClear" not in count_next
+            ):
                 count_next.append("Global.AutoCombat.FirstClear")
 
         if isinstance(out.get("Global.AutoCombat.Back0"), dict):
@@ -388,7 +412,9 @@ def compatibilize_global_combat_pipeline(
 
         target_back_support = target_pipeline.get("Global.AutoCombat.BackSupport")
         if isinstance(target_back_support, dict):
-            reco_param = (target_back_support.get("recognition") or {}).get("param") or {}
+            reco_param = (target_back_support.get("recognition") or {}).get(
+                "param"
+            ) or {}
             if (
                 reco_param.get("roi") == TIGHTENED_BACK_SUPPORT_ROI
                 and reco_param.get("count") == TIGHTENED_BACK_SUPPORT_COUNT
@@ -398,7 +424,9 @@ def compatibilize_global_combat_pipeline(
                         target_back_support["recognition"]
                     )
                 else:
-                    out["Global.AutoCombat.BackSupport"] = copy.deepcopy(target_back_support)
+                    out["Global.AutoCombat.BackSupport"] = copy.deepcopy(
+                        target_back_support
+                    )
 
     return out
 
@@ -420,7 +448,9 @@ def _load_tool_module(module_name: str) -> ModuleType | None:
 
 def _run_build_avatar_index(haa_assets: Path) -> bool:
     index_dir = haa_assets / "index"
-    if not ((index_dir / "characters.json").is_file() and (index_dir / "ar.json").is_file()):
+    if not (
+        (index_dir / "characters.json").is_file() and (index_dir / "ar.json").is_file()
+    ):
         return False
     script_path = TOOLS_DIR / "build_avatar_index.py"
     if not script_path.is_file():
@@ -482,7 +512,9 @@ def sync_missing_images_and_index(
     added_images: list[str] = []
     optimized_images: list[str] = []
     optimize_mod = None if dry_run else _load_tool_module("optimize_pngs")
-    optimize_fn = getattr(optimize_mod, "_optimize_one_template", None) if optimize_mod else None
+    optimize_fn = (
+        getattr(optimize_mod, "_optimize_one_template", None) if optimize_mod else None
+    )
 
     if res_image_dir.is_dir():
         for src_png in sorted(res_image_dir.rglob("*.png")):
@@ -547,7 +579,9 @@ def sync_mah_assets(
 
     src_interface = mah_assets / "interface.json"
     if src_interface.is_file():
-        compat_interface = compatibilize_interface_doc(load_json_doc(src_interface), version_override=version_override)
+        compat_interface = compatibilize_interface_doc(
+            load_json_doc(src_interface), version_override=version_override
+        )
         updated_files.append("interface.json")
         if not dry_run:
             dump_json_doc(haa_assets / "interface.json", compat_interface)
@@ -610,7 +644,9 @@ def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> Path:
     with zipfile.ZipFile(zip_path) as zf:
         for member in zf.infolist():
             member_path = (dest_dir / member.filename).resolve()
-            if not (member_path == dest_resolved or dest_resolved in member_path.parents):
+            if not (
+                member_path == dest_resolved or dest_resolved in member_path.parents
+            ):
                 raise ValueError(f"Unsafe zip entry path: {member.filename!r}")
         zf.extractall(dest_dir)
 
@@ -625,7 +661,10 @@ def _download_github_zipball(url: str, dest_dir: Path, name: str) -> Path:
     extract_dir = dest_dir / name
     extract_dir.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": "HAA-sync-upstream/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp, archive_path.open("wb") as out:
+    with (
+        urllib.request.urlopen(req, timeout=60) as resp,
+        archive_path.open("wb") as out,
+    ):
         shutil.copyfileobj(resp, out)
     return _safe_extract_zip(archive_path, extract_dir)
 
@@ -635,7 +674,11 @@ def _find_MAH_weekly_paths(node: Any, prefix: str = "") -> list[str]:
     if isinstance(node, dict):
         for k, v in node.items():
             path = f"{prefix}.{k}" if prefix else k
-            if k == "json_path" and isinstance(v, str) and v.startswith("MAH.weekly_missions"):
+            if (
+                k == "json_path"
+                and isinstance(v, str)
+                and v.startswith("MAH.weekly_missions")
+            ):
                 hits.append(f"{path}={v!r}")
             else:
                 hits.extend(_find_MAH_weekly_paths(v, path))
@@ -657,20 +700,28 @@ def check_current_assets(haa_assets: Path) -> list[str]:
         if iface.get("name") != "HAA":
             errors.append(f"interface.json name={iface.get('name')!r}, expected 'HAA'")
         if iface.get("agent") != REQUIRED_AGENT_CONFIG:
-            errors.append(f"interface.json agent={iface.get('agent')!r}, expected {REQUIRED_AGENT_CONFIG!r}")
+            errors.append(
+                f"interface.json agent={iface.get('agent')!r}, expected {REQUIRED_AGENT_CONFIG!r}"
+            )
 
         tasks = iface.get("task") or []
         for entry_name in ("Combat.Entry", "Dungeon.Entry"):
-            matched = [t for t in tasks if isinstance(t, dict) and t.get("entry") == entry_name]
+            matched = [
+                t for t in tasks if isinstance(t, dict) and t.get("entry") == entry_name
+            ]
             if not matched:
                 errors.append(f"interface.json missing task with entry={entry_name!r}")
             for task in matched:
                 if "select_support_fast" not in (task.get("option") or []):
-                    errors.append(f"interface.json task {entry_name!r} missing 'select_support_fast' option")
+                    errors.append(
+                        f"interface.json task {entry_name!r} missing 'select_support_fast' option"
+                    )
 
         options = iface.get("option") or {}
         if "select_support_fast" not in options:
-            errors.append("interface.json missing option definition 'select_support_fast'")
+            errors.append(
+                "interface.json missing option definition 'select_support_fast'"
+            )
 
         custom_cases = [
             c
@@ -683,7 +734,9 @@ def check_current_assets(haa_assets: Path) -> list[str]:
             )
         ]
         if not custom_cases:
-            errors.append("interface.json missing choose_stage_AP case '自定义每日任务'")
+            errors.append(
+                "interface.json missing choose_stage_AP case '自定义每日任务'"
+            )
         else:
             for case in custom_cases:
                 po = case.get("pipeline_override") or {}
@@ -696,7 +749,9 @@ def check_current_assets(haa_assets: Path) -> list[str]:
 
         mah_paths = _find_MAH_weekly_paths(iface)
         if mah_paths:
-            errors.append(f"interface.json contains unmigrated MAH.weekly_missions json_path: {', '.join(mah_paths)}")
+            errors.append(
+                f"interface.json contains unmigrated MAH.weekly_missions json_path: {', '.join(mah_paths)}"
+            )
 
         for opt_name, opt_def in options.items():
             if not isinstance(opt_def, dict):
@@ -727,7 +782,9 @@ def check_current_assets(haa_assets: Path) -> list[str]:
                     f"{rel_path.as_posix()} {key}={loc_doc.get(key)!r}, expected {expected_val!r}"
                 )
 
-    gc_path = haa_assets / "resource" / "base" / "pipeline" / "combat" / "global_combat.json"
+    gc_path = (
+        haa_assets / "resource" / "base" / "pipeline" / "combat" / "global_combat.json"
+    )
     if not gc_path.is_file():
         errors.append(f"Missing global_combat.json: {gc_path}")
     else:
@@ -735,13 +792,18 @@ def check_current_assets(haa_assets: Path) -> list[str]:
         for node_name in STRIP_ON_ERROR_NODES:
             node = gc_doc.get(node_name)
             if isinstance(node, dict) and "on_error" in node:
-                errors.append(f"global_combat.json {node_name} still has error-masking 'on_error'")
+                errors.append(
+                    f"global_combat.json {node_name} still has error-masking 'on_error'"
+                )
         for fc_node in FIRST_CLEAR_NODES:
             if fc_node not in gc_doc:
                 errors.append(f"global_combat.json missing {fc_node}")
         back_support = gc_doc.get("Global.AutoCombat.BackSupport")
         bs_param = ((back_support or {}).get("recognition") or {}).get("param") or {}
-        if bs_param.get("roi") != TIGHTENED_BACK_SUPPORT_ROI or bs_param.get("count") != TIGHTENED_BACK_SUPPORT_COUNT:
+        if (
+            bs_param.get("roi") != TIGHTENED_BACK_SUPPORT_ROI
+            or bs_param.get("count") != TIGHTENED_BACK_SUPPORT_COUNT
+        ):
             errors.append(
                 "global_combat.json Global.AutoCombat.BackSupport expected "
                 f"roi={TIGHTENED_BACK_SUPPORT_ROI}, count={TIGHTENED_BACK_SUPPORT_COUNT}; "
@@ -751,7 +813,9 @@ def check_current_assets(haa_assets: Path) -> list[str]:
     auto_combat_dir = haa_assets / "data" / "auto_combat"
     if auto_combat_dir.is_dir():
         for stem in BUILTIN_PRESET_STEMS:
-            if (auto_combat_dir / f"{stem}.json").exists() or (auto_combat_dir / stem).exists():
+            if (auto_combat_dir / f"{stem}.json").exists() or (
+                auto_combat_dir / stem
+            ).exists():
                 errors.append(f"Found forbidden built-in auto_combat preset: {stem}")
 
     for fname in INDEX_FILES:
@@ -828,14 +892,18 @@ def main(argv: list[str] | None = None) -> int:
     if not args.fetch and args.mah_dir is None and args.res_dir is None:
         if args.bump_version:
             iface_path = haa_assets / "interface.json"
-            updated = compatibilize_interface_doc(load_json_doc(iface_path), version_override=args.bump_version)
+            updated = compatibilize_interface_doc(
+                load_json_doc(iface_path), version_override=args.bump_version
+            )
             if not args.dry_run:
                 dump_json_doc(iface_path, updated)
             print(
                 f"[OK] {'Would bump' if args.dry_run else 'Bumped'} interface.json version to {args.bump_version}."
             )
             return 0
-        parser.error("Specify --check-current, --fetch, --mah-dir/--res-dir, or --bump-version.")
+        parser.error(
+            "Specify --check-current, --fetch, --mah-dir/--res-dir, or --bump-version."
+        )
 
     if args.fetch:
         with tempfile.TemporaryDirectory(prefix="haa_sync_") as tmp:
@@ -843,14 +911,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[INFO] Downloading {UPSTREAM_MAH_ZIP_URL} ...")
             mah_dir = _download_github_zipball(UPSTREAM_MAH_ZIP_URL, tmp_root, "MAH")
             print(f"[INFO] Downloading {UPSTREAM_RES_ZIP_URL} ...")
-            res_dir = _download_github_zipball(UPSTREAM_RES_ZIP_URL, tmp_root, "mah_res")
+            res_dir = _download_github_zipball(
+                UPSTREAM_RES_ZIP_URL, tmp_root, "mah_res"
+            )
             mah_summary = sync_mah_assets(
                 mah_dir,
                 haa_assets,
                 version_override=args.bump_version,
                 dry_run=args.dry_run,
             )
-            res_summary = sync_missing_images_and_index(res_dir, haa_assets, dry_run=args.dry_run)
+            res_summary = sync_missing_images_and_index(
+                res_dir, haa_assets, dry_run=args.dry_run
+            )
     else:
         mah_summary = (
             sync_mah_assets(
@@ -863,7 +935,9 @@ def main(argv: list[str] | None = None) -> int:
             else {"updated_files": [], "added_mah_images": [], "dry_run": args.dry_run}
         )
         res_summary = (
-            sync_missing_images_and_index(args.res_dir, haa_assets, dry_run=args.dry_run)
+            sync_missing_images_and_index(
+                args.res_dir, haa_assets, dry_run=args.dry_run
+            )
             if args.res_dir is not None
             else {
                 "copied_indexes": [],
@@ -876,7 +950,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.mah_dir is None and args.bump_version:
             iface_path = haa_assets / "interface.json"
-            updated = compatibilize_interface_doc(load_json_doc(iface_path), version_override=args.bump_version)
+            updated = compatibilize_interface_doc(
+                load_json_doc(iface_path), version_override=args.bump_version
+            )
             if not args.dry_run:
                 dump_json_doc(iface_path, updated)
 

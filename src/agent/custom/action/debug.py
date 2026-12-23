@@ -21,8 +21,9 @@ class Debug(CustomAction):
             case "Debug.Match":
                 logger.debug(f"匹配识别详情: {argv.reco_detail}")
                 #
-            case "Debug.Do": 
+            case "Debug.Do":
                 import time
+
                 context.tasker.controller.post_touch_down(330, 550)
                 logger.debug("在 (330, 550) 按下")
                 time.sleep(0.5)
@@ -34,5 +35,5 @@ class Debug(CustomAction):
             case _:
                 logger.debug(f"当前节点名: {argv.node_name}")
                 #
-        
+
         return True

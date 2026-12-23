@@ -8,7 +8,15 @@ import random
 import re
 import time
 from typing import Any
-from utils import logger, timeout_mgr, match_mgr, act_mgr, data_io, proj_path, info_share
+from utils import (
+    logger,
+    timeout_mgr,
+    match_mgr,
+    act_mgr,
+    data_io,
+    proj_path,
+    info_share,
+)
 
 try:
     import numpy as _np
@@ -20,6 +28,7 @@ try:
 except (ImportError, ModuleNotFoundError):
     import importlib.util as _ilu
     from pathlib import Path as _Path
+
     _sr_path = _Path(__file__).resolve().parents[2] / "utils" / "support_rules.py"
     if _sr_path.is_file():
         _sr_spec = _ilu.spec_from_file_location("haa_support_rules", _sr_path)
@@ -33,7 +42,10 @@ try:
 except (ImportError, ModuleNotFoundError):
     import importlib.util as _ilu_ai
     from pathlib import Path as _Path_ai
-    _ai_path = _Path_ai(__file__).resolve().parents[2] / "utils" / "avatar_identifier.py"
+
+    _ai_path = (
+        _Path_ai(__file__).resolve().parents[2] / "utils" / "avatar_identifier.py"
+    )
     if _ai_path.is_file():
         _ai_spec = _ilu_ai.spec_from_file_location("haa_avatar_identifier", _ai_path)
         avatar_identifier = _ilu_ai.module_from_spec(_ai_spec)
@@ -46,7 +58,10 @@ try:
 except (ImportError, ModuleNotFoundError):
     import importlib.util as _ilu_sfs
     from pathlib import Path as _Path_sfs
-    _sfs_path = _Path_sfs(__file__).resolve().parents[2] / "utils" / "support_fast_scan.py"
+
+    _sfs_path = (
+        _Path_sfs(__file__).resolve().parents[2] / "utils" / "support_fast_scan.py"
+    )
     if _sfs_path.is_file():
         _sfs_spec = _ilu_sfs.spec_from_file_location("haa_support_fast_scan", _sfs_path)
         support_fast_scan = _ilu_sfs.module_from_spec(_sfs_spec)
@@ -59,6 +74,7 @@ try:
 except (ImportError, ModuleNotFoundError):
     import importlib.util as _ilu_srp
     from pathlib import Path as _Path_srp
+
     _srp_path = _Path_srp(__file__).resolve().parents[2] / "utils" / "support_replay.py"
     if _srp_path.is_file():
         _srp_spec = _ilu_srp.spec_from_file_location("haa_support_replay", _srp_path)
@@ -75,19 +91,34 @@ except (ImportError, ModuleNotFoundError):
 
 try:
     from utils import perf_telemetry as _pt
+
     _perf_span = getattr(_pt, "safe_span", None) or _pt.span
 except Exception:
-    class _NoopSpan:
-        def set(self, **_kw): return self
-        def __enter__(self): return self
-        def __exit__(self, *_a): return False
 
-    def _perf_span(*_a, **_kw): return _NoopSpan()
+    class _NoopSpan:
+        def set(self, **_kw):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _perf_span(*_a, **_kw):
+        return _NoopSpan()
 
 
 _METRIC_KEYS = (
-    "Level", "Skill", "S.A.Lv", "ATK", "HP",
-    "SLevel", "SSkill", "SATK", "SHP",
+    "Level",
+    "Skill",
+    "S.A.Lv",
+    "ATK",
+    "HP",
+    "SLevel",
+    "SSkill",
+    "SATK",
+    "SHP",
 )
 _TYPE_B_KEYS = ("SLevel", "SSkill", "SATK", "SHP")
 _QUEST_COUNTER_ELEMENT = (
@@ -140,10 +171,16 @@ class SelectSupport(CustomAction):
         self.all_res = {}
         self.last_fingerprint = []
         self.DATA_PATH = proj_path.AUTO_COMBAT_DIR
-        self.UI_DATA = (resource_repo.get_ui_data() if resource_repo else None) or data_io.read_data(proj_path.UI_FILE)
-        self.CHAR_DATA = (resource_repo.get_char_data() if resource_repo else None) or data_io.read_data(proj_path.CHAR_FILE)
+        self.UI_DATA = (
+            resource_repo.get_ui_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.UI_FILE)
+        self.CHAR_DATA = (
+            resource_repo.get_char_data() if resource_repo else None
+        ) or data_io.read_data(proj_path.CHAR_FILE)
         ar_file = getattr(proj_path, "AR_FILE", None)
-        self.AR_DATA = (resource_repo.get_ar_data() if resource_repo else None) or (data_io.read_data(ar_file) if ar_file else {})
+        self.AR_DATA = (resource_repo.get_ar_data() if resource_repo else None) or (
+            data_io.read_data(ar_file) if ar_file else {}
+        )
         self.raw_box = None
         self.swipe_time = 0
         self.page = 0
@@ -216,7 +253,9 @@ class SelectSupport(CustomAction):
         return False
 
     @classmethod
-    def _normalize_support_params(cls, raw_data: dict | None) -> tuple[dict, list[str], str]:
+    def _normalize_support_params(
+        cls, raw_data: dict | None
+    ) -> tuple[dict, list[str], str]:
         """清理空筛选条件，仅保留用户实际填写的过滤与排序字段。"""
         if not isinstance(raw_data, dict):
             return {}, [], "best"
@@ -265,7 +304,9 @@ class SelectSupport(CustomAction):
     def _support_tab_template(self, element: str | None) -> str:
         if not element:
             return ""
-        support_ui = self.UI_DATA.get("support", {}) if isinstance(self.UI_DATA, dict) else {}
+        support_ui = (
+            self.UI_DATA.get("support", {}) if isinstance(self.UI_DATA, dict) else {}
+        )
         key = "default" if element == "god" else element
         raw_filter = support_ui.get(key, "")
         return act_mgr.normalize_template_path(raw_filter) if raw_filter else ""
@@ -296,7 +337,9 @@ class SelectSupport(CustomAction):
         ctrl.post_click(x, y).wait()
         return True
 
-    def _wait_support_ready(self, context: Context, min_delay: float = 0.0, max_wait: float = 3.5) -> None:
+    def _wait_support_ready(
+        self, context: Context, min_delay: float = 0.0, max_wait: float = 3.5
+    ) -> None:
         if min_delay > 0:
             time.sleep(min_delay)
         if self._get_controller(context) is None:
@@ -310,7 +353,11 @@ class SelectSupport(CustomAction):
                 "UtilsOCR",
                 img,
                 pipeline_override={
-                    "UtilsOCR": {"recognition": {"param": {"roi": [1140, 680, 140, 40], "expected": [""]}}}
+                    "UtilsOCR": {
+                        "recognition": {
+                            "param": {"roi": [1140, 680, 140, 40], "expected": [""]}
+                        }
+                    }
                 },
             )
             loading_txt = "".join(
@@ -326,13 +373,19 @@ class SelectSupport(CustomAction):
             "UtilsOCR",
             current_image,
             pipeline_override={
-                "UtilsOCR": {"recognition": {"param": {"roi": [10, 90, 95, 75], "expected": [""]}}}
+                "UtilsOCR": {
+                    "recognition": {
+                        "param": {"roi": [10, 90, 95, 75], "expected": [""]}
+                    }
+                }
             },
         )
         items = getattr(res, "all_results", None) or []
         return " ".join(str(getattr(r, "text", "") or "").lower() for r in items)
 
-    def _click_support_tab(self, context: Context, template_path: str, element: str | None = None) -> bool:
+    def _click_support_tab(
+        self, context: Context, template_path: str, element: str | None = None
+    ) -> bool:
         tab_key = (element or "").strip().lower()
         if not tab_key and template_path:
             m = re.search(r"support_([a-z0-9]+)\.png", template_path.lower())
@@ -364,15 +417,15 @@ class SelectSupport(CustomAction):
                             "roi": [110, 93, 799, 72],
                         }
                     },
-                    "action": {
-                        "type": "Click"
-                    },
+                    "action": {"type": "Click"},
                 }
             },
         )
         return bool(res and getattr(getattr(res, "status", None), "succeeded", True))
 
-    def _infer_preferred_element(self, context: Context, support_data: dict) -> str | None:
+    def _infer_preferred_element(
+        self, context: Context, support_data: dict
+    ) -> str | None:
         explicit = str(support_data.get("element") or "").strip().lower()
         if explicit:
             return explicit
@@ -392,7 +445,11 @@ class SelectSupport(CustomAction):
         quest_text = str(getattr(session, "current_quest_name", "") or "").lower()
         if not quest_text:
             try:
-                image = getattr(getattr(getattr(context, "tasker", None), "controller", None), "cached_image", None)
+                image = getattr(
+                    getattr(getattr(context, "tasker", None), "controller", None),
+                    "cached_image",
+                    None,
+                )
                 if image is not None:
                     title_ocr = context.run_recognition(
                         "UtilsOCR",
@@ -400,13 +457,18 @@ class SelectSupport(CustomAction):
                         pipeline_override={
                             "UtilsOCR": {
                                 "recognition": {
-                                    "param": {"roi": [920, 40, 355, 70], "expected": [""]}
+                                    "param": {
+                                        "roi": [920, 40, 355, 70],
+                                        "expected": [""],
+                                    }
                                 }
                             }
                         },
                     )
                     items = getattr(title_ocr, "all_results", None) or []
-                    quest_text = " ".join(str(getattr(r, "text", "") or "") for r in items).lower()
+                    quest_text = " ".join(
+                        str(getattr(r, "text", "") or "") for r in items
+                    ).lower()
             except Exception:
                 quest_text = ""
 
@@ -432,7 +494,13 @@ class SelectSupport(CustomAction):
                 return str(info["element"])
         return ""
 
-    def _choose_best_candidate(self, support_data: dict, keywords: list[str], select_mode: str, preferred_element: str | None):
+    def _choose_best_candidate(
+        self,
+        support_data: dict,
+        keywords: list[str],
+        select_mode: str,
+        preferred_element: str | None,
+    ):
         chooser = act_mgr.choose_best
         try:
             sig = inspect.signature(chooser)
@@ -475,11 +543,17 @@ class SelectSupport(CustomAction):
                     logger.error(f"查找目标文件失败: {e}")
                     return False
 
-        v2_rule = support_rules.normalize_support_rule(raw_support_data) if support_rules is not None else None
+        v2_rule = (
+            support_rules.normalize_support_rule(raw_support_data)
+            if support_rules is not None
+            else None
+        )
         if v2_rule is not None:
             return self._run_v2_rule(context, v2_rule, raw_support_data)
 
-        support_data, keywords, select_mode = self._normalize_support_params(raw_support_data)
+        support_data, keywords, select_mode = self._normalize_support_params(
+            raw_support_data
+        )
         has_char_filter = bool(support_data.get("name"))
         preferred_element = self._infer_preferred_element(context, support_data)
         logger.debug(
@@ -493,8 +567,12 @@ class SelectSupport(CustomAction):
         self._best_identity = None
         if not has_char_filter and preferred_element:
             pref_tpl = self._support_tab_template(preferred_element)
-            if (pref_tpl or preferred_element in _ELEMENT_TAB_X) and self._click_support_tab(context, pref_tpl, element=preferred_element):
-                logger.debug(f"未限定具体角色，优先切至属性页 [{preferred_element}] 扫描最高 ATK 助战")
+            if (
+                pref_tpl or preferred_element in _ELEMENT_TAB_X
+            ) and self._click_support_tab(context, pref_tpl, element=preferred_element):
+                logger.debug(
+                    f"未限定具体角色，优先切至属性页 [{preferred_element}] 扫描最高 ATK 助战"
+                )
                 self._active_element = preferred_element
                 self._scroll_support_to_top(context, swipes_hint=5)
                 scanned_ok = self._scan_and_select_support(
@@ -506,7 +584,10 @@ class SelectSupport(CustomAction):
                 )
 
         if not scanned_ok:
-            default_tpl = self._support_tab_template("default") or "fight/support/support_default.png"
+            default_tpl = (
+                self._support_tab_template("default")
+                or "fight/support/support_default.png"
+            )
             self._click_support_tab(context, default_tpl, element="default")
             self.all_res = {}
             self.last_fingerprint = []
@@ -577,7 +658,9 @@ class SelectSupport(CustomAction):
         delta = swipe_time - current_page
         if delta < 0:
             up_swipes = -delta
-            logger.debug(f"向上直接回退 {up_swipes} 页到达目标位置 (第 {swipe_time} 页)")
+            logger.debug(
+                f"向上直接回退 {up_swipes} 页到达目标位置 (第 {swipe_time} 页)"
+            )
             for step in range(up_swipes):
                 logger.debug(f"正在向上回退，进度 {step + 1}/{up_swipes}")
                 context.run_action(
@@ -596,7 +679,9 @@ class SelectSupport(CustomAction):
                 )
             relocated = self._relocate_selected_box(context)
             if not relocated:
-                logger.error("未能重新定位目标助战卡片（列表滚动位置已变化），已取消点击以避免选错助战")
+                logger.error(
+                    "未能重新定位目标助战卡片（列表滚动位置已变化），已取消点击以避免选错助战"
+                )
                 return False
             raw_box = relocated
         elif delta > 0:
@@ -619,7 +704,9 @@ class SelectSupport(CustomAction):
                 )
             relocated = self._relocate_selected_box(context)
             if not relocated:
-                logger.error("未能重新定位目标助战卡片（列表滚动位置已变化），已取消点击以避免选错助战")
+                logger.error(
+                    "未能重新定位目标助战卡片（列表滚动位置已变化），已取消点击以避免选错助战"
+                )
                 return False
             raw_box = relocated
 
@@ -631,19 +718,31 @@ class SelectSupport(CustomAction):
         if isinstance(picked_data, dict):
             self._identify_winner_card_if_needed(context, picked_data, raw_box)
             if avatar_identifier is not None:
-                _, msg = avatar_identifier.format_support_selection_log(picked_data, "", self.AR_DATA)
+                _, msg = avatar_identifier.format_support_selection_log(
+                    picked_data, "", self.AR_DATA
+                )
                 logger.success(msg)
             else:
                 picked_atk = picked_data.get("ATK") or picked_data.get("SATK") or "-"
                 picked_lv = picked_data.get("Level") or picked_data.get("SLevel") or "-"
-                logger.success(f"已选助战（第 {swipe_time + 1} 页 / Lv.{picked_lv} / ATK {picked_atk}）")
+                logger.success(
+                    f"已选助战（第 {swipe_time + 1} 页 / Lv.{picked_lv} / ATK {picked_atk}）"
+                )
 
         if raw_box[0] >= 650:
             # 通用卡片主区域 [730, card_top+22, 220, 95]，避开右侧 PROFILE/SUPPORT 与左侧长按头像
             pad_x = max(1, int(raw_box[2]) // 5)
             pad_y = max(1, int(raw_box[3]) // 5)
-            x1 = max(0, int(raw_box[0]) + random.randint(pad_x, max(pad_x, int(raw_box[2]) - pad_x)))
-            y1 = max(0, int(raw_box[1]) + random.randint(pad_y, max(pad_y, int(raw_box[3]) - pad_y)))
+            x1 = max(
+                0,
+                int(raw_box[0])
+                + random.randint(pad_x, max(pad_x, int(raw_box[2]) - pad_x)),
+            )
+            y1 = max(
+                0,
+                int(raw_box[1])
+                + random.randint(pad_y, max(pad_y, int(raw_box[3]) - pad_y)),
+            )
         elif raw_box[2] >= 60:
             # 来自大头像区域，安全右移至同卡数值主区域，避免点击头像或 SUPPORT 查看按钮
             x1 = min(940, max(730, int(raw_box[0]) + int(raw_box[2]) + 150))
@@ -656,10 +755,14 @@ class SelectSupport(CustomAction):
         if self._active_perf_span is not None:
             total_cards = sum(
                 len(res_dict)
-                for id_dict in self.all_res.values() if isinstance(id_dict, dict)
-                for res_dict in id_dict.values() if isinstance(res_dict, dict)
+                for id_dict in self.all_res.values()
+                if isinstance(id_dict, dict)
+                for res_dict in id_dict.values()
+                if isinstance(res_dict, dict)
             )
-            self._active_perf_span.set(backend="legacy", cards_found=total_cards, fallback=False)
+            self._active_perf_span.set(
+                backend="legacy", cards_found=total_cards, fallback=False
+            )
 
         return True
 
@@ -680,7 +783,9 @@ class SelectSupport(CustomAction):
                 "skil" in low
                 or "s.a" in low
                 or ".a.lv" in low
-                or bool(match_mgr.fuzzy_match(label, ["Skill/S.A.Lv", "SkilI/S.A.Lv"], 0.8))
+                or bool(
+                    match_mgr.fuzzy_match(label, ["Skill/S.A.Lv", "SkilI/S.A.Lv"], 0.8)
+                )
             )
         if kind == "SkillOnly":
             return "skil" in low and "s.a" not in low
@@ -694,7 +799,9 @@ class SelectSupport(CustomAction):
             return "atk" in low or bool(match_mgr.fuzzy_match(label, "ATK", 0.8))
         return False
 
-    def _detect_info_view_on_frame(self, context: Context, img) -> tuple[int, list[int] | None]:
+    def _detect_info_view_on_frame(
+        self, context: Context, img
+    ) -> tuple[int, list[int] | None]:
         """在已有帧上识别右上角信息切换按钮状态与坐标：1=信息1（含 AR Lv），2=信息2（含 HP/ATK），0=未知。"""
         if not self._is_real_image(img):
             return 0, None
@@ -702,7 +809,11 @@ class SelectSupport(CustomAction):
             "UtilsOCR",
             img,
             pipeline_override={
-                "UtilsOCR": {"recognition": {"param": {"roi": [913, 94, 362, 65], "expected": [""]}}}
+                "UtilsOCR": {
+                    "recognition": {
+                        "param": {"roi": [913, 94, 362, 65], "expected": [""]}
+                    }
+                }
             },
         )
         items = (getattr(res, "all_results", None) or []) if res else []
@@ -821,7 +932,9 @@ class SelectSupport(CustomAction):
             for c1 in info1_cards:
                 p1 = (c1.get("_identity") or {}).get("player", "")
                 b1 = c1.get("_band") or [0, 0]
-                if (p2 and p1 == p2) or abs((b1[0] + b1[1]) / 2 - (b2[0] + b2[1]) / 2) <= 35:
+                if (p2 and p1 == p2) or abs(
+                    (b1[0] + b1[1]) / 2 - (b2[0] + b2[1]) / 2
+                ) <= 35:
                     c2["AR_Lv"] = c1.get("AR_Lv", 0)
                     if c1.get("is_friend"):
                         c2["is_friend"] = True
@@ -860,7 +973,9 @@ class SelectSupport(CustomAction):
             ):
                 tiny_attempted = True
                 try:
-                    fast_res = support_fast_scan.scan_page_info1_fast(current_image, read_level=read_level)
+                    fast_res = support_fast_scan.scan_page_info1_fast(
+                        current_image, read_level=read_level
+                    )
                     if not fast_res.get("fallback_required") and fast_res.get("cards"):
                         fast_cards: list[dict] = []
                         fast_fps: list[str] = []
@@ -868,41 +983,59 @@ class SelectSupport(CustomAction):
                             ctop, cbot = fc["band_y"]
                             fp = str(fc.get("fingerprint") or f"I1_{i}_{fc['AR_Lv']}")
                             fast_fps.append(fp)
-                            fast_cards.append({
-                                "Level": int(fc["Level"]),
-                                "Skill": 0,
-                                "S.A.Lv": 0,
-                                "HP": 0,
-                                "ATK": 0,
-                                "AR_Lv": int(fc["AR_Lv"]),
-                                "SLevel": 0,
-                                "SSkill": 0,
-                                "SHP": 0,
-                                "SATK": 0,
-                                "AR": {"name": None, "matched": True, "matched_names": []},
-                                "character_name": "",
-                                "character_id": 0,
-                                "ar_name": "",
-                                "is_friend": False,
-                                "element": active_element or "",
-                                "box": list(fc["box"]),
-                                "_band": [int(ctop), int(cbot)],
-                                "avatar_roi": list(fc.get("avatar_roi") or [488, int(ctop), 104, int(cbot) - int(ctop)]),
-                                "ar_roi": list(fc.get("ar_roi") or [611, int(ctop), 104, int(cbot) - int(ctop)]),
-                                "pos": page_offset + i,
-                                "_identity": {
-                                    "player": fp,
-                                    "rank": None,
+                            fast_cards.append(
+                                {
                                     "Level": int(fc["Level"]),
+                                    "Skill": 0,
+                                    "S.A.Lv": 0,
+                                    "HP": 0,
+                                    "ATK": 0,
                                     "AR_Lv": int(fc["AR_Lv"]),
-                                },
-                            })
+                                    "SLevel": 0,
+                                    "SSkill": 0,
+                                    "SHP": 0,
+                                    "SATK": 0,
+                                    "AR": {
+                                        "name": None,
+                                        "matched": True,
+                                        "matched_names": [],
+                                    },
+                                    "character_name": "",
+                                    "character_id": 0,
+                                    "ar_name": "",
+                                    "is_friend": False,
+                                    "element": active_element or "",
+                                    "box": list(fc["box"]),
+                                    "_band": [int(ctop), int(cbot)],
+                                    "avatar_roi": list(
+                                        fc.get("avatar_roi")
+                                        or [488, int(ctop), 104, int(cbot) - int(ctop)]
+                                    ),
+                                    "ar_roi": list(
+                                        fc.get("ar_roi")
+                                        or [611, int(ctop), 104, int(cbot) - int(ctop)]
+                                    ),
+                                    "pos": page_offset + i,
+                                    "_identity": {
+                                        "player": fp,
+                                        "rank": None,
+                                        "Level": int(fc["Level"]),
+                                        "AR_Lv": int(fc["AR_Lv"]),
+                                    },
+                                }
+                            )
                         logger.debug(
                             f"助战信息1快扫命中 {len(fast_cards)} 卡 ({fast_res.get('timings_ms', {}).get('total', 0)} ms)"
                         )
-                        sp.set(backend="tiny_dll", cards_found=len(fast_cards), fallback=False)
+                        sp.set(
+                            backend="tiny_dll",
+                            cards_found=len(fast_cards),
+                            fallback=False,
+                        )
                         return fast_cards, fast_fps
-                    logger.debug(f"助战信息1快扫安全回退 UtilsOCR: {fast_res.get('reason')}")
+                    logger.debug(
+                        f"助战信息1快扫安全回退 UtilsOCR: {fast_res.get('reason')}"
+                    )
                 except Exception as exc:
                     logger.debug(f"助战信息1快扫异常已回退 UtilsOCR: {exc}")
 
@@ -911,7 +1044,11 @@ class SelectSupport(CustomAction):
                 "UtilsOCR",
                 current_image,
                 pipeline_override={
-                    "UtilsOCR": {"recognition": {"param": {"roi": [40, 165, 960, 545], "expected": r"\d+"}}}
+                    "UtilsOCR": {
+                        "recognition": {
+                            "param": {"roi": [40, 165, 960, 545], "expected": r"\d+"}
+                        }
+                    }
                 },
             )
             all_items = (getattr(res, "all_results", None) or []) if res else []
@@ -924,7 +1061,9 @@ class SelectSupport(CustomAction):
                 txt = str(getattr(item, "text", "") or "").strip()
                 if not box or len(box) < 4:
                     continue
-                if 40 <= box[0] <= 135 and ("rank" in txt.lower() or txt.upper() == "RANK"):
+                if 40 <= box[0] <= 135 and (
+                    "rank" in txt.lower() or txt.upper() == "RANK"
+                ):
                     rank_boxes.append(box)
             rank_boxes.sort(key=lambda b: b[1])
 
@@ -940,9 +1079,13 @@ class SelectSupport(CustomAction):
                     continue
 
                 band_items = [
-                    it for it in all_items
-                    if getattr(it, "box", None) and len(it.box) >= 4
-                    and (card_top - 4) <= (it.box[1] + it.box[3] / 2) <= (card_bottom + 4)
+                    it
+                    for it in all_items
+                    if getattr(it, "box", None)
+                    and len(it.box) >= 4
+                    and (card_top - 4)
+                    <= (it.box[1] + it.box[3] / 2)
+                    <= (card_bottom + 4)
                 ]
                 player_name = ""
                 rank_num = None
@@ -960,12 +1103,24 @@ class SelectSupport(CustomAction):
                     low = txt.lower()
                     yc = b[1] + b[3] / 2
 
-                    if any(tok in low for tok in ("战友", "戦友", "friend", "好友", "フレンド")):
+                    if any(
+                        tok in low
+                        for tok in ("战友", "戦友", "friend", "好友", "フレンド")
+                    ):
                         is_friend = True
                     if 40 <= b[0] <= 260 and b[1] < ry - 4 and not player_name:
-                        if not txt.isdigit() and low not in ("rank", "最后登录", "last login"):
+                        if not txt.isdigit() and low not in (
+                            "rank",
+                            "最后登录",
+                            "last login",
+                        ):
                             player_name = txt
-                    elif 45 <= b[0] <= 135 and b[1] >= ry + 5 and rank_num is None and txt.isdigit():
+                    elif (
+                        45 <= b[0] <= 135
+                        and b[1] >= ry + 5
+                        and rank_num is None
+                        and txt.isdigit()
+                    ):
                         rank_num = int(txt)
 
                     if 450 <= b[0] <= 625:
@@ -979,7 +1134,9 @@ class SelectSupport(CustomAction):
                     elif 795 <= b[0] <= 940 and any(ch.isdigit() for ch in txt):
                         val_items.append(it)
 
-                fingerprints.append(player_name or (f"R{rank_num}" if rank_num else f"Y{ry}"))
+                fingerprints.append(
+                    player_name or (f"R{rank_num}" if rank_num else f"Y{ry}")
+                )
                 if has_no and has_member:
                     continue
 
@@ -1000,7 +1157,12 @@ class SelectSupport(CustomAction):
                     "ar_name": "",
                     "is_friend": is_friend,
                     "element": active_element or "",
-                    "box": [730, card_top + 22, 220, max(60, min(95, card_bottom - card_top - 30))],
+                    "box": [
+                        730,
+                        card_top + 22,
+                        220,
+                        max(60, min(95, card_bottom - card_top - 30)),
+                    ],
                     "_band": [card_top, card_bottom],
                     "pos": page_offset + (idx - global_idx_start),
                     "_identity": {"player": player_name, "rank": rank_num},
@@ -1010,7 +1172,11 @@ class SelectSupport(CustomAction):
                 for litem in label_items:
                     lbl = str(getattr(litem, "text", "") or "")
                     ly = litem.box[1] + litem.box[3] / 2
-                    cands = [m for m in val_items if abs((m.box[1] + m.box[3] / 2) - ly) <= 16]
+                    cands = [
+                        m
+                        for m in val_items
+                        if abs((m.box[1] + m.box[3] / 2) - ly) <= 16
+                    ]
                     if not cands:
                         continue
                     cands.sort(key=lambda m: abs((m.box[1] + m.box[3] / 2) - ly))
@@ -1038,14 +1204,26 @@ class SelectSupport(CustomAction):
 
                 if not recognized_any and len(val_items) >= 4:
                     ordered = sorted(val_items, key=lambda m: m.box[1])
-                    entry["Level"] = self._parse_int(str(ordered[0].text).split("/")[0]) or 0
-                    entry["Skill"] = self._parse_int(str(ordered[1].text).split("/")[0]) or 0
-                    entry["S.A.Lv"] = self._parse_int(str(ordered[2].text).split("/")[0]) or 0
-                    entry["AR_Lv"] = self._parse_int(str(ordered[3].text).split("/")[0]) or 0
-                    recognized_any = any(entry[k] for k in ("Level", "Skill", "S.A.Lv", "AR_Lv"))
+                    entry["Level"] = (
+                        self._parse_int(str(ordered[0].text).split("/")[0]) or 0
+                    )
+                    entry["Skill"] = (
+                        self._parse_int(str(ordered[1].text).split("/")[0]) or 0
+                    )
+                    entry["S.A.Lv"] = (
+                        self._parse_int(str(ordered[2].text).split("/")[0]) or 0
+                    )
+                    entry["AR_Lv"] = (
+                        self._parse_int(str(ordered[3].text).split("/")[0]) or 0
+                    )
+                    recognized_any = any(
+                        entry[k] for k in ("Level", "Skill", "S.A.Lv", "AR_Lv")
+                    )
 
                 if recognized_any:
-                    entry["_identity"].update({"Level": entry["Level"], "AR_Lv": entry["AR_Lv"]})
+                    entry["_identity"].update(
+                        {"Level": entry["Level"], "AR_Lv": entry["AR_Lv"]}
+                    )
                     cards.append(entry)
                     idx += 1
 
@@ -1119,26 +1297,43 @@ class SelectSupport(CustomAction):
                             ar_fallback_cards.append(card)
                         continue
 
-                    want_char = bool(target_chars) and not bool(card.get("character_name"))
-                    ar_empty = bool(target_ar_names) and self._is_empty_ar_slot(current_image, band)
-                    want_ar = bool(target_ar_names) and not bool(card.get("ar_name")) and not ar_empty
+                    want_char = bool(target_chars) and not bool(
+                        card.get("character_name")
+                    )
+                    ar_empty = bool(target_ar_names) and self._is_empty_ar_slot(
+                        current_image, band
+                    )
+                    want_ar = (
+                        bool(target_ar_names)
+                        and not bool(card.get("ar_name"))
+                        and not ar_empty
+                    )
                     if ar_empty and target_ar_names:
                         card["AR"] = {"name": "", "matched": False, "matched_names": []}
 
                     ident: dict = {}
                     if want_char or want_ar:
-                        elem_hint = str(card.get("tab") or card.get("element") or "").strip().lower()
+                        elem_hint = (
+                            str(card.get("tab") or card.get("element") or "")
+                            .strip()
+                            .lower()
+                        )
                         try:
-                            ident = avatar_identifier.identify_support_card(
-                                None,
-                                current_image,
-                                band,
-                                element_hint=elem_hint,
-                                need_character=want_char,
-                                need_ar=want_ar,
-                            ) or {}
+                            ident = (
+                                avatar_identifier.identify_support_card(
+                                    None,
+                                    current_image,
+                                    band,
+                                    element_hint=elem_hint,
+                                    need_character=want_char,
+                                    need_ar=want_ar,
+                                )
+                                or {}
+                            )
                         except Exception as exc:
-                            logger.debug(f"助战页 v2 头像/AR 快识异常，回退 TraverseMatch: {exc}")
+                            logger.debug(
+                                f"助战页 v2 头像/AR 快识异常，回退 TraverseMatch: {exc}"
+                            )
                             ident = {}
 
                     if target_chars and want_char:
@@ -1147,10 +1342,19 @@ class SelectSupport(CustomAction):
                             cid = int(ident.get("character_id") or 0)
                             card["character_name"] = cname
                             card["character_id"] = cid
-                            celem = str(ident.get("character_element") or "").strip().lower()
-                            if celem and (not card.get("element") or card.get("element") in ("default", "god")):
+                            celem = (
+                                str(ident.get("character_element") or "")
+                                .strip()
+                                .lower()
+                            )
+                            if celem and (
+                                not card.get("element")
+                                or card.get("element") in ("default", "god")
+                            ):
                                 card["element"] = celem
-                            card.setdefault("_identity", {})["character"] = f"{cname}_{cid:02d}"
+                            card.setdefault("_identity", {})["character"] = (
+                                f"{cname}_{cid:02d}"
+                            )
                             if ident.get("element_unknown") and needs_element:
                                 char_fallback_cards.append(card)
                         else:
@@ -1160,7 +1364,11 @@ class SelectSupport(CustomAction):
                         ar_key = str(ident.get("ar_name") or "").strip()
                         if ar_key:
                             card["ar_name"] = ar_key
-                            card["AR"] = {"name": ar_key, "matched": True, "matched_names": [ar_key]}
+                            card["AR"] = {
+                                "name": ar_key,
+                                "matched": True,
+                                "matched_names": [ar_key],
+                            }
                         else:
                             ar_fallback_cards.append(card)
             else:
@@ -1180,8 +1388,14 @@ class SelectSupport(CustomAction):
                     if vid > 0:
                         variant_ids = [vid]
                     else:
-                        cmap = self.CHAR_DATA.get(cname, {}) if isinstance(self.CHAR_DATA, dict) else {}
-                        variant_ids = [int(k) for k in sorted(cmap.keys()) if str(k).isdigit()] or [1]
+                        cmap = (
+                            self.CHAR_DATA.get(cname, {})
+                            if isinstance(self.CHAR_DATA, dict)
+                            else {}
+                        )
+                        variant_ids = [
+                            int(k) for k in sorted(cmap.keys()) if str(k).isdigit()
+                        ] or [1]
                     for cur_vid in variant_ids:
                         res = context.run_recognition(
                             "TraverseMatch",
@@ -1205,24 +1419,39 @@ class SelectSupport(CustomAction):
                         if not res or not getattr(res, "hit", False):
                             continue
                         boxes: list[list[int]] = []
-                        detail = getattr(getattr(res, "best_result", None), "detail", None)
+                        detail = getattr(
+                            getattr(res, "best_result", None), "detail", None
+                        )
                         if isinstance(detail, str):
                             try:
                                 detail = json.loads(detail)
                             except (TypeError, ValueError):
                                 detail = None
-                        if isinstance(detail, dict) and any(str(k).startswith("res_") for k in detail.keys()):
+                        if isinstance(detail, dict) and any(
+                            str(k).startswith("res_") for k in detail.keys()
+                        ):
                             for k, v in detail.items():
-                                if str(k).startswith("res_") and isinstance(v, dict) and v.get("box"):
+                                if (
+                                    str(k).startswith("res_")
+                                    and isinstance(v, dict)
+                                    and v.get("box")
+                                ):
                                     boxes.append(v["box"])
                         elif getattr(res, "box", None):
                             boxes.append(list(res.box))
 
                         char_elem = ""
                         if isinstance(self.CHAR_DATA, dict):
-                            char_elem = str(
-                                (self.CHAR_DATA.get(cname, {}) or {}).get(f"{cur_vid:02d}", {}).get("element") or ""
-                            ).strip().lower()
+                            char_elem = (
+                                str(
+                                    (self.CHAR_DATA.get(cname, {}) or {})
+                                    .get(f"{cur_vid:02d}", {})
+                                    .get("element")
+                                    or ""
+                                )
+                                .strip()
+                                .lower()
+                            )
                         for b in boxes:
                             cy = b[1] + b[3] / 2
                             for card in char_fallback_cards:
@@ -1232,13 +1461,19 @@ class SelectSupport(CustomAction):
                                     card["character_id"] = cur_vid
                                     if char_elem:
                                         card["element"] = char_elem
-                                    card.setdefault("_identity", {})["character"] = f"{cname}_{cur_vid:02d}"
+                                    card.setdefault("_identity", {})["character"] = (
+                                        f"{cname}_{cur_vid:02d}"
+                                    )
 
             # 2. 目标 AR 卡回退匹配（AND 模式下仅对命中目标角色的未识别卡做 AR SIFT 校验）
             if target_ar_names and ar_fallback_cards:
                 target_char_names = {t["name"] for t in target_chars}
                 for card in ar_fallback_cards:
-                    if match_logic == "AND" and target_char_names and card.get("character_name") not in target_char_names:
+                    if (
+                        match_logic == "AND"
+                        and target_char_names
+                        and card.get("character_name") not in target_char_names
+                    ):
                         continue
                     band = card.get("_band")
                     if not band:
@@ -1256,7 +1491,10 @@ class SelectSupport(CustomAction):
                                         "type": "Custom",
                                         "param": {
                                             "custom_recognition": "TraverseMatch",
-                                            "custom_recognition_param": {"AR": {"name": ar_name}, "roi": ar_roi},
+                                            "custom_recognition_param": {
+                                                "AR": {"name": ar_name},
+                                                "roi": ar_roi,
+                                            },
                                         },
                                     }
                                 }
@@ -1267,11 +1505,17 @@ class SelectSupport(CustomAction):
                             break  # 每张卡仅装备一张 AR，命中即可早停
                     if matched_names:
                         card["ar_name"] = matched_names[0]
-                        card["AR"] = {"name": matched_names[0], "matched": True, "matched_names": matched_names}
+                        card["AR"] = {
+                            "name": matched_names[0],
+                            "matched": True,
+                            "matched_names": matched_names,
+                        }
                     else:
                         card["AR"] = {"name": "", "matched": False, "matched_names": []}
 
-            matched_cards = sum(1 for c in cards if c.get("character_name") or c.get("ar_name"))
+            matched_cards = sum(
+                1 for c in cards if c.get("character_name") or c.get("ar_name")
+            )
             is_sift = used_sift_fallback or not v2_ready
             sp.set(
                 backend="sift_fallback" if is_sift else "v2_avatar",
@@ -1287,13 +1531,13 @@ class SelectSupport(CustomAction):
             "UtilsSwipe",
             box=[45, 190, 400, 530],
             pipeline_override={
-                "UtilsSwipe": {
-                    "action": {"param": {"begin": begin, "end": end}}
-                }
+                "UtilsSwipe": {"action": {"param": {"begin": begin, "end": end}}}
             },
         )
 
-    def _scroll_support_to_top(self, context: Context, swipes_hint: int = 3, *, view_mode: int = 2) -> None:
+    def _scroll_support_to_top(
+        self, context: Context, swipes_hint: int = 3, *, view_mode: int = 2
+    ) -> None:
         """切换属性页签后将助战列表滚动回顶端（游戏内切换属性页签时滚动条位置会保留）。"""
         steps = max(1, min(10, int(swipes_hint) + 1))
         prev_fp: list[str] | None = None
@@ -1309,7 +1553,9 @@ class SelectSupport(CustomAction):
                 if view_mode == 1:
                     _, cur_fp = self._scan_info1_fields(context, img, None, 0, 0)
                 else:
-                    _, cur_fp = self._scan_live_page_cards(context, img, None, None, 0, 0)
+                    _, cur_fp = self._scan_live_page_cards(
+                        context, img, None, None, 0, 0
+                    )
                 if cur_fp and prev_fp is not None and cur_fp == prev_fp:
                     logger.debug(f"助战列表已回顶（第 {idx + 1} 次上滑后稳定）")
                     return
@@ -1344,7 +1590,10 @@ class SelectSupport(CustomAction):
                 and abs(int(raw_box[1]) - (int(card_band[0]) + 22)) <= 2
             )
         ):
-            band = [max(165, int(raw_box[1]) - 22), min(715, int(raw_box[1]) + int(raw_box[3]) + 15)]
+            band = [
+                max(165, int(raw_box[1]) - 22),
+                min(715, int(raw_box[1]) + int(raw_box[3]) + 15),
+            ]
         elif card_band:
             band = card_band
         if not band:
@@ -1381,11 +1630,19 @@ class SelectSupport(CustomAction):
                 card["character_id"] = int(ident.get("character_id") or 0)
             if ident.get("ar_name"):
                 card["ar_name"] = ident["ar_name"]
-            sp.set(cards_found=1 if (ident.get("character_name") or ident.get("ar_name")) else 0)
+            sp.set(
+                cards_found=1
+                if (ident.get("character_name") or ident.get("ar_name"))
+                else 0
+            )
 
-    def _run_v2_rule(self, context: Context, rule: dict, raw_support_data: dict | None) -> bool:
+    def _run_v2_rule(
+        self, context: Context, rule: dict, raw_support_data: dict | None
+    ) -> bool:
         """执行助战检索规则（数字检索等级 + 信息1/信息2自动切换 + 简单筛选或自定义正则表达式 + 加权公式）。"""
-        preferred_element = self._infer_preferred_element(context, raw_support_data or {})
+        preferred_element = self._infer_preferred_element(
+            context, raw_support_data or {}
+        )
         tabs = support_rules.plan_search_tabs(rule, self.CHAR_DATA, preferred_element)
         needs_info1, needs_info2, needs_seed = support_rules.required_info_views(rule)
         target_chars = support_rules.extract_target_characters(rule, self.CHAR_DATA)
@@ -1399,7 +1656,9 @@ class SelectSupport(CustomAction):
         if fast_override:
             tabs = ["default"]
             max_pages = 1
-            logger.debug("快速筛选已开启：仅扫描 FREE 第一页（覆盖 JSON 检索等级与下滑次数）")
+            logger.debug(
+                "快速筛选已开启：仅扫描 FREE 第一页（覆盖 JSON 检索等级与下滑次数）"
+            )
 
         logger.debug(
             f"助战规则检索启动: 等级={rule.get('search_level')}, 快速筛选={fast_override}, 页签={tabs}, "
@@ -1411,15 +1670,23 @@ class SelectSupport(CustomAction):
         all_candidates: list[dict] = []
         pages_scanned = 0
         active_tab = None
-        scroll_depth = 0  # 游戏内切换属性页签时滚动条位置保持不变，因此跨页签追踪当前下滑深度
-        verified_mode = 0  # 跨页签、跨翻页追踪已验证的信息视图模式（1=信息1，2=信息2，0=未知）
+        scroll_depth = (
+            0  # 游戏内切换属性页签时滚动条位置保持不变，因此跨页签追踪当前下滑深度
+        )
+        verified_mode = (
+            0  # 跨页签、跨翻页追踪已验证的信息视图模式（1=信息1，2=信息2，0=未知）
+        )
         toggle_box: list[int] | None = None
         referenced_fields = support_rules.extract_referenced_fields(rule)
         needs_full_ocr = bool(referenced_fields & {"Skill", "S.A.Lv", "is_friend"})
         needs_element = "element" in referenced_fields
         reloc_view = 2 if needs_info2 else 1
         dual_view = bool(needs_info1 and needs_info2)
-        seed_support_hint = {"SATK": 1} if needs_seed else ({"_require_ocr": True} if needs_full_ocr else None)
+        seed_support_hint = (
+            {"SATK": 1}
+            if needs_seed
+            else ({"_require_ocr": True} if needs_full_ocr else None)
+        )
 
         for tab in tabs:
             if getattr(getattr(context, "tasker", None), "stopping", False) is True:
@@ -1432,7 +1699,11 @@ class SelectSupport(CustomAction):
 
             # 切换属性后若滚动条不在顶端，先回顶再从第 1 页完整扫描
             if scroll_depth > 0:
-                self._scroll_support_to_top(context, swipes_hint=scroll_depth, view_mode=verified_mode or reloc_view)
+                self._scroll_support_to_top(
+                    context,
+                    swipes_hint=scroll_depth,
+                    view_mode=verified_mode or reloc_view,
+                )
                 scroll_depth = 0
 
             last_fingerprint: list[str] = []
@@ -1447,13 +1718,17 @@ class SelectSupport(CustomAction):
                     if not self._is_real_image(current_image):
                         break
                     if verified_mode not in (1, 2):
-                        det_mode, det_box = self._detect_info_view_on_frame(context, current_image)
+                        det_mode, det_box = self._detect_info_view_on_frame(
+                            context, current_image
+                        )
                         if det_box is not None:
                             toggle_box = det_box
                         if det_mode in (1, 2):
                             verified_mode = det_mode
                         else:
-                            verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 2)
+                            verified_mode, current_image, det_box = (
+                                self._ensure_info_view_with_frame(context, 2)
+                            )
                             if det_box is not None:
                                 toggle_box = det_box
                             if not self._is_real_image(current_image):
@@ -1468,77 +1743,112 @@ class SelectSupport(CustomAction):
                     while True:
                         if first_mode == 2:
                             cards, cur_fp = self._scan_live_page_cards(
-                                context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
+                                context,
+                                current_image,
+                                seed_support_hint,
+                                tab,
+                                page_idx * 3,
+                                len(all_candidates),
                             )
                             if page_idx == 0 and not cur_fp and not recovered_page0:
                                 recovered_page0 = True
-                                self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
+                                self._wait_support_ready(
+                                    context, min_delay=0.3, max_wait=3.0
+                                )
                                 current_image = self._capture_image(context)
                                 if not self._is_real_image(current_image):
                                     cards, cur_fp = [], []
                                     break
-                                det_mode, det_box = self._detect_info_view_on_frame(context, current_image)
+                                det_mode, det_box = self._detect_info_view_on_frame(
+                                    context, current_image
+                                )
                                 if det_box is not None:
                                     toggle_box = det_box
                                 if det_mode in (1, 2):
                                     verified_mode = det_mode
                                     first_mode = det_mode
                                 else:
-                                    verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 2)
+                                    verified_mode, current_image, det_box = (
+                                        self._ensure_info_view_with_frame(context, 2)
+                                    )
                                     if det_box is not None:
                                         toggle_box = det_box
                                     if not self._is_real_image(current_image):
                                         cards, cur_fp = [], []
                                         break
-                                    first_mode = verified_mode if verified_mode in (1, 2) else 2
+                                    first_mode = (
+                                        verified_mode if verified_mode in (1, 2) else 2
+                                    )
                                 continue
                             if cards:
-                                next_mode, info1_img, det_box = self._toggle_info_view_with_frame(
-                                    context, 1, toggle_box
+                                next_mode, info1_img, det_box = (
+                                    self._toggle_info_view_with_frame(
+                                        context, 1, toggle_box
+                                    )
                                 )
                                 if det_box is not None:
                                     toggle_box = det_box
                                 verified_mode = next_mode
                                 if next_mode == 1 and self._is_real_image(info1_img):
                                     info1_cards, _ = self._scan_info1_fields(
-                                        context, info1_img, tab, page_idx * 3, 0, require_ocr=False, read_level=False
+                                        context,
+                                        info1_img,
+                                        tab,
+                                        page_idx * 3,
+                                        0,
+                                        require_ocr=False,
+                                        read_level=False,
                                     )
                                     self._merge_info1_onto_info2(cards, info1_cards)
                             break
 
                         # first_mode == 1: 先扫描信息1暂存，再切一次到信息2扫描并合并
                         info1_cards, info1_fp = self._scan_info1_fields(
-                            context, current_image, tab, page_idx * 3, 0, require_ocr=False, read_level=False
+                            context,
+                            current_image,
+                            tab,
+                            page_idx * 3,
+                            0,
+                            require_ocr=False,
+                            read_level=False,
                         )
                         if page_idx == 0 and not info1_fp and not recovered_page0:
                             recovered_page0 = True
-                            self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
+                            self._wait_support_ready(
+                                context, min_delay=0.3, max_wait=3.0
+                            )
                             current_image = self._capture_image(context)
                             if not self._is_real_image(current_image):
                                 cards, cur_fp = [], []
                                 break
-                            det_mode, det_box = self._detect_info_view_on_frame(context, current_image)
+                            det_mode, det_box = self._detect_info_view_on_frame(
+                                context, current_image
+                            )
                             if det_box is not None:
                                 toggle_box = det_box
                             if det_mode in (1, 2):
                                 verified_mode = det_mode
                                 first_mode = det_mode
                             else:
-                                verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 2)
+                                verified_mode, current_image, det_box = (
+                                    self._ensure_info_view_with_frame(context, 2)
+                                )
                                 if det_box is not None:
                                     toggle_box = det_box
                                 if not self._is_real_image(current_image):
                                     cards, cur_fp = [], []
                                     break
-                                first_mode = verified_mode if verified_mode in (1, 2) else 2
+                                first_mode = (
+                                    verified_mode if verified_mode in (1, 2) else 2
+                                )
                             continue
 
                         if not info1_cards:
                             cards, cur_fp = [], []
                             break
 
-                        next_mode, info2_img, det_box = self._toggle_info_view_with_frame(
-                            context, 2, toggle_box
+                        next_mode, info2_img, det_box = (
+                            self._toggle_info_view_with_frame(context, 2, toggle_box)
                         )
                         if det_box is not None:
                             toggle_box = det_box
@@ -1548,7 +1858,12 @@ class SelectSupport(CustomAction):
                             break
                         current_image = info2_img
                         cards, cur_fp = self._scan_live_page_cards(
-                            context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
+                            context,
+                            current_image,
+                            seed_support_hint,
+                            tab,
+                            page_idx * 3,
+                            len(all_candidates),
                         )
                         if cards:
                             self._merge_info1_onto_info2(cards, info1_cards)
@@ -1559,7 +1874,9 @@ class SelectSupport(CustomAction):
                 else:
                     target_view = 2 if needs_info2 else (1 if needs_info1 else 0)
                     if target_view in (1, 2) and verified_mode != target_view:
-                        verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, target_view)
+                        verified_mode, current_image, det_box = (
+                            self._ensure_info_view_with_frame(context, target_view)
+                        )
                         if det_box is not None:
                             toggle_box = det_box
                     else:
@@ -1569,17 +1886,31 @@ class SelectSupport(CustomAction):
 
                     if needs_info2:
                         cards, cur_fp = self._scan_live_page_cards(
-                            context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
+                            context,
+                            current_image,
+                            seed_support_hint,
+                            tab,
+                            page_idx * 3,
+                            len(all_candidates),
                         )
                         if page_idx == 0 and not cur_fp:
-                            self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
-                            verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 2)
+                            self._wait_support_ready(
+                                context, min_delay=0.3, max_wait=3.0
+                            )
+                            verified_mode, current_image, det_box = (
+                                self._ensure_info_view_with_frame(context, 2)
+                            )
                             if det_box is not None:
                                 toggle_box = det_box
                             if not self._is_real_image(current_image):
                                 break
                             cards, cur_fp = self._scan_live_page_cards(
-                                context, current_image, seed_support_hint, tab, page_idx * 3, len(all_candidates)
+                                context,
+                                current_image,
+                                seed_support_hint,
+                                tab,
+                                page_idx * 3,
+                                len(all_candidates),
                             )
                     else:
                         cards, cur_fp = self._scan_info1_fields(
@@ -1592,9 +1923,13 @@ class SelectSupport(CustomAction):
                             read_level=True,
                         )
                         if page_idx == 0 and not cur_fp:
-                            self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
+                            self._wait_support_ready(
+                                context, min_delay=0.3, max_wait=3.0
+                            )
                             if target_view == 1:
-                                verified_mode, current_image, det_box = self._ensure_info_view_with_frame(context, 1)
+                                verified_mode, current_image, det_box = (
+                                    self._ensure_info_view_with_frame(context, 1)
+                                )
                                 if det_box is not None:
                                     toggle_box = det_box
                             else:
@@ -1624,7 +1959,10 @@ class SelectSupport(CustomAction):
                     c["tab"] = tab
                     c["_scan_page"] = page_idx
                     if "_band" not in c and c.get("box"):
-                        c["_band"] = [max(165, c["box"][1] - 22), min(715, c["box"][1] + c["box"][3] + 15)]
+                        c["_band"] = [
+                            max(165, c["box"][1] - 22),
+                            min(715, c["box"][1] + c["box"][3] + 15),
+                        ]
 
                 self._enrich_cards_with_character_and_ar(
                     context,
@@ -1645,12 +1983,22 @@ class SelectSupport(CustomAction):
                     self._swipe_support_list(context, down=True)
                     scroll_depth += 1
 
-        best, reason = support_rules.select_best_by_rule(all_candidates, rule, self.AR_DATA)
+        best, reason = support_rules.select_best_by_rule(
+            all_candidates, rule, self.AR_DATA
+        )
         if best is None:
             if support_replay is not None:
-                support_replay.record_support_decision(rule=rule, candidates=all_candidates, selected=None, pages_scanned=pages_scanned, backend_summary={"fast": fast_override, "tabs": tabs})
+                support_replay.record_support_decision(
+                    rule=rule,
+                    candidates=all_candidates,
+                    selected=None,
+                    pages_scanned=pages_scanned,
+                    backend_summary={"fast": fast_override, "tabs": tabs},
+                )
             if self._active_perf_span is not None:
-                self._active_perf_span.set(backend="v2_rule", cards_found=len(all_candidates), fallback=False)
+                self._active_perf_span.set(
+                    backend="v2_rule", cards_found=len(all_candidates), fallback=False
+                )
             logger.error(f"助战选择失败: {reason}")
             return False
 
@@ -1666,14 +2014,20 @@ class SelectSupport(CustomAction):
 
         if scroll_depth > 0 or winner_tab != active_tab:
             if scroll_depth > 0:
-                self._scroll_support_to_top(context, swipes_hint=scroll_depth, view_mode=verified_mode or reloc_view)
+                self._scroll_support_to_top(
+                    context,
+                    swipes_hint=scroll_depth,
+                    view_mode=verified_mode or reloc_view,
+                )
                 scroll_depth = 0
             for _ in range(winner_page):
                 self._swipe_support_list(context, down=True)
                 scroll_depth += 1
 
             if verified_mode != reloc_view:
-                verified_mode, _, det_box = self._toggle_info_view_with_frame(context, reloc_view, toggle_box)
+                verified_mode, _, det_box = self._toggle_info_view_with_frame(
+                    context, reloc_view, toggle_box
+                )
                 if det_box is not None:
                     toggle_box = det_box
 
@@ -1690,7 +2044,9 @@ class SelectSupport(CustomAction):
                 self._swipe_support_list(context, down=True)
                 relocated = self._relocate_selected_box(context, view_mode=reloc_view)
             if not relocated:
-                logger.error("未能重新定位目标助战卡片（列表滚动位置已变化），已取消点击以避免选错助战")
+                logger.error(
+                    "未能重新定位目标助战卡片（列表滚动位置已变化），已取消点击以避免选错助战"
+                )
                 return False
             raw_box = relocated
 
@@ -1701,7 +2057,9 @@ class SelectSupport(CustomAction):
         # 在点击前识别最终选定助战的角色与 AR 名称，输出清晰可读的中文结果日志
         self._identify_winner_card_if_needed(context, best, raw_box)
         if avatar_identifier is not None:
-            is_fallback, summary_msg = avatar_identifier.format_support_selection_log(best, reason, self.AR_DATA)
+            is_fallback, summary_msg = avatar_identifier.format_support_selection_log(
+                best, reason, self.AR_DATA
+            )
         else:
             is_fallback = "无完全匹配" in reason
             summary_msg = (
@@ -1715,12 +2073,30 @@ class SelectSupport(CustomAction):
 
         pad_x = max(1, int(raw_box[2]) // 5)
         pad_y = max(1, int(raw_box[3]) // 5)
-        x1 = max(0, int(raw_box[0]) + random.randint(pad_x, max(pad_x, int(raw_box[2]) - pad_x)))
-        y1 = max(0, int(raw_box[1]) + random.randint(pad_y, max(pad_y, int(raw_box[3]) - pad_y)))
+        x1 = max(
+            0,
+            int(raw_box[0])
+            + random.randint(pad_x, max(pad_x, int(raw_box[2]) - pad_x)),
+        )
+        y1 = max(
+            0,
+            int(raw_box[1])
+            + random.randint(pad_y, max(pad_y, int(raw_box[3]) - pad_y)),
+        )
         logger.debug(f"点击助战卡片选中位置: ({x1}, {y1}), raw_box={raw_box}")
         self._post_click(context, x1, y1)
         if support_replay is not None:
-            support_replay.record_support_decision(rule=rule, candidates=all_candidates, selected=best, pages_scanned=pages_scanned, backend_summary={"fast": fast_override, "tabs": tabs, "fallback": bool(is_fallback)})
+            support_replay.record_support_decision(
+                rule=rule,
+                candidates=all_candidates,
+                selected=best,
+                pages_scanned=pages_scanned,
+                backend_summary={
+                    "fast": fast_override,
+                    "tabs": tabs,
+                    "fallback": bool(is_fallback),
+                },
+            )
         if self._active_perf_span is not None:
             self._active_perf_span.set(
                 backend="v2_rule",
@@ -1742,7 +2118,9 @@ class SelectSupport(CustomAction):
             if view_mode == 1:
                 live_cards, _ = self._scan_info1_fields(context, cur_img, None, 0, 0)
             else:
-                live_cards, _ = self._scan_live_page_cards(context, cur_img, None, None, 0, 0)
+                live_cards, _ = self._scan_live_page_cards(
+                    context, cur_img, None, None, 0, 0
+                )
             target_player = (ident.get("player") or "").strip()
             for c in live_cards:
                 c_id = c.get("_identity") or {}
@@ -1774,7 +2152,11 @@ class SelectSupport(CustomAction):
             "UtilsSwipe",
             box=[45, 190, 400, 530],
             pipeline_override={
-                "UtilsSwipe": {"action": {"param": {"begin": [500, 480, 5, 5], "end": [500, 220, 5, 5]}}}
+                "UtilsSwipe": {
+                    "action": {
+                        "param": {"begin": [500, 480, 5, 5], "end": [500, 220, 5, 5]}
+                    }
+                }
             },
         )
         img2 = self._capture_image(context)
@@ -1782,12 +2164,24 @@ class SelectSupport(CustomAction):
             return _find_on_screen(img2)
         return None
 
-    def _scan_live_page_cards(self, context, current_image, support_data, active_element: str | None, page_offset: int, global_idx_start: int) -> tuple[list[dict], list[str]]:
+    def _scan_live_page_cards(
+        self,
+        context,
+        current_image,
+        support_data,
+        active_element: str | None,
+        page_offset: int,
+        global_idx_start: int,
+    ) -> tuple[list[dict], list[str]]:
         """实机单次宽区域 OCR 解析助战列表全部完整卡片（含 NO MEMBER 过滤），优先走零-det Tiny DLL 快路径。"""
-        use_type_b = isinstance(support_data, dict) and any(support_data.get(k) for k in _TYPE_B_KEYS)
+        use_type_b = isinstance(support_data, dict) and any(
+            support_data.get(k) for k in _TYPE_B_KEYS
+        )
         ar_name = support_data.get("AR") if isinstance(support_data, dict) else None
         needs_ocr_only_fields = isinstance(support_data, dict) and bool(
-            support_data.get("Skill") or support_data.get("S.A.Lv") or support_data.get("_require_ocr")
+            support_data.get("Skill")
+            or support_data.get("S.A.Lv")
+            or support_data.get("_require_ocr")
         )
 
         with _perf_span(
@@ -1821,39 +2215,57 @@ class SelectSupport(CustomAction):
                             ctop, cbot = fc["band_y"]
                             fp = str(fc.get("fingerprint") or f"F{i}_{fc['ATK']}")
                             fast_fps.append(fp)
-                            fast_cards.append({
-                                "Level": int(fc["Level"]),
-                                "Skill": 0,
-                                "S.A.Lv": 0,
-                                "ATK": int(fc["ATK"]),
-                                "HP": int(fc["HP"]),
-                                "AR_Lv": 0,
-                                "SLevel": None,
-                                "SSkill": None,
-                                "SATK": None,
-                                "SHP": None,
-                                "AR": {"name": None, "matched": True, "matched_names": []},
-                                "is_friend": False,
-                                "element": active_element or "",
-                                "box": list(fc["box"]),
-                                "_band": [int(ctop), int(cbot)],
-                                "avatar_roi": list(fc.get("avatar_roi") or [488, int(ctop), 104, int(cbot) - int(ctop)]),
-                                "ar_roi": list(fc.get("ar_roi") or [611, int(ctop), 104, int(cbot) - int(ctop)]),
-                                "pos": page_offset + i,
-                                "_identity": {
-                                    "player": fp,
-                                    "rank": None,
+                            fast_cards.append(
+                                {
                                     "Level": int(fc["Level"]),
-                                    "HP": int(fc["HP"]),
+                                    "Skill": 0,
+                                    "S.A.Lv": 0,
                                     "ATK": int(fc["ATK"]),
-                                },
-                            })
+                                    "HP": int(fc["HP"]),
+                                    "AR_Lv": 0,
+                                    "SLevel": None,
+                                    "SSkill": None,
+                                    "SATK": None,
+                                    "SHP": None,
+                                    "AR": {
+                                        "name": None,
+                                        "matched": True,
+                                        "matched_names": [],
+                                    },
+                                    "is_friend": False,
+                                    "element": active_element or "",
+                                    "box": list(fc["box"]),
+                                    "_band": [int(ctop), int(cbot)],
+                                    "avatar_roi": list(
+                                        fc.get("avatar_roi")
+                                        or [488, int(ctop), 104, int(cbot) - int(ctop)]
+                                    ),
+                                    "ar_roi": list(
+                                        fc.get("ar_roi")
+                                        or [611, int(ctop), 104, int(cbot) - int(ctop)]
+                                    ),
+                                    "pos": page_offset + i,
+                                    "_identity": {
+                                        "player": fp,
+                                        "rank": None,
+                                        "Level": int(fc["Level"]),
+                                        "HP": int(fc["HP"]),
+                                        "ATK": int(fc["ATK"]),
+                                    },
+                                }
+                            )
                         logger.debug(
                             f"助战快路径命中 {len(fast_cards)} 卡 ({fast_res.get('timings_ms', {}).get('total', 0)} ms)"
                         )
-                        sp.set(backend="tiny_dll", cards_found=len(fast_cards), fallback=False)
+                        sp.set(
+                            backend="tiny_dll",
+                            cards_found=len(fast_cards),
+                            fallback=False,
+                        )
                         return fast_cards, fast_fps
-                    logger.debug(f"助战快路径安全回退 UtilsOCR: {fast_res.get('reason')}")
+                    logger.debug(
+                        f"助战快路径安全回退 UtilsOCR: {fast_res.get('reason')}"
+                    )
                 except Exception as exc:
                     logger.debug(f"助战快路径异常已回退 UtilsOCR: {exc}")
 
@@ -1862,7 +2274,11 @@ class SelectSupport(CustomAction):
                 "UtilsOCR",
                 current_image,
                 pipeline_override={
-                    "UtilsOCR": {"recognition": {"param": {"roi": [40, 165, 960, 545], "expected": r"\d+"}}}
+                    "UtilsOCR": {
+                        "recognition": {
+                            "param": {"roi": [40, 165, 960, 545], "expected": r"\d+"}
+                        }
+                    }
                 },
             )
             all_items = (getattr(res, "all_results", None) or []) if res else []
@@ -1875,7 +2291,9 @@ class SelectSupport(CustomAction):
                 txt = str(getattr(item, "text", "") or "").strip()
                 if not box or len(box) < 4:
                     continue
-                if 40 <= box[0] <= 135 and ("rank" in txt.lower() or txt.upper() == "RANK"):
+                if 40 <= box[0] <= 135 and (
+                    "rank" in txt.lower() or txt.upper() == "RANK"
+                ):
                     rank_boxes.append(box)
             rank_boxes.sort(key=lambda b: b[1])
 
@@ -1917,12 +2335,24 @@ class SelectSupport(CustomAction):
                     low = txt.lower()
                     yc = b[1] + b[3] / 2
 
-                    if any(tok in low for tok in ("战友", "戦友", "friend", "好友", "フレンド")):
+                    if any(
+                        tok in low
+                        for tok in ("战友", "戦友", "friend", "好友", "フレンド")
+                    ):
                         is_friend = True
                     if 40 <= b[0] <= 260 and b[1] < ry - 4 and not player_name:
-                        if not txt.isdigit() and low not in ("rank", "最后登录", "last login"):
+                        if not txt.isdigit() and low not in (
+                            "rank",
+                            "最后登录",
+                            "last login",
+                        ):
                             player_name = txt
-                    elif 45 <= b[0] <= 135 and b[1] >= ry + 5 and rank_num is None and txt.isdigit():
+                    elif (
+                        45 <= b[0] <= 135
+                        and b[1] >= ry + 5
+                        and rank_num is None
+                        and txt.isdigit()
+                    ):
                         rank_num = int(txt)
 
                     if 450 <= b[0] <= 625:
@@ -1940,7 +2370,9 @@ class SelectSupport(CustomAction):
                         if any(ch.isdigit() for ch in txt):
                             seed_val_items.append(item)
 
-                fingerprints.append(player_name or (f"R{rank_num}" if rank_num else f"Y{ry}"))
+                fingerprints.append(
+                    player_name or (f"R{rank_num}" if rank_num else f"Y{ry}")
+                )
 
                 # 跳过未配置助战角色的 NO MEMBER 空卡槽
                 if has_no and has_member:
@@ -1958,10 +2390,19 @@ class SelectSupport(CustomAction):
                     "SSkill": 0 if use_type_b else None,
                     "SATK": 0 if use_type_b else None,
                     "SHP": 0 if use_type_b else None,
-                    "AR": {"name": ar_name, "matched": True if not ar_name else False, "matched_names": []},
+                    "AR": {
+                        "name": ar_name,
+                        "matched": True if not ar_name else False,
+                        "matched_names": [],
+                    },
                     "is_friend": is_friend,
                     "element": active_element or "",
-                    "box": [730, card_top + 22, 220, max(60, min(95, card_bottom - card_top - 30))],
+                    "box": [
+                        730,
+                        card_top + 22,
+                        220,
+                        max(60, min(95, card_bottom - card_top - 30)),
+                    ],
                     "_band": [card_top, card_bottom],
                     "pos": page_offset + (idx - global_idx_start),
                     "_identity": {"player": player_name, "rank": rank_num},
@@ -1973,7 +2414,9 @@ class SelectSupport(CustomAction):
                     ly = litem.box[1] + litem.box[3] / 2
                     # 按同水平线优先匹配右侧紧邻主数值
                     candidates = [
-                        m for m in main_val_items if abs((m.box[1] + m.box[3] / 2) - ly) <= 16
+                        m
+                        for m in main_val_items
+                        if abs((m.box[1] + m.box[3] / 2) - ly) <= 16
                     ]
                     if not candidates:
                         continue
@@ -2009,7 +2452,10 @@ class SelectSupport(CustomAction):
                 if (entry["HP"] == 0 or entry["ATK"] == 0) and len(main_val_items) >= 3:
                     ordered_vals = sorted(main_val_items, key=lambda m: m.box[1])
                     if not entry["Level"]:
-                        entry["Level"] = self._parse_int(str(ordered_vals[0].text).split("/")[0]) or 0
+                        entry["Level"] = (
+                            self._parse_int(str(ordered_vals[0].text).split("/")[0])
+                            or 0
+                        )
                     if len(ordered_vals) >= 4:
                         if not entry["Skill"]:
                             parts = str(ordered_vals[1].text).split("/")
@@ -2044,43 +2490,69 @@ class SelectSupport(CustomAction):
                                     "type": "Custom",
                                     "param": {
                                         "custom_recognition": "TraverseMatch",
-                                        "custom_recognition_param": {"AR": {"name": ar_name}, "roi": ar_roi},
+                                        "custom_recognition_param": {
+                                            "AR": {"name": ar_name},
+                                            "roi": ar_roi,
+                                        },
                                     },
                                 }
                             }
                         },
                     )
-                    entry["AR"] = {"name": ar_name, "matched": bool(ar_result and getattr(ar_result, "box", None))}
+                    entry["AR"] = {
+                        "name": ar_name,
+                        "matched": bool(ar_result and getattr(ar_result, "box", None)),
+                    }
 
-                entry["_identity"].update({
-                    "Level": entry["Level"],
-                    "HP": entry["HP"],
-                    "ATK": entry["ATK"],
-                })
+                entry["_identity"].update(
+                    {
+                        "Level": entry["Level"],
+                        "HP": entry["HP"],
+                        "ATK": entry["ATK"],
+                    }
+                )
                 cards.append(entry)
                 idx += 1
 
             sp.set(cards_found=len(cards))
             return cards, fingerprints
 
-    def _scan_generic_cards_on_page(self, context, current_image, fpbox, support_data, active_element: str | None, page_offset: int, global_idx_start: int):
+    def _scan_generic_cards_on_page(
+        self,
+        context,
+        current_image,
+        fpbox,
+        support_data,
+        active_element: str | None,
+        page_offset: int,
+        global_idx_start: int,
+    ):
         """当未指定具体角色名/ID时，直接逐张解析屏幕中可见助战卡片属性与 AR。"""
         if self._is_real_image(current_image):
             cards, _ = self._scan_live_page_cards(
-                context, current_image, support_data, active_element, page_offset, global_idx_start
+                context,
+                current_image,
+                support_data,
+                active_element,
+                page_offset,
+                global_idx_start,
             )
             if not cards:
                 return {}
             return {
                 f"_any_p{page_offset}": {
-                    "00": {f"res_{global_idx_start + i}": c for i, c in enumerate(cards)}
+                    "00": {
+                        f"res_{global_idx_start + i}": c for i, c in enumerate(cards)
+                    }
                 }
             }
 
         if not fpbox:
             return {}
 
-        use_type_b = isinstance(support_data, dict) and any(support_data.get(k) for k in _TYPE_B_KEYS)
+        use_type_b = isinstance(support_data, dict) and any(
+            support_data.get(k) for k in _TYPE_B_KEYS
+        )
         ar_name = support_data.get("AR") if isinstance(support_data, dict) else None
         results: dict = {}
         idx = global_idx_start
@@ -2186,11 +2658,21 @@ class SelectSupport(CustomAction):
                     current_image,
                     pipeline_override={
                         "UtilsOCR": {
-                            "recognition": {"param": {"roi": [905, card_top, 110, clipped_h], "expected": r"\d+"}}
+                            "recognition": {
+                                "param": {
+                                    "roi": [905, card_top, 110, clipped_h],
+                                    "expected": r"\d+",
+                                }
+                            }
                         }
                     },
                 )
-                seed_nums = sorted((getattr(seed_res, "filtered_results", None) or []) if seed_res else [], key=lambda x: x.box[1])
+                seed_nums = sorted(
+                    (getattr(seed_res, "filtered_results", None) or [])
+                    if seed_res
+                    else [],
+                    key=lambda x: x.box[1],
+                )
                 if len(seed_nums) >= 4:
                     entry["SLevel"] = self._parse_int(seed_nums[0].text) or 0
                     entry["SSkill"] = self._parse_int(seed_nums[1].text) or 0
@@ -2209,13 +2691,19 @@ class SelectSupport(CustomAction):
                                 "type": "Custom",
                                 "param": {
                                     "custom_recognition": "TraverseMatch",
-                                    "custom_recognition_param": {"AR": {"name": ar_name}, "roi": ar_roi},
+                                    "custom_recognition_param": {
+                                        "AR": {"name": ar_name},
+                                        "roi": ar_roi,
+                                    },
                                 },
                             }
                         }
                     },
                 )
-                entry["AR"] = {"name": ar_name, "matched": bool(ar_result and getattr(ar_result, "box", None))}
+                entry["AR"] = {
+                    "name": ar_name,
+                    "matched": bool(ar_result and getattr(ar_result, "box", None)),
+                }
 
             if recognized_any:
                 results[f"res_{idx}"] = entry
@@ -2237,8 +2725,16 @@ class SelectSupport(CustomAction):
         preferred_element: str | None = None,
     ):
         """扫描多页支援角色并综合属性克制与战力选择最佳结果。"""
-        active_element = active_element if active_element is not None else getattr(self, "_active_element", None)
-        preferred_element = preferred_element if preferred_element is not None else getattr(self, "_preferred_element", None)
+        active_element = (
+            active_element
+            if active_element is not None
+            else getattr(self, "_active_element", None)
+        )
+        preferred_element = (
+            preferred_element
+            if preferred_element is not None
+            else getattr(self, "_preferred_element", None)
+        )
         self.raw_box = None
         self.swipe_time = 0
         self.page = 0
@@ -2248,7 +2744,9 @@ class SelectSupport(CustomAction):
         fast_mode = bool(getattr(session, "select_support_fast", True))
         scan_page_limit = self.FAST_SCAN_PAGES if fast_mode else self.MAX_SCAN_PAGES
 
-        has_char_filter = isinstance(support_data, dict) and bool(support_data.get("name"))
+        has_char_filter = isinstance(support_data, dict) and bool(
+            support_data.get("name")
+        )
         effective_mode = (
             select_mode
             if select_mode and select_mode not in ("best", "default")
@@ -2256,11 +2754,16 @@ class SelectSupport(CustomAction):
         )
         if has_char_filter:
             reco_param = {
-                k: v for k, v in support_data.items()
+                k: v
+                for k, v in support_data.items()
                 if k not in ("AR", "element", "select_mode", "label")
             }
             if "id" not in reco_param:
-                char_map = self.CHAR_DATA.get(reco_param["name"], {}) if isinstance(self.CHAR_DATA, dict) else {}
+                char_map = (
+                    self.CHAR_DATA.get(reco_param["name"], {})
+                    if isinstance(self.CHAR_DATA, dict)
+                    else {}
+                )
                 for cid in sorted(char_map.keys()):
                     if cid.isdigit():
                         reco_param["id"] = int(cid)
@@ -2293,23 +2796,37 @@ class SelectSupport(CustomAction):
                         }
                     },
                 )
-                current_fingerprint, fpbox = match_mgr.group_info(context, current_image, idroi, "RANK", -25, -105)
+                current_fingerprint, fpbox = match_mgr.group_info(
+                    context, current_image, idroi, "RANK", -25, -105
+                )
                 if not act_mgr.if_bottom(self.last_fingerprint, current_fingerprint):
                     logger.debug("已到列表底部，停止滚动")
                     self._ended_at_bottom = True
                     break
-                add_res = self._extract_avatar_results(recres, fpbox, page, active_element, support_data)
+                add_res = self._extract_avatar_results(
+                    recres, fpbox, page, active_element, support_data
+                )
             elif is_real:
                 # 实机无指定角色时：单次宽区域 OCR 直接提取本页全部完整卡片与指纹
                 cards, current_fingerprint = self._scan_live_page_cards(
-                    context, current_image, support_data, active_element, page, global_idx
+                    context,
+                    current_image,
+                    support_data,
+                    active_element,
+                    page,
+                    global_idx,
                 )
                 if page == 0 and not current_fingerprint:
                     self._wait_support_ready(context, min_delay=0.3, max_wait=3.0)
                     context.tasker.controller.post_screencap().wait()
                     current_image = context.tasker.controller.cached_image
                     cards, current_fingerprint = self._scan_live_page_cards(
-                        context, current_image, support_data, active_element, page, global_idx
+                        context,
+                        current_image,
+                        support_data,
+                        active_element,
+                        page,
+                        global_idx,
                     )
                 if not act_mgr.if_bottom(self.last_fingerprint, current_fingerprint):
                     logger.debug("已到列表底部，停止滚动")
@@ -2321,7 +2838,9 @@ class SelectSupport(CustomAction):
                 if cards:
                     add_res = {
                         f"_any_p{page}": {
-                            "00": {f"res_{global_idx + i}": c for i, c in enumerate(cards)}
+                            "00": {
+                                f"res_{global_idx + i}": c for i, c in enumerate(cards)
+                            }
                         }
                     }
                     global_idx += len(cards)
@@ -2342,12 +2861,16 @@ class SelectSupport(CustomAction):
                         }
                     },
                 )
-                current_fingerprint, fpbox = match_mgr.group_info(context, current_image, idroi, "RANK", -25, -105)
+                current_fingerprint, fpbox = match_mgr.group_info(
+                    context, current_image, idroi, "RANK", -25, -105
+                )
                 if not act_mgr.if_bottom(self.last_fingerprint, current_fingerprint):
                     logger.debug("已到列表底部，停止滚动")
                     self._ended_at_bottom = True
                     break
-                add_res = self._extract_avatar_results(probe_res, fpbox, page, active_element, support_data)
+                add_res = self._extract_avatar_results(
+                    probe_res, fpbox, page, active_element, support_data
+                )
                 if not add_res:
                     add_res = self._scan_generic_cards_on_page(
                         context,
@@ -2359,7 +2882,9 @@ class SelectSupport(CustomAction):
                         global_idx,
                     )
                     if add_res:
-                        global_idx += len(next(iter(next(iter(add_res.values())).values())))
+                        global_idx += len(
+                            next(iter(next(iter(add_res.values())).values()))
+                        )
 
             if add_res:
                 logger.debug(f"已更新识别结果: {add_res}")
@@ -2368,7 +2893,9 @@ class SelectSupport(CustomAction):
             scanned_pages = (page // 3) + 1
             if self._has_support_result(self.all_res):
                 # 精确指定单卡角色且满足门槛时快速命中即停；通用优选时至少对比多页综合战力与属性克制
-                exact_char_fast_hit = bool(has_char_filter and fast_mode and not keywords)
+                exact_char_fast_hit = bool(
+                    has_char_filter and fast_mode and not keywords
+                )
                 if exact_char_fast_hit or scanned_pages >= scan_page_limit:
                     logger.debug(
                         f"已完成 {scanned_pages} 页助战扫描并找到 {len(self.all_res)} 组候选，开始选取"
@@ -2440,10 +2967,16 @@ class SelectSupport(CustomAction):
         self.page = page
         return True
 
-    def _extract_avatar_results(self, recres, fpbox, page: int, active_element: str | None, support_data) -> dict:
+    def _extract_avatar_results(
+        self, recres, fpbox, page: int, active_element: str | None, support_data
+    ) -> dict:
         if not recres:
             return {}
-        rbox = [recres.box[0], recres.box[1], recres.box[2], recres.box[3]] if getattr(recres, "box", None) else None
+        rbox = (
+            [recres.box[0], recres.box[1], recres.box[2], recres.box[3]]
+            if getattr(recres, "box", None)
+            else None
+        )
         if rbox is None or not getattr(recres, "best_result", None):
             return {}
         detail = recres.best_result.detail
@@ -2451,7 +2984,11 @@ class SelectSupport(CustomAction):
         if not isinstance(add_res, dict) or not add_res:
             return {}
 
-        char_elem = active_element or (self._resolve_character_element(support_data) if isinstance(support_data, dict) else "")
+        char_elem = active_element or (
+            self._resolve_character_element(support_data)
+            if isinstance(support_data, dict)
+            else ""
+        )
         for id_dict in add_res.values():
             if not isinstance(id_dict, dict):
                 continue
@@ -2459,7 +2996,11 @@ class SelectSupport(CustomAction):
                 if not isinstance(res_dict, dict):
                     continue
                 for res_key, res_data in res_dict.items():
-                    if not isinstance(res_key, str) or not res_key.startswith("res_") or not isinstance(res_data, dict):
+                    if (
+                        not isinstance(res_key, str)
+                        or not res_key.startswith("res_")
+                        or not isinstance(res_data, dict)
+                    ):
                         continue
                     if char_elem and not res_data.get("element"):
                         res_data["element"] = char_elem

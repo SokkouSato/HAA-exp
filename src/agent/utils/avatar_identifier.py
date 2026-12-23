@@ -66,34 +66,50 @@ _V2_COLOR_GAIN_MIN = 0.70
 _V2_COLOR_GAIN_MAX = 1.35
 
 
-def _build_char_masks() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _build_char_masks() -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray
+]:
     """Fixed live-UI occlusion masks for character portraits (outer 2px border + top-left weapon + bottom-right stars)."""
     m24 = np.ones((24, 24), dtype=np.float32)
     m24[:2, :] = 0.0
     m24[-2:, :] = 0.0
     m24[:, :2] = 0.0
     m24[:, -2:] = 0.0
-    m24[:9, :8] = 0.0    # top-left weapon badge
+    m24[:9, :8] = 0.0  # top-left weapon badge
     m24[19:, 10:] = 0.0  # bottom-right rarity stars
 
     m8 = np.ones((8, 8), dtype=np.float32)
-    m8[:3, :3] = 0.0     # top-left weapon badge
-    m8[6:, 3:] = 0.0     # bottom-right rarity stars
+    m8[:3, :3] = 0.0  # top-left weapon badge
+    m8[6:, 3:] = 0.0  # bottom-right rarity stars
 
     m16 = np.ones((16, 16), dtype=bool)
     m16[[0, -1], :] = False
     m16[:, [0, -1]] = False
-    m16[:6, :6] = False   # top-left weapon badge (exact 2x of m8[:3, :3], covers m24[:9, :8])
-    m16[12:, 6:] = False  # bottom-right rarity stars (exact 2x of m8[6:, 3:], covers m24[19:, 10:])
+    m16[:6, :6] = (
+        False  # top-left weapon badge (exact 2x of m8[:3, :3], covers m24[:9, :8])
+    )
+    m16[12:, 6:] = (
+        False  # bottom-right rarity stars (exact 2x of m8[6:, 3:], covers m24[19:, 10:])
+    )
 
     m24_flat = np.ascontiguousarray(m24.ravel(), dtype=np.float32)
-    m24_mean_w = np.ascontiguousarray(m24_flat / float(m24_flat.sum()), dtype=np.float32)
+    m24_mean_w = np.ascontiguousarray(
+        m24_flat / float(m24_flat.sum()), dtype=np.float32
+    )
     m8_flat = np.ascontiguousarray(m8.ravel(), dtype=np.float32)
-    m_c8_scaled = np.ascontiguousarray(np.concatenate((m8_flat, m8_flat)) * 3.0, dtype=np.float32)
+    m_c8_scaled = np.ascontiguousarray(
+        np.concatenate((m8_flat, m8_flat)) * 3.0, dtype=np.float32
+    )
     return m24_flat, m24_mean_w, m8_flat, m_c8_scaled, m16
 
 
-_CHAR_MASK24_FLAT, _CHAR_MASK24_MEAN_W, _CHAR_MASK8_FLAT, _CHAR_MASK_C8_SCALED, _CHAR_MASK16 = _build_char_masks()
+(
+    _CHAR_MASK24_FLAT,
+    _CHAR_MASK24_MEAN_W,
+    _CHAR_MASK8_FLAT,
+    _CHAR_MASK_C8_SCALED,
+    _CHAR_MASK16,
+) = _build_char_masks()
 _CHAR_MASK8_SCALED = np.ascontiguousarray(_CHAR_MASK8_FLAT * 3.0, dtype=np.float32)
 
 
@@ -157,7 +173,9 @@ def _extract_single_y24c8_from_planes(
     return (vec / norm).astype(np.float32, copy=False)
 
 
-def extract_y24c8(crop: np.ndarray, *, color_order: str = "bgr", masked: bool = False) -> np.ndarray:
+def extract_y24c8(
+    crop: np.ndarray, *, color_order: str = "bgr", masked: bool = False
+) -> np.ndarray:
     """Extract a single L2-normalized 704-D Y24C8 float32 vector (pure NumPy)."""
     rgb = _to_rgb_f32(crop, color_order=color_order)
     y, cb, cr = _rgb_to_ycbcr_planes(rgb)
@@ -232,14 +250,30 @@ def _extract_11_variants_from_crop(
 
     if h - 2 * py >= 4 and w - 2 * px >= 4:
         hi, wi = h - 2 * py, w - 2 * px
-        out[9, :576] = (_bilinear_weights(hi, 24) @ core[0, py : h - py, px : w - px] @ _bilinear_weights(wi, 24).T).ravel()
-        out[9, 576:] = (_bilinear_weights(hi, 8) @ core[1:, py : h - py, px : w - px] @ _bilinear_weights(wi, 8).T).ravel()
+        out[9, :576] = (
+            _bilinear_weights(hi, 24)
+            @ core[0, py : h - py, px : w - px]
+            @ _bilinear_weights(wi, 24).T
+        ).ravel()
+        out[9, 576:] = (
+            _bilinear_weights(hi, 8)
+            @ core[1:, py : h - py, px : w - px]
+            @ _bilinear_weights(wi, 8).T
+        ).ravel()
     else:
         out[9] = out[4]
 
     ho, wo = h + 2 * py, w + 2 * px
-    out[10, :576] = (_bilinear_weights(ho, 24) @ y_pad[r - py : r + h + py, r - px : r + w + px] @ _bilinear_weights(wo, 24).T).ravel()
-    out[10, 576:] = (_bilinear_weights(ho, 8) @ c_pad[:, r - py : r + h + py, r - px : r + w + px] @ _bilinear_weights(wo, 8).T).ravel()
+    out[10, :576] = (
+        _bilinear_weights(ho, 24)
+        @ y_pad[r - py : r + h + py, r - px : r + w + px]
+        @ _bilinear_weights(wo, 24).T
+    ).ravel()
+    out[10, 576:] = (
+        _bilinear_weights(ho, 8)
+        @ c_pad[:, r - py : r + h + py, r - px : r + w + px]
+        @ _bilinear_weights(wo, 8).T
+    ).ravel()
 
     y_part = out[:, :576]
     if masked:
@@ -256,12 +290,16 @@ def _extract_11_variants_from_crop(
     return out
 
 
-def _extract_11_variants_from_rgb(rgb: np.ndarray, *, masked: bool = False) -> np.ndarray:
+def _extract_11_variants_from_rgb(
+    rgb: np.ndarray, *, masked: bool = False
+) -> np.ndarray:
     """Compute 11 alignment variants from an RGB array."""
     return _extract_11_variants_from_crop(rgb, color_order="rgb", masked=masked)
 
 
-def extract_y24c8_variants(crop: np.ndarray, *, color_order: str = "bgr", masked: bool = False) -> np.ndarray:
+def extract_y24c8_variants(
+    crop: np.ndarray, *, color_order: str = "bgr", masked: bool = False
+) -> np.ndarray:
     """Public helper returning all 11 alignment Y24C8 vectors for an image crop."""
     return _extract_11_variants_from_crop(crop, color_order=color_order, masked=masked)
 
@@ -295,7 +333,9 @@ def _extract_chroma16_rgb(rgb: np.ndarray) -> np.ndarray:
     return np.stack((cb, cr), axis=-1).astype(np.float32)
 
 
-def _decode_y24c8_table(y24_u8: np.ndarray, c8_i8: np.ndarray, *, masked: bool = False) -> np.ndarray:
+def _decode_y24c8_table(
+    y24_u8: np.ndarray, c8_i8: np.ndarray, *, masked: bool = False
+) -> np.ndarray:
     """Decode compact uint8 Y24 + int8 C8 rows into L2-normalized (N, 704) float32 matrix."""
     n = int(y24_u8.shape[0])
     if n == 0:
@@ -371,7 +411,9 @@ class _DictStrView(Sequence[str]):
             yield v[i]
 
 
-def _parse_npy_from_buffer(buf: bytes | memoryview, path_name: str, entry_name: str) -> np.ndarray:
+def _parse_npy_from_buffer(
+    buf: bytes | memoryview, path_name: str, entry_name: str
+) -> np.ndarray:
     """Zero-copy parse of a standard NPY v1/v2/v3 buffer (allow_pickle=False)."""
     if len(buf) >= 10 and bytes(buf[:6]) == b"\x93NUMPY":
         major = buf[6]
@@ -393,9 +435,13 @@ def _parse_npy_from_buffer(buf: bytes | memoryview, path_name: str, entry_name: 
             hdr = ast.literal_eval(bytes(buf[hdr_start:data_off]).decode(enc).strip())
             dtype = np_format.descr_to_dtype(hdr["descr"])
             if dtype.hasobject:
-                raise ValueError(f"Object arrays are disallowed in {path_name}: {entry_name}")
+                raise ValueError(
+                    f"Object arrays are disallowed in {path_name}: {entry_name}"
+                )
             order = "F" if hdr["fortran_order"] else "C"
-            return np.frombuffer(buf, dtype=dtype, offset=data_off).reshape(hdr["shape"], order=order)
+            return np.frombuffer(buf, dtype=dtype, offset=data_off).reshape(
+                hdr["shape"], order=order
+            )
 
     bio = io.BytesIO(buf)
     return np_format.read_array(bio, allow_pickle=False)
@@ -441,7 +487,9 @@ def _load_npz_zero_copy(path: Path) -> dict[str, np.ndarray]:
             if pos + 46 > file_size or bytes(mv[pos : pos + 4]) != b"PK\x01\x02":
                 raise ValueError("Invalid ZIP central directory header")
             flags, comp_method = struct.unpack_from("<HH", mv, pos + 8)
-            comp_size, uncomp_size, fn_len, ex_len, cm_len = struct.unpack_from("<IIHHH", mv, pos + 20)
+            comp_size, uncomp_size, fn_len, ex_len, cm_len = struct.unpack_from(
+                "<IIHHH", mv, pos + 20
+            )
             lfh_off = struct.unpack_from("<I", mv, pos + 42)[0]
             name = bytes(mv[pos + 46 : pos + 46 + fn_len]).decode("utf-8")
             pos += 46 + fn_len + ex_len + cm_len
@@ -600,7 +648,9 @@ def _load_descriptor_index() -> dict[str, Any] | None:
                 "char_vecs": data["char_vecs"].astype(np.float32),
                 "char_names": [str(x) for x in data["char_names"].tolist()],
                 "char_ids": [int(x) for x in data["char_ids"].tolist()],
-                "char_elements": [str(x).lower() for x in data["char_elements"].tolist()],
+                "char_elements": [
+                    str(x).lower() for x in data["char_elements"].tolist()
+                ],
                 "char_templates": [str(x) for x in data["char_templates"].tolist()],
                 "ar_vecs": data["ar_vecs"].astype(np.float32),
                 "ar_keys": [str(x) for x in data["ar_keys"].tolist()],
@@ -612,7 +662,9 @@ def _load_descriptor_index() -> dict[str, Any] | None:
         return None
 
 
-def load_v2_index(npz_path: Path | None = None, *, use_cache: bool = True) -> dict[str, Any] | None:
+def load_v2_index(
+    npz_path: Path | None = None, *, use_cache: bool = True
+) -> dict[str, Any] | None:
     """Load compact v2 Y24C8 + SVD coarse + 89-group local chroma index (zero full-bank float32 expansion)."""
     global _V2_INDEX_CACHE
     if use_cache and npz_path is None and _V2_INDEX_CACHE is not None:
@@ -667,7 +719,9 @@ def load_v2_index(npz_path: Path | None = None, *, use_cache: bool = True) -> di
         family_keys = _BytesStrView(data["family_keys"])
 
         # Compact per-group local chroma banks (keep protos as int8; cast to float32 only on Stage-3 hit)
-        bank_by_group: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+        bank_by_group: dict[
+            int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+        ] = {}
         b_gids = data["bank_group_ids"].tolist()
         b_yx = data["bank_yx"]
         b_npts = data["bank_n_pts"].tolist()
@@ -681,7 +735,12 @@ def load_v2_index(npz_path: Path | None = None, *, use_cache: bool = True) -> di
             s0, s1 = int(b_offs[bi]), int(b_offs[bi + 1])
             ys = b_yx[bi, :n_pts, 0]
             xs = b_yx[bi, :n_pts, 1]
-            bank_by_group[int(gid)] = (ys, xs, b_m_idx[s0:s1], b_m_proto[s0:s1, :n_pts, :])
+            bank_by_group[int(gid)] = (
+                ys,
+                xs,
+                b_m_idx[s0:s1],
+                b_m_proto[s0:s1, :n_pts, :],
+            )
 
         # Lazy per-lowstar colorcheck table (no eager unpacking of 573 masks)
         cc_char_idx = data["colorcheck_char_idx"]
@@ -689,7 +748,9 @@ def load_v2_index(npz_path: Path | None = None, *, use_cache: bool = True) -> di
         cc_ref_energy = data["colorcheck_ref_energy"]
         cc_char_to_pos = np.full(n_char, -1, dtype=np.int16)
         if cc_char_idx.shape[0] > 0:
-            cc_char_to_pos[cc_char_idx] = np.arange(cc_char_idx.shape[0], dtype=np.int16)
+            cc_char_to_pos[cc_char_idx] = np.arange(
+                cc_char_idx.shape[0], dtype=np.int16
+            )
 
         loaded = {
             "path": str(path),
@@ -735,7 +796,9 @@ def load_v2_index(npz_path: Path | None = None, *, use_cache: bool = True) -> di
         return None
 
 
-def _rejected_result(reason: str, score: float = 0.0, margin: float = 0.0) -> dict[str, Any]:
+def _rejected_result(
+    reason: str, score: float = 0.0, margin: float = 0.0
+) -> dict[str, Any]:
     return {
         "matched": False,
         "character_name": None,
@@ -788,7 +851,11 @@ def _check_lowstar_color_trust(
     if cc_pos >= 0:
         ref_energy = float(idx_data["colorcheck_ref_energy"][cc_pos])
         if ref_energy > 0.0:
-            mask_16x16 = np.unpackbits(idx_data["colorcheck_mask_bits"][cc_pos])[:256].astype(bool).reshape(16, 16)
+            mask_16x16 = (
+                np.unpackbits(idx_data["colorcheck_mask_bits"][cc_pos])[:256]
+                .astype(bool)
+                .reshape(16, 16)
+            )
             q_energy = float(np.sum(q16[mask_16x16] ** 2))
             gain = float(np.sqrt(q_energy / ref_energy))
             if not (_V2_COLOR_GAIN_MIN <= gain <= _V2_COLOR_GAIN_MAX):
@@ -796,7 +863,9 @@ def _check_lowstar_color_trust(
     return True, "ok"
 
 
-def _coarse_svd_scores(proj_i8: np.ndarray, scale: np.ndarray, svd_basis: np.ndarray, q_vec: np.ndarray) -> np.ndarray:
+def _coarse_svd_scores(
+    proj_i8: np.ndarray, scale: np.ndarray, svd_basis: np.ndarray, q_vec: np.ndarray
+) -> np.ndarray:
     """Compute approximate cosine similarity across all rows via compact SVD int8 coarse table."""
     q_proj = q_vec @ svd_basis
     scores = proj_i8.astype(np.float32) @ q_proj
@@ -829,7 +898,12 @@ def identify_avatar_fast(
         Optional boolean array of shape (N_char,) where True excludes templates from search.
     """
     _ = element_hint
-    if not isinstance(crop, np.ndarray) or crop.ndim < 3 or crop.shape[0] < 8 or crop.shape[1] < 8:
+    if (
+        not isinstance(crop, np.ndarray)
+        or crop.ndim < 3
+        or crop.shape[0] < 8
+        or crop.shape[1] < 8
+    ):
         return _rejected_result("invalid_crop")
 
     idx_data = index if index is not None else load_v2_index()
@@ -848,7 +922,9 @@ def identify_avatar_fast(
     gm_indices: np.ndarray = idx_data["group_member_indices"]
     is_lowstar: np.ndarray = idx_data["char_is_lowstar"]
 
-    feats = _extract_11_variants_from_crop(crop, color_order=color_order, masked=True)  # (11, 704)
+    feats = _extract_11_variants_from_crop(
+        crop, color_order=color_order, masked=True
+    )  # (11, 704)
     q_center = feats[4]
 
     # Stage 1A: Compact SVD coarse scan across full bank -> Top-64 candidates
@@ -948,7 +1024,9 @@ def identify_avatar_fast(
             missing_idx.append(global_i)
     if missing_idx:
         miss_arr = np.asarray(missing_idx, dtype=np.int32)
-        cand_vecs[missing_pos] = _decode_y24c8_table(char_y24[miss_arr], char_c8[miss_arr], masked=True)
+        cand_vecs[missing_pos] = _decode_y24c8_table(
+            char_y24[miss_arr], char_c8[miss_arr], masked=True
+        )
 
     # Stage 2: Exact 11-alignment rerank on shortlisted templates (100% equivalent to full-bank decode)
     sim_11 = feats @ cand_vecs.T  # (11, K)
@@ -969,7 +1047,9 @@ def identify_avatar_fast(
     family_margin = best_score - rival_family_score
 
     pass_strict = best_score >= _V2_MIN_SCORE and family_margin >= _V2_MIN_MARGIN
-    pass_relaxed = best_score >= _V2_RELAXED_MIN_SCORE and family_margin >= _V2_RELAXED_MIN_MARGIN
+    pass_relaxed = (
+        best_score >= _V2_RELAXED_MIN_SCORE and family_margin >= _V2_RELAXED_MIN_MARGIN
+    )
     if not (pass_strict or pass_relaxed):
         reason = "coarse_margin" if best_score >= _V2_MIN_SCORE else "coarse_low"
         return _rejected_result(reason, score=best_score, margin=family_margin)
@@ -1021,12 +1101,16 @@ def identify_avatar_fast(
                 and (best_score - v) < _V2_MIN_MARGIN
                 and int(identity_ids[j]) not in best_group_id_keys
             ):
-                return _family_only_result(idx_data, best_idx, best_score, family_margin, "skin_conflict")
+                return _family_only_result(
+                    idx_data, best_idx, best_score, family_margin, "skin_conflict"
+                )
 
         # Stage 3: Local chroma patch RMS disambiguation (89 low-star banks)
         bank = idx_data["bank_by_group"].get(best_gid)
         if bank is None:
-            return _family_only_result(idx_data, best_idx, best_score, family_margin, "no_bank")
+            return _family_only_result(
+                idx_data, best_idx, best_score, family_margin, "no_bank"
+            )
 
         y_pts_u8, x_pts_u8, member_idx, protos_i8 = bank
         if excluded_mask is not None:
@@ -1034,7 +1118,9 @@ def identify_avatar_fast(
             member_idx = member_idx[keep]
             protos_i8 = protos_i8[keep]
         if member_idx.shape[0] < 2:
-            return _family_only_result(idx_data, best_idx, best_score, family_margin, "no_bank")
+            return _family_only_result(
+                idx_data, best_idx, best_score, family_margin, "no_bank"
+            )
 
         rgb = _to_rgb_f32(crop, color_order=color_order)
         aligned_rgb = _apply_alignment_rgb(rgb, best_align)
@@ -1045,8 +1131,14 @@ def identify_avatar_fast(
         order = np.argsort(dist)
         first, second = int(order[0]), int(order[1])
         d1, d2 = float(dist[first]), float(dist[second])
-        if d1 > _V2_CHROMA_MAX_RMS or d1 > _V2_CHROMA_MAX_RATIO * d2 or (d2 - d1) < _V2_CHROMA_MIN_GAP:
-            return _family_only_result(idx_data, best_idx, best_score, family_margin, "chroma_weak")
+        if (
+            d1 > _V2_CHROMA_MAX_RMS
+            or d1 > _V2_CHROMA_MAX_RATIO * d2
+            or (d2 - d1) < _V2_CHROMA_MIN_GAP
+        ):
+            return _family_only_result(
+                idx_data, best_idx, best_score, family_margin, "chroma_weak"
+            )
 
         tentative_idx = int(member_idx[first])
         tentative_mode = "chroma_patch"
@@ -1056,7 +1148,9 @@ def identify_avatar_fast(
         rgb = _to_rgb_f32(crop, color_order=color_order)
     ok_color, color_reason = _check_lowstar_color_trust(rgb, idx_data, tentative_idx)
     if not ok_color:
-        return _family_only_result(idx_data, best_idx, best_score, family_margin, color_reason)
+        return _family_only_result(
+            idx_data, best_idx, best_score, family_margin, color_reason
+        )
 
     return {
         "matched": True,
@@ -1082,12 +1176,29 @@ def identify_ar_fast(
     excluded_mask: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Pure-NumPy SVD-coarse + on-demand Y24C8 AR card identification with 11-alignment rerank."""
-    if not isinstance(crop, np.ndarray) or crop.ndim < 3 or crop.shape[0] < 8 or crop.shape[1] < 8:
-        return {"matched": False, "ar_key": None, "score": 0.0, "margin": 0.0, "template": None}
+    if (
+        not isinstance(crop, np.ndarray)
+        or crop.ndim < 3
+        or crop.shape[0] < 8
+        or crop.shape[1] < 8
+    ):
+        return {
+            "matched": False,
+            "ar_key": None,
+            "score": 0.0,
+            "margin": 0.0,
+            "template": None,
+        }
 
     idx_data = index if index is not None else load_v2_index()
     if idx_data is None or idx_data["ar_y24"].shape[0] == 0:
-        return {"matched": False, "ar_key": None, "score": 0.0, "margin": 0.0, "template": None}
+        return {
+            "matched": False,
+            "ar_key": None,
+            "score": 0.0,
+            "margin": 0.0,
+            "template": None,
+        }
 
     ar_y24: np.ndarray = idx_data["ar_y24"]
     ar_c8: np.ndarray = idx_data["ar_c8"]
@@ -1095,14 +1206,22 @@ def identify_ar_fast(
     q_center = feats[4]
 
     ar_svd_basis = idx_data.get("ar_svd_basis", idx_data["svd_basis"])
-    approx = _coarse_svd_scores(idx_data["ar_proj"], idx_data["ar_proj_scale"], ar_svd_basis, q_center)
+    approx = _coarse_svd_scores(
+        idx_data["ar_proj"], idx_data["ar_proj_scale"], ar_svd_basis, q_center
+    )
     if excluded_mask is not None:
         approx = np.where(excluded_mask, -2.0, approx)
 
     n_ar = int(approx.shape[0])
     k_pool = min(32, n_ar)
     if k_pool <= 0:
-        return {"matched": False, "ar_key": None, "score": 0.0, "margin": 0.0, "template": None}
+        return {
+            "matched": False,
+            "ar_key": None,
+            "score": 0.0,
+            "margin": 0.0,
+            "template": None,
+        }
 
     if k_pool < n_ar:
         pool_idx = np.argpartition(approx, -k_pool)[-k_pool:]
@@ -1110,7 +1229,13 @@ def identify_ar_fast(
         pool_idx = np.arange(n_ar, dtype=np.int32)
     pool_idx = pool_idx[approx[pool_idx] > -1.5].astype(np.int32, copy=False)
     if pool_idx.size == 0:
-        return {"matched": False, "ar_key": None, "score": 0.0, "margin": 0.0, "template": None}
+        return {
+            "matched": False,
+            "ar_key": None,
+            "score": 0.0,
+            "margin": 0.0,
+            "template": None,
+        }
 
     pool_vecs = _decode_y24c8_table(ar_y24[pool_idx], ar_c8[pool_idx], masked=False)
     exact_center = pool_vecs @ q_center
@@ -1127,7 +1252,13 @@ def identify_ar_fast(
     margin = best_score - second_score
 
     if best_score < _V2_MIN_SCORE or margin < _V2_MIN_MARGIN:
-        return {"matched": False, "ar_key": None, "score": best_score, "margin": margin, "template": None}
+        return {
+            "matched": False,
+            "ar_key": None,
+            "score": best_score,
+            "margin": margin,
+            "template": None,
+        }
 
     return {
         "matched": True,
@@ -1150,7 +1281,9 @@ def _load_character_names() -> dict[str, dict[str, Any]]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         chars = raw.get("characters", {}) if isinstance(raw, dict) else {}
-        _CHAR_NAMES_CACHE = {str(k).lower(): v for k, v in chars.items() if isinstance(v, dict)}
+        _CHAR_NAMES_CACHE = {
+            str(k).lower(): v for k, v in chars.items() if isinstance(v, dict)
+        }
     except Exception:
         _CHAR_NAMES_CACHE = {}
     return _CHAR_NAMES_CACHE
@@ -1319,7 +1452,11 @@ def identify_support_card(
     calls), falling back to legacy histogram + FeatureMatch only if v2 is unavailable or misses.
     """
     result: dict[str, Any] = {}
-    if image is None or not isinstance(getattr(image, "shape", None), tuple) or len(image.shape) < 3:
+    if (
+        image is None
+        or not isinstance(getattr(image, "shape", None), tuple)
+        or len(image.shape) < 3
+    ):
         return result
     if not band or len(band) < 2:
         return result
@@ -1337,10 +1474,14 @@ def identify_support_card(
         v2_matched = False
 
         if v2_index is not None and v2_index["char_y24"].shape[0] > 0:
-            crops = _extract_roi_crops(image, char_roi, x_offsets=(8, 4, 12), box_size=min(104, band_h))
+            crops = _extract_roi_crops(
+                image, char_roi, x_offsets=(8, 4, 12), box_size=min(104, band_h)
+            )
             best_hit: dict[str, Any] | None = None
             for crop in crops:
-                hit = identify_avatar_fast(crop, element_hint=element_hint, index=v2_index)
+                hit = identify_avatar_fast(
+                    crop, element_hint=element_hint, index=v2_index
+                )
                 if not hit["matched"]:
                     continue
                 if best_hit is None:
@@ -1348,7 +1489,10 @@ def identify_support_card(
                 else:
                     # Prefer full match over family_only, then higher score
                     cur_rank = (0 if hit["element_unknown"] else 1, hit["score"])
-                    old_rank = (0 if best_hit["element_unknown"] else 1, best_hit["score"])
+                    old_rank = (
+                        0 if best_hit["element_unknown"] else 1,
+                        best_hit["score"],
+                    )
                     if cur_rank > old_rank:
                         best_hit = hit
                 if not hit["element_unknown"] and hit["score"] >= 0.94:
@@ -1370,31 +1514,51 @@ def identify_support_card(
             index = _load_descriptor_index()
             if index is not None and index["char_vecs"].shape[0] > 0:
                 queries = _extract_multi_crop_queries(
-                    image, char_roi, x_offsets=(8, 4, 12), box_size=min(104, band_h), crop_margin=0.14
+                    image,
+                    char_roi,
+                    x_offsets=(8, 4, 12),
+                    box_size=min(104, band_h),
+                    crop_margin=0.14,
                 )
                 elem = str(element_hint or "").strip().lower()
                 elem_mask = None
                 if elem and elem not in ("default", "god"):
-                    elem_mask = np.asarray([e == elem for e in index["char_elements"]], dtype=bool)
+                    elem_mask = np.asarray(
+                        [e == elem for e in index["char_elements"]], dtype=bool
+                    )
                     if not np.any(elem_mask):
                         elem_mask = None
 
                 matched = None
                 if elem_mask is not None:
-                    ranked = _rank_candidates_by_hist(index["char_vecs"], queries, mask=elem_mask, top_k=12)
+                    ranked = _rank_candidates_by_hist(
+                        index["char_vecs"], queries, mask=elem_mask, top_k=12
+                    )
                     cands = [
-                        ((index["char_names"][i], index["char_ids"][i]), index["char_templates"][i])
+                        (
+                            (index["char_names"][i], index["char_ids"][i]),
+                            index["char_templates"][i],
+                        )
                         for i, _ in ranked
                     ]
-                    matched = _verify_with_feature_match(context, image, char_roi, cands)
+                    matched = _verify_with_feature_match(
+                        context, image, char_roi, cands
+                    )
 
                 if matched is None:
-                    ranked_all = _rank_candidates_by_hist(index["char_vecs"], queries, mask=None, top_k=14)
+                    ranked_all = _rank_candidates_by_hist(
+                        index["char_vecs"], queries, mask=None, top_k=14
+                    )
                     cands_all = [
-                        ((index["char_names"][i], index["char_ids"][i]), index["char_templates"][i])
+                        (
+                            (index["char_names"][i], index["char_ids"][i]),
+                            index["char_templates"][i],
+                        )
                         for i, _ in ranked_all
                     ]
-                    matched = _verify_with_feature_match(context, image, char_roi, cands_all)
+                    matched = _verify_with_feature_match(
+                        context, image, char_roi, cands_all
+                    )
 
                 if matched is not None:
                     (cname, cid), count = matched
@@ -1405,16 +1569,20 @@ def identify_support_card(
     # --- AR identification ---
     if need_ar and img_w > 640:
         ar_roi = [603, card_top, min(120, img_w - 603), band_h]
-        ar_patch = image[card_top:card_bottom, 611:min(img_w, 715)]
+        ar_patch = image[card_top:card_bottom, 611 : min(img_w, 715)]
         # Skip empty/uniform dark AR slots quickly
         if ar_patch.size > 0 and float(ar_patch.std()) >= 18.0:
             v2_ar_matched = False
             if v2_index is not None and v2_index["ar_y24"].shape[0] > 0:
-                ar_crops = _extract_roi_crops(image, ar_roi, x_offsets=(8, 4), box_size=min(104, band_h))
+                ar_crops = _extract_roi_crops(
+                    image, ar_roi, x_offsets=(8, 4), box_size=min(104, band_h)
+                )
                 best_ar: dict[str, Any] | None = None
                 for crop in ar_crops:
                     ar_hit = identify_ar_fast(crop, index=v2_index)
-                    if ar_hit["matched"] and (best_ar is None or ar_hit["score"] > best_ar["score"]):
+                    if ar_hit["matched"] and (
+                        best_ar is None or ar_hit["score"] > best_ar["score"]
+                    ):
                         best_ar = ar_hit
                         if ar_hit["score"] >= 0.94:
                             break
@@ -1427,12 +1595,26 @@ def identify_support_card(
                 index = _load_descriptor_index()
                 if index is not None and index["ar_vecs"].shape[0] > 0:
                     ar_queries = _extract_multi_crop_queries(
-                        image, ar_roi, x_offsets=(8, 4), box_size=min(104, band_h), crop_margin=0.12
+                        image,
+                        ar_roi,
+                        x_offsets=(8, 4),
+                        box_size=min(104, band_h),
+                        crop_margin=0.12,
                     )
-                    ranked_ar = _rank_candidates_by_hist(index["ar_vecs"], ar_queries, mask=None, top_k=6)
-                    ar_cands = [(index["ar_keys"][i], index["ar_templates"][i]) for i, _ in ranked_ar]
+                    ranked_ar = _rank_candidates_by_hist(
+                        index["ar_vecs"], ar_queries, mask=None, top_k=6
+                    )
+                    ar_cands = [
+                        (index["ar_keys"][i], index["ar_templates"][i])
+                        for i, _ in ranked_ar
+                    ]
                     matched_ar = _verify_with_feature_match(
-                        context, image, ar_roi, ar_cands, early_stop_count=20, min_count=12
+                        context,
+                        image,
+                        ar_roi,
+                        ar_cands,
+                        early_stop_count=20,
+                        min_count=12,
                     )
                     if matched_ar is not None:
                         ar_key, _ = matched_ar
@@ -1492,8 +1674,14 @@ def verify_character_portrait(
         if cid > 0:
             exact_mask = name_mask & (char_ids == cid)
         elif elem:
-            elem_matches = [ei for ei, el in enumerate(v2_index["char_elem_vocab"]) if el == elem]
-            exact_mask = name_mask & np.isin(v2_index["char_elem_idx"], elem_matches) if elem_matches else name_mask
+            elem_matches = [
+                ei for ei, el in enumerate(v2_index["char_elem_vocab"]) if el == elem
+            ]
+            exact_mask = (
+                name_mask & np.isin(v2_index["char_elem_idx"], elem_matches)
+                if elem_matches
+                else name_mask
+            )
         else:
             exact_mask = name_mask
         matching_arr = np.flatnonzero(exact_mask).astype(np.int32)
@@ -1505,15 +1693,23 @@ def verify_character_portrait(
         q = extract_y24c8(patch, color_order="bgr", masked=True)
         char_y24 = v2_index["char_y24"]
         char_c8 = v2_index["char_c8"]
-        expected_vecs = _decode_y24c8_table(char_y24[matching_arr], char_c8[matching_arr], masked=True)
+        expected_vecs = _decode_y24c8_table(
+            char_y24[matching_arr], char_c8[matching_arr], masked=True
+        )
         expected_best = float(np.max(expected_vecs @ q))
 
         approx = _coarse_svd_scores(
             v2_index["char_proj"], v2_index["char_proj_scale"], v2_index["svd_basis"], q
         )
         k_pool = min(64, int(approx.shape[0]))
-        pool_idx = np.argpartition(approx, -k_pool)[-k_pool:] if k_pool < approx.shape[0] else np.arange(approx.shape[0])
-        pool_vecs = _decode_y24c8_table(char_y24[pool_idx], char_c8[pool_idx], masked=True)
+        pool_idx = (
+            np.argpartition(approx, -k_pool)[-k_pool:]
+            if k_pool < approx.shape[0]
+            else np.arange(approx.shape[0])
+        )
+        pool_vecs = _decode_y24c8_table(
+            char_y24[pool_idx], char_c8[pool_idx], masked=True
+        )
         global_best = max(expected_best, float(np.max(pool_vecs @ q)))
         if expected_best < 0.72 and (global_best - expected_best) > 0.10:
             return False
@@ -1534,7 +1730,9 @@ def verify_character_portrait(
         )
     ]
     if not matching_indices:
-        matching_indices = [i for i, cname in enumerate(index["char_names"]) if cname.lower() == name]
+        matching_indices = [
+            i for i, cname in enumerate(index["char_names"]) if cname.lower() == name
+        ]
     if not matching_indices:
         return True
 
@@ -1561,7 +1759,9 @@ def format_support_selection_log(
     Returns (is_fallback, message).
     """
     is_fallback = "无完全匹配" in str(reason or "")
-    char_label = format_character_label(best.get("character_name"), int(best.get("character_id") or 0))
+    char_label = format_character_label(
+        best.get("character_name"), int(best.get("character_id") or 0)
+    )
     if not char_label:
         player = str((best.get("_identity") or {}).get("player") or "").strip()
         char_label = f"{player} 的助战" if player else "未识别角色"

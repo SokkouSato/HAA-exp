@@ -55,7 +55,9 @@ VIEWPORT_CROPS = {
     "login_7day": (200, 0, 1800, 900),
 }
 
-LEGACY_V5_OCR_DIR = REPO_ROOT / "assets" / "MaaCommonAssets" / "OCR" / "ppocr_v5" / "zh_cn"
+LEGACY_V5_OCR_DIR = (
+    REPO_ROOT / "assets" / "MaaCommonAssets" / "OCR" / "ppocr_v5" / "zh_cn"
+)
 _V6_SMALL_ENV = os.environ.get("HAA_EXP_V6_SMALL_OCR_DIR", "").strip()
 V6_SMALL_OCR_DIR = Path(_V6_SMALL_ENV) if _V6_SMALL_ENV else None
 TINY_OCR_PATH = REPO_ROOT / "src" / "agent" / "utils" / "tiny_ocr_ctypes.py"
@@ -70,7 +72,11 @@ def _load_screen_bgr(key: str, upload_dir: Path | None = None) -> np.ndarray:
     assert base is not None
     path = base / SCREENSHOT_FILES[key]
     with Image.open(path) as im:
-        rgb = im.convert("RGB").crop(VIEWPORT_CROPS[key]).resize((1280, 720), Image.Resampling.LANCZOS)
+        rgb = (
+            im.convert("RGB")
+            .crop(VIEWPORT_CROPS[key])
+            .resize((1280, 720), Image.Resampling.LANCZOS)
+        )
     return np.ascontiguousarray(np.asarray(rgb)[:, :, ::-1])
 
 
@@ -85,7 +91,9 @@ def _require_all_screenshots() -> Path:
 
 
 def _load_tiny_module():
-    spec = importlib.util.spec_from_file_location("tiny_ocr_ctypes_exp5b", TINY_OCR_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "tiny_ocr_ctypes_exp5b", TINY_OCR_PATH
+    )
     mod = importlib.util.module_from_spec(spec)
     sys.modules["tiny_ocr_ctypes_exp5b"] = mod
     spec.loader.exec_module(mod)
@@ -134,14 +142,18 @@ def _run_maafw_v6_vs_v5_worker(upload_dir: Path, v5_dir: Path, v6_dir: Path) -> 
         def _deny(self, *args):
             return False
 
-        start_app = stop_app = swipe = click = touch_down = touch_move = touch_up = click_key = input_text = key_down = key_up = _deny
+        start_app = stop_app = swipe = click = touch_down = touch_move = touch_up = (
+            click_key
+        ) = input_text = key_down = key_up = _deny
 
     results: dict[str, list[list]] = {}
     with tempfile.TemporaryDirectory(prefix="haa_exp_real_ocr_") as td:
         tmp = Path(td)
         log_dir = tmp / "log"
         log_dir.mkdir()
-        Toolkit.init_option(log_dir, {"logging": False, "show_hit_draw": False, "stdout_level": 2})
+        Toolkit.init_option(
+            log_dir, {"logging": False, "show_hit_draw": False, "stdout_level": 2}
+        )
         ctrl = _OfflineController()
         assert ctrl.post_connection().wait().succeeded
 
@@ -179,7 +191,11 @@ def _run_maafw_v6_vs_v5_worker(upload_dir: Path, v5_dir: Path, v6_dir: Path) -> 
                 assert job.succeeded, f"{model_name} OCR failed on {label}"
                 detail = job.get()
                 rec = detail.nodes[0].recognition if (detail and detail.nodes) else None
-                txt = "".join(item.text for item in rec.filtered_results) if (rec and rec.filtered_results) else ""
+                txt = (
+                    "".join(item.text for item in rec.filtered_results)
+                    if (rec and rec.filtered_results)
+                    else ""
+                )
                 ok = all(sub in txt for sub in expected)
                 rows.append([label, ok, txt, elapsed_ms])
             results[model_name] = rows
@@ -190,7 +206,9 @@ def test_real_screens_v6_small_vs_legacy_v5():
     """Compare PP-OCRv6 Small vs Legacy PP-OCRv5 on 4 real game screenshots via isolated MaaFw subprocess."""
     upload_dir = _require_all_screenshots()
     if V6_SMALL_OCR_DIR is None or not V6_SMALL_OCR_DIR.is_dir():
-        pytest.skip("Set HAA_EXP_V6_SMALL_OCR_DIR to run PP-OCRv6 Small vs v5 comparison")
+        pytest.skip(
+            "Set HAA_EXP_V6_SMALL_OCR_DIR to run PP-OCRv6 Small vs v5 comparison"
+        )
     if not LEGACY_V5_OCR_DIR.is_dir():
         pytest.skip("Legacy PP-OCRv5 directory not present")
 
@@ -208,14 +226,22 @@ def test_real_screens_v6_small_vs_legacy_v5():
         encoding="utf-8",
         timeout=180,
     )
-    assert proc.returncode == 0, f"MaaFw subprocess failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert proc.returncode == 0, (
+        f"MaaFw subprocess failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    )
 
     marker = "__MAAFW_COMPARE_JSON__="
-    payload_line = next((ln for ln in reversed(proc.stdout.splitlines()) if ln.startswith(marker)), None)
-    assert payload_line is not None, f"Missing JSON payload in subprocess output:\n{proc.stdout}"
-    results = json.loads(payload_line[len(marker):])
+    payload_line = next(
+        (ln for ln in reversed(proc.stdout.splitlines()) if ln.startswith(marker)), None
+    )
+    assert payload_line is not None, (
+        f"Missing JSON payload in subprocess output:\n{proc.stdout}"
+    )
+    results = json.loads(payload_line[len(marker) :])
 
-    print("\n=== Real 4-Screen OCR (isolated subprocess): Legacy PP-OCRv5 vs PP-OCRv6 Small ===")
+    print(
+        "\n=== Real 4-Screen OCR (isolated subprocess): Legacy PP-OCRv5 vs PP-OCRv6 Small ==="
+    )
     v5_ok = v6_ok = 0
     v5_ms = v6_ms = 0.0
     for r5, r6 in zip(results["legacy_v5"], results["v6_small"], strict=False):
@@ -231,10 +257,12 @@ def test_real_screens_v6_small_vs_legacy_v5():
         )
     total = len(results["v6_small"])
     print(
-        f"  TOTAL: legacy_v5={v5_ok}/{total} ({v5_ms:.1f}ms total, {v5_ms/total:.1f}ms avg) | "
-        f"v6_small={v6_ok}/{total} ({v6_ms:.1f}ms total, {v6_ms/total:.1f}ms avg)"
+        f"  TOTAL: legacy_v5={v5_ok}/{total} ({v5_ms:.1f}ms total, {v5_ms / total:.1f}ms avg) | "
+        f"v6_small={v6_ok}/{total} ({v6_ms:.1f}ms total, {v6_ms / total:.1f}ms avg)"
     )
-    assert v6_ok >= v5_ok, f"v6 Small regressed vs legacy v5: {v6_ok}/{total} < {v5_ok}/{total}"
+    assert v6_ok >= v5_ok, (
+        f"v6 Small regressed vs legacy v5: {v6_ok}/{total} < {v5_ok}/{total}"
+    )
 
 
 def test_real_screens_tiny_dll_homepage_and_stamina():
@@ -261,11 +289,17 @@ def test_real_screens_tiny_dll_homepage_and_stamina():
         _ = eng.recognize(home_bgr[592:620, 140:240], width=96)
 
         ox, oy, ow, oh = rf_orig_roi
-        orig_rf_txt, orig_rf_conf = eng.recognize(home_bgr[oy : oy + oh, ox : ox + ow], width=96)
+        orig_rf_txt, orig_rf_conf = eng.recognize(
+            home_bgr[oy : oy + oh, ox : ox + ow], width=96
+        )
         print("\n=== haa_ocr_tiny.dll Homepage ResourceRecord (zero-det FP16) ===")
-        print(f"  [buggy orig RF roi={rf_orig_roi}] got={orig_rf_txt!r} (conf={orig_rf_conf:.4f})  <-- icon intrusion")
+        print(
+            f"  [buggy orig RF roi={rf_orig_roi}] got={orig_rf_txt!r} (conf={orig_rf_conf:.4f})  <-- icon intrusion"
+        )
 
-        per_field_times: dict[str, list[float]] = {name: [] for name, *_ in homepage_fields}
+        per_field_times: dict[str, list[float]] = {
+            name: [] for name, *_ in homepage_fields
+        }
         hits = 0
         for run_idx in range(5):
             round_hits = 0
@@ -279,17 +313,26 @@ def test_real_screens_tiny_dll_homepage_and_stamina():
                 if run_idx == 0:
                     ok = cleaned == expected
                     round_hits += int(ok)
-                    print(f"  {name:6s} roi={(x,y,rw,rh)} exp={expected!r:12s} got={txt!r:14s} conf={conf:.4f} {ms:.2f}ms {'OK' if ok else 'XX'}")
+                    print(
+                        f"  {name:6s} roi={(x, y, rw, rh)} exp={expected!r:12s} got={txt!r:14s} conf={conf:.4f} {ms:.2f}ms {'OK' if ok else 'XX'}"
+                    )
             if run_idx == 0:
                 hits = round_hits
 
         median_total_ms = sum(float(np.median(v)) for v in per_field_times.values())
-        print(f"  SUMMARY: {hits}/5 exact hits | median total 5-field time = {median_total_ms:.2f} ms (target < 15 ms)")
+        print(
+            f"  SUMMARY: {hits}/5 exact hits | median total 5-field time = {median_total_ms:.2f} ms (target < 15 ms)"
+        )
         assert hits == 5, f"Expected 5/5 homepage ResourceRecord hits, got {hits}/5"
-        assert median_total_ms < 15.0, f"Expected total < 15 ms, got {median_total_ms:.2f} ms"
+        assert median_total_ms < 15.0, (
+            f"Expected total < 15 ms, got {median_total_ms:.2f} ms"
+        )
 
         # Batched 4-field ResourceRecord read (< 10 ms)
-        rr_crops = [home_bgr[y : y + rh, x : x + rw] for _n, (x, y, rw, rh), _e, _w in homepage_fields[:4]]
+        rr_crops = [
+            home_bgr[y : y + rh, x : x + rw]
+            for _n, (x, y, rw, rh), _e, _w in homepage_fields[:4]
+        ]
         batch_times = []
         batch_out = []
         for _ in range(5):
@@ -297,9 +340,18 @@ def test_real_screens_tiny_dll_homepage_and_stamina():
             batch_out = eng.recognize_batch_bgr(rr_crops, width=160, digit_only=False)
             batch_times.append((time.perf_counter() - t0) * 1000.0)
         batch_med_ms = float(np.median(batch_times))
-        print(f"  BATCH 4-field ResourceRecord (Stone/RF/Coin/AP): {batch_out} | median={batch_med_ms:.2f} ms")
-        assert [t.strip() for t, _ in batch_out] == ["89", "1,100", "10,841,081", "72/72"]
-        assert batch_med_ms < 10.0, f"Expected 4-field batch < 10 ms, got {batch_med_ms:.2f} ms"
+        print(
+            f"  BATCH 4-field ResourceRecord (Stone/RF/Coin/AP): {batch_out} | median={batch_med_ms:.2f} ms"
+        )
+        assert [t.strip() for t, _ in batch_out] == [
+            "89",
+            "1,100",
+            "10,841,081",
+            "72/72",
+        ]
+        assert batch_med_ms < 10.0, (
+            f"Expected 4-field batch < 10 ms, got {batch_med_ms:.2f} ms"
+        )
 
         print("\n=== haa_ocr_tiny.dll Stamina Popup Tiers (zero-det FP16 batch) ===")
         stamina_lines = [
@@ -308,17 +360,27 @@ def test_real_screens_tiny_dll_homepage_and_stamina():
             ("tier3_half", (470, 412, 440, 38), ("+36", "剩余7个")),
             ("tier4_mini", (470, 500, 440, 38), ("+10", "剩余0个")),
         ]
-        stam_crops = [stam_bgr[y : y + rh, x : x + rw] for _l, (x, y, rw, rh), _e in stamina_lines]
+        stam_crops = [
+            stam_bgr[y : y + rh, x : x + rw] for _l, (x, y, rw, rh), _e in stamina_lines
+        ]
         t0 = time.perf_counter()
         stam_batch = eng.recognize_batch_bgr(stam_crops, width=480, digit_only=False)
         stam_ms = (time.perf_counter() - t0) * 1000.0
         stam_ok = 0
-        for (label, roi, expected), (txt, conf) in zip(stamina_lines, stam_batch, strict=False):
+        for (label, roi, expected), (txt, conf) in zip(
+            stamina_lines, stam_batch, strict=False
+        ):
             ok = all(sub in txt for sub in expected)
             stam_ok += int(ok)
-            print(f"  {label:12s} roi={roi} exp={expected} got={txt!r:30s} conf={conf:.4f} {'OK' if ok else 'XX'}")
-        print(f"  STAMINA TIERS (4-row batch): {stam_ok}/4 matched | total={stam_ms:.2f} ms")
-        assert stam_ok == 4, f"Expected 4/4 stamina popup full-line hits, got {stam_ok}/4"
+            print(
+                f"  {label:12s} roi={roi} exp={expected} got={txt!r:30s} conf={conf:.4f} {'OK' if ok else 'XX'}"
+            )
+        print(
+            f"  STAMINA TIERS (4-row batch): {stam_ok}/4 matched | total={stam_ms:.2f} ms"
+        )
+        assert stam_ok == 4, (
+            f"Expected 4/4 stamina popup full-line hits, got {stam_ok}/4"
+        )
 
 
 def test_real_screens_hack1_actions_end_to_end():
@@ -339,16 +401,23 @@ def test_real_screens_hack1_actions_end_to_end():
         read_app_state=Mock(return_value={}),
         write_app_state=Mock(side_effect=lambda k, v: saved.update({k: v})),
     )
-    rr_mod = load_agent_module("agent/custom/action/resource_record.py", data_io=data_io, tiny_ocr_ctypes=tiny)
+    rr_mod = load_agent_module(
+        "agent/custom/action/resource_record.py", data_io=data_io, tiny_ocr_ctypes=tiny
+    )
     rr_ctx = Mock()
     rr_ctx.tasker.controller.cached_image = home_bgr
 
     # Warmup engine once
     _ = tiny.try_get_engine(max_w=560)
     t0 = time.perf_counter()
-    assert rr_mod.ResourceRecord().run(rr_ctx, NS(node_name="ResourceRecord.Stone", reco_detail=NS(filtered_results=[])))
+    assert rr_mod.ResourceRecord().run(
+        rr_ctx,
+        NS(node_name="ResourceRecord.Stone", reco_detail=NS(filtered_results=[])),
+    )
     rr_ms = (time.perf_counter() - t0) * 1000.0
-    print(f"\n=== Hack-1 ResourceRecord real home: {saved['resources']} ({rr_ms:.2f} ms) ===")
+    print(
+        f"\n=== Hack-1 ResourceRecord real home: {saved['resources']} ({rr_ms:.2f} ms) ==="
+    )
     assert saved["resources"]["Stone"] == 89
     assert saved["resources"]["RF"] == 1100
     assert saved["resources"]["Coin"] == 10841081
@@ -357,12 +426,18 @@ def test_real_screens_hack1_actions_end_to_end():
     assert rr_ms < 15.0
 
     # 2) CombatDrink single-batch Tiny DLL on real stamina popup (0 UtilsOCR calls)
-    shared = NS(current_lang="cn", IGNORE_LIST=[], drink_times={"All": 0, "Half": 0, "Mini": 0, "Ranpoil": 0})
+    shared = NS(
+        current_lang="cn",
+        IGNORE_LIST=[],
+        drink_times={"All": 0, "Half": 0, "Mini": 0, "Ranpoil": 0},
+    )
     cd_mod = load_agent_module(
         "agent/custom/action/combat_drink.py",
         info_share=shared,
         proj_path=NS(AUTO_COMBAT_DIR="unused"),
-        act_mgr=Mock(detect_lang=Mock(return_value="cn"), task_succeeded=lambda t: True),
+        act_mgr=Mock(
+            detect_lang=Mock(return_value="cn"), task_succeeded=lambda t: True
+        ),
         tiny_ocr_ctypes=tiny,
     )
     cd_ctx = Mock()
@@ -380,5 +455,7 @@ def test_real_screens_hack1_actions_end_to_end():
 
 
 if __name__ == "__main__" and len(sys.argv) >= 5 and sys.argv[1] == "--maafw-compare":
-    out = _run_maafw_v6_vs_v5_worker(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+    out = _run_maafw_v6_vs_v5_worker(
+        Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+    )
     print("__MAAFW_COMPARE_JSON__=" + json.dumps(out, ensure_ascii=False))

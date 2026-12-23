@@ -64,7 +64,9 @@ class InfoShareLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.mod = load_agent_module("agent/utils/info_share.py")
 
-    def test_100_weakref_contexts_finalize_with_zero_residual_and_explicit_cleanup_dod(self) -> None:
+    def test_100_weakref_contexts_finalize_with_zero_residual_and_explicit_cleanup_dod(
+        self,
+    ) -> None:
         """Module 2.4 DoD proof: 100 weak-ref contexts -> GC residual=0/100 + explicit cleanup paths."""
         shared = self.mod.InfoShare()
         total = 100
@@ -122,7 +124,9 @@ class InfoShareLifecycleTests(unittest.TestCase):
             s_normal.combat_set = True
             self.assertTrue(shared.has_session(normal_ctx))
             self.assertEqual(shared.active_session_count(), 1)
-        normal_ok = (not shared.has_session(normal_ctx)) and (shared.active_session_count() == 0)
+        normal_ok = (not shared.has_session(normal_ctx)) and (
+            shared.active_session_count() == 0
+        )
         self.assertTrue(normal_ok)
 
         cancel_ctx = _WeakContext(_WeakTasker("cancel-exit"))
@@ -144,7 +148,11 @@ class InfoShareLifecycleTests(unittest.TestCase):
             return False
 
         was_cancelled = asyncio.run(_run_cancel())
-        cancel_ok = was_cancelled and (not shared.has_session(cancel_ctx)) and (shared.active_session_count() == 0)
+        cancel_ok = (
+            was_cancelled
+            and (not shared.has_session(cancel_ctx))
+            and (shared.active_session_count() == 0)
+        )
         self.assertTrue(cancel_ok)
 
         exc_ctx = _WeakContext(_WeakTasker("exception-exit"))
@@ -156,7 +164,11 @@ class InfoShareLifecycleTests(unittest.TestCase):
                 raise RuntimeError("simulated task failure")
         except RuntimeError:
             raised = True
-        exc_ok = raised and (not shared.has_session(exc_ctx)) and (shared.active_session_count() == 0)
+        exc_ok = (
+            raised
+            and (not shared.has_session(exc_ctx))
+            and (shared.active_session_count() == 0)
+        )
         self.assertTrue(exc_ok)
 
         explicit_cleanup_ok = normal_ok and cancel_ok and exc_ok
@@ -196,7 +208,9 @@ class InfoShareLifecycleTests(unittest.TestCase):
         self.assertEqual(shared.active_session_count(), 0)
         self.assertEqual(len(shared._unhashable_weak_sessions), 0)
 
-    def test_100_direct_weakref_contexts_without_tasker_finalize_with_zero_residual(self) -> None:
+    def test_100_direct_weakref_contexts_without_tasker_finalize_with_zero_residual(
+        self,
+    ) -> None:
         shared = self.mod.InfoShare()
         total = 100
         finalized = 0
@@ -223,7 +237,9 @@ class InfoShareLifecycleTests(unittest.TestCase):
         self.assertEqual(finalized, total)
         self.assertEqual(shared.active_session_count(), 0)
 
-    def test_explicit_cleanup_methods_remove_session_pre_gc_and_reset_stale_ref(self) -> None:
+    def test_explicit_cleanup_methods_remove_session_pre_gc_and_reset_stale_ref(
+        self,
+    ) -> None:
         shared = self.mod.InfoShare()
         ctx = _WeakContext(_WeakTasker("t-explicit"))
         sess = shared.session_for(ctx)
@@ -272,7 +288,9 @@ class InfoShareLifecycleTests(unittest.TestCase):
                 self.assertFalse(shared.has_session(ctx))
                 self.assertEqual(shared.active_session_count(), 0)
 
-    def test_native_handle_taskers_share_state_across_wrappers_and_clean_up_on_task_exit(self) -> None:
+    def test_native_handle_taskers_share_state_across_wrappers_and_clean_up_on_task_exit(
+        self,
+    ) -> None:
         shared = self.mod.InfoShare()
         sink = self.mod.InfoShareTaskerSink(shared=shared)
         noti = self.mod.NotificationType
@@ -317,7 +335,9 @@ class InfoShareLifecycleTests(unittest.TestCase):
         self.assertTrue(owned_finalized)
         self.assertEqual(shared.active_session_count(), 0)
 
-    def test_register_tasker_lifecycle_sink_and_agent_main_shutdown_cleanup(self) -> None:
+    def test_register_tasker_lifecycle_sink_and_agent_main_shutdown_cleanup(
+        self,
+    ) -> None:
         shared = self.mod.InfoShare()
         registered: list[object] = []
         fake_server = NS(
@@ -336,7 +356,9 @@ class InfoShareLifecycleTests(unittest.TestCase):
             / "agent"
             / "main.py"
         ).read_text(encoding="utf-8")
-        self.assertIn("register_tasker_lifecycle_sink(AgentServer, shared=info_share)", main_src)
+        self.assertIn(
+            "register_tasker_lifecycle_sink(AgentServer, shared=info_share)", main_src
+        )
         self.assertIn("info_share.clear_all_sessions()", main_src)
 
         # Exercise clear_all_sessions directly across mixed key types.
@@ -382,7 +404,11 @@ class InfoShareLifecycleTests(unittest.TestCase):
         self.mod.info_share.clear_all_sessions()
         try:
             action = self.mod.InfoShareAction()
-            argv = NS(custom_action_param=json.dumps({"select_support_fast": True, "counter": 3}))
+            argv = NS(
+                custom_action_param=json.dumps(
+                    {"select_support_fast": True, "counter": 3}
+                )
+            )
             self.assertTrue(action.run(act_ctx, argv))
             state = self.mod.get_session_state(act_ctx)
             self.assertTrue(state.select_support_fast)

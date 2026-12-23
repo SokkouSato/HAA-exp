@@ -16,10 +16,15 @@ except (ImportError, ModuleNotFoundError):
         "en": ("Filter", "Reset Filter", "OK", "Can be Equipped only"),
     }
 
+
 class ActUtils:
     DEFAULT_BEGIN = [330, 530, 5, 5]
     DEFAULT_END = [330, 15, 5, 5]
-    UI_DATA = resource_repo.get_ui_data() if resource_repo is not None else data_io.read_data(proj_path.UI_FILE)
+    UI_DATA = (
+        resource_repo.get_ui_data()
+        if resource_repo is not None
+        else data_io.read_data(proj_path.UI_FILE)
+    )
     FILTER_MARKERS = FILTER_MARKERS
 
     @staticmethod
@@ -49,14 +54,16 @@ class ActUtils:
                 if image_root is None:
                     continue
                 try:
-                    image_root_rel = Path(image_root).relative_to(project_root).as_posix()
+                    image_root_rel = (
+                        Path(image_root).relative_to(project_root).as_posix()
+                    )
                 except (ValueError, TypeError):
                     continue
                 prefixes.add(f"{image_root_rel.rstrip('/')}/")
 
         for prefix in sorted(prefixes, key=len, reverse=True):
             if path_str.startswith(prefix):
-                return path_str[len(prefix):]
+                return path_str[len(prefix) :]
         return path_str
 
     @staticmethod
@@ -85,7 +92,9 @@ class ActUtils:
             return 0
 
     @staticmethod
-    def _element_advantage_score(card_element: str | None, preferred_element: str | None) -> int:
+    def _element_advantage_score(
+        card_element: str | None, preferred_element: str | None
+    ) -> int:
         if not preferred_element or not card_element:
             return 0
         elem = str(card_element).strip().lower()
@@ -126,7 +135,11 @@ class ActUtils:
                 if not isinstance(char_id_dict, dict):
                     continue
                 for res_key, res_data in char_id_dict.items():
-                    if isinstance(res_key, str) and res_key.startswith("res_") and isinstance(res_data, dict):
+                    if (
+                        isinstance(res_key, str)
+                        and res_key.startswith("res_")
+                        and isinstance(res_data, dict)
+                    ):
                         candidates.append((res_key, res_data))
 
         logger.debug(f"识别结果数量: {len(candidates)}")
@@ -138,7 +151,7 @@ class ActUtils:
         if isinstance(keywords, str):
             keywords = [keywords]
         active_keywords = []
-        for kw in (keywords or []):
+        for kw in keywords or []:
             if not kw:
                 continue
             raw_limit = limit.get(kw, None)
@@ -149,7 +162,9 @@ class ActUtils:
                 try:
                     active_keywords.append((kw, int(float(str(raw_limit).strip()))))
                 except (TypeError, ValueError):
-                    logger.warning(f"关键词 '{kw}' 的限制值无效: {raw_limit}，已默认使用 0")
+                    logger.warning(
+                        f"关键词 '{kw}' 的限制值无效: {raw_limit}，已默认使用 0"
+                    )
                     active_keywords.append((kw, 0))
 
         require_ar = bool(limit.get("AR"))
@@ -170,17 +185,27 @@ class ActUtils:
                 if val >= threshold:
                     passed += 1
 
-            atk_val = cls._to_int_metric(data.get("ATK")) or cls._to_int_metric(data.get("SATK"))
+            atk_val = cls._to_int_metric(data.get("ATK")) or cls._to_int_metric(
+                data.get("SATK")
+            )
             if mode in ("highest_atk", "fast_highest_atk", "atk"):
                 # AR 与用户显式填写的门槛仍是约束；通过约束后 ATK 是唯一排序指标。
                 # max() 在同分时保留扫描顺序，避免悄悄退回属性/综合战力评分。
                 return (ar_ok, passed, atk_val)
 
-            elem_score = cls._element_advantage_score(data.get("element"), preferred_element)
-            level_val = cls._to_int_metric(data.get("Level")) or cls._to_int_metric(data.get("SLevel"))
-            skill_val = cls._to_int_metric(data.get("Skill")) or cls._to_int_metric(data.get("SSkill"))
+            elem_score = cls._element_advantage_score(
+                data.get("element"), preferred_element
+            )
+            level_val = cls._to_int_metric(data.get("Level")) or cls._to_int_metric(
+                data.get("SLevel")
+            )
+            skill_val = cls._to_int_metric(data.get("Skill")) or cls._to_int_metric(
+                data.get("SSkill")
+            )
             sa_val = cls._to_int_metric(data.get("S.A.Lv"))
-            hp_val = cls._to_int_metric(data.get("HP")) or cls._to_int_metric(data.get("SHP"))
+            hp_val = cls._to_int_metric(data.get("HP")) or cls._to_int_metric(
+                data.get("SHP")
+            )
             power_score = (
                 level_val * 100
                 + atk_val
@@ -195,7 +220,7 @@ class ActUtils:
         best_key, _best_data = max(candidates, key=score_candidate)
         logger.debug(f"选中的 res_key: {best_key}")
         return best_key
-                    
+
     @staticmethod
     def in_roi(target: list, roi: list):
         """
@@ -206,8 +231,13 @@ class ActUtils:
         Returns:
             bool: 目标是否在区域内
         """
-        
-        if target[0] > roi[0] and target[1] > roi[1] and target[0] + target[2] <= roi[0] + roi[2] and target[1] + target[3] <= roi[1] + roi[3]:
+
+        if (
+            target[0] > roi[0]
+            and target[1] > roi[1]
+            and target[0] + target[2] <= roi[0] + roi[2]
+            and target[1] + target[3] <= roi[1] + roi[3]
+        ):
             return True
         return False
 
@@ -221,10 +251,16 @@ class ActUtils:
     @staticmethod
     def get_list_depth(lst):
         """检测列表的嵌套深度"""
-        return 1 + max(map(ActUtils.get_list_depth, lst), default=0) if isinstance(lst, list) else 0
+        return (
+            1 + max(map(ActUtils.get_list_depth, lst), default=0)
+            if isinstance(lst, list)
+            else 0
+        )
 
     @staticmethod
-    def _run_ocr_and_count_lang(context, roi, max_retries=10, ignore: list = None, compare_list: list = None):
+    def _run_ocr_and_count_lang(
+        context, roi, max_retries=10, ignore: list = None, compare_list: list = None
+    ):
         """执行 OCR 识别并统计语言，返回语言计数字典"""
         jp = cn = tw = en = 0
         retry_count = 0
@@ -248,27 +284,33 @@ class ActUtils:
                             }
                         }
                     }
-                }
+                },
             )
 
-            logger.debug(f"OCR 最佳结果: {ocrresults.best_result}, 过滤后结果总数: {len(ocrresults.filtered_results)}")
+            logger.debug(
+                f"OCR 最佳结果: {ocrresults.best_result}, 过滤后结果总数: {len(ocrresults.filtered_results)}"
+            )
             ocr_results = ocrresults.filtered_results
             # 如果成功获取结果，则跳出循环
             if ocrresults.best_result:
-                has_valid_text = any(res.text and res.text.strip() for res in ocrresults.filtered_results)
+                has_valid_text = any(
+                    res.text and res.text.strip() for res in ocrresults.filtered_results
+                )
                 if has_valid_text:
                     break
 
             if retry_count < max_retries:
-                logger.debug(f"OCR 结果未就绪，正在重试... ({retry_count}/{max_retries})")
+                logger.debug(
+                    f"OCR 结果未就绪，正在重试... ({retry_count}/{max_retries})"
+                )
                 if not ActionContext.sleep_probe(context, retry_count - 1):
                     break
-        
+
         if retry_count >= max_retries:
             logger.warning("OCR 已达到最大重试次数，将继续使用空结果")
-        
+
         # 统计各语言数量
-        for res in (ocr_results if compare_list is None else compare_list):
+        for res in ocr_results if compare_list is None else compare_list:
             ignore_match = False
             if isinstance(res, str):
                 text = res
@@ -284,15 +326,15 @@ class ActUtils:
                         logger.debug(f"命中忽略关键词，跳过该结果: {ign}")
                         ignore_match = True
                         break
-            
+
             if ignore_match:
                 continue
 
             # 检查日文假名（平假名和片假名）
-            if re.search(r'[\u3040-\u309f\u30a0-\u30ff]', text):
+            if re.search(r"[\u3040-\u309f\u30a0-\u30ff]", text):
                 jp += 1
                 continue
-            
+
             # 使用 hanzidentifier 判断中文
             lang_id = hanzidentifier.identify(text)
             if lang_id == hanzidentifier.SIMPLIFIED:
@@ -301,13 +343,13 @@ class ActUtils:
                 tw += 1
             elif lang_id == hanzidentifier.MIXED or lang_id == hanzidentifier.BOTH:
                 cn += 1
-            
+
             # 含有中日韩文字时，不再把同一条 OCR 结果重复计入英文。
             # 中文界面通常同时显示 LEADER、SUPPORT、Level 等英文标签，
             # 重复计数会让语言投票错误地偏向 en。
-            if re.search(r'[a-zA-Z]', text) and not re.search(r'[\u3400-\u9fff]', text):
+            if re.search(r"[a-zA-Z]", text) and not re.search(r"[\u3400-\u9fff]", text):
                 en += 1
-        
+
         return {"jp": jp, "cn": cn, "tw": tw, "en": en}
 
     @staticmethod
@@ -319,20 +361,22 @@ class ActUtils:
         """
         jp = cn = tw = en = 0
         max_retries = 10
-        
+
         # 获取需要处理的 ROI 列表
         roi_list = roi if ActUtils.get_list_depth(roi) != 1 else [roi]
 
         logger.debug(f"语言检测的忽略列表: {ignore}")
-        
+
         # 对每个 ROI 进行 OCR 识别和语言统计
         for current_roi in roi_list:
-            lang_counts = ActUtils._run_ocr_and_count_lang(context, current_roi, max_retries, ignore, compare_list)
+            lang_counts = ActUtils._run_ocr_and_count_lang(
+                context, current_roi, max_retries, ignore, compare_list
+            )
             jp += lang_counts["jp"]
             cn += lang_counts["cn"]
             tw += lang_counts["tw"]
             en += lang_counts["en"]
-        
+
         # 只要能识别到中日韩文字，就优先在这些语言中投票。
         # 游戏的中文界面包含固定英文标签，不能让这些标签压过中文结果。
         lang_counts = {"jp": jp, "cn": cn, "tw": tw, "en": en}
@@ -354,7 +398,7 @@ class ActUtils:
             resolver = getattr(info_share, "session_for", None)
             session = resolver(context) if callable(resolver) else info_share
             session.current_lang = result
-        return result 
+        return result
 
     @classmethod
     def get_or_detect_lang(cls, context, roi, ignore: list = None) -> str:
@@ -367,11 +411,18 @@ class ActUtils:
         return cls.detect_lang(context, roi, ignore=ignore)
 
     @classmethod
-    def choose_filter(cls, context, element: str = None, rarity: int = None, weapon: str = None, AR_mode: bool = False):
+    def choose_filter(
+        cls,
+        context,
+        element: str = None,
+        rarity: int = None,
+        weapon: str = None,
+        AR_mode: bool = False,
+    ):
         if AR_mode:
-            lang_roi = [603,14,676,65]
+            lang_roi = [603, 14, 676, 65]
         else:
-            lang_roi = [126,22,508,91]
+            lang_roi = [126, 22, 508, 91]
 
         lang_mode = cls.get_or_detect_lang(context, lang_roi)
         logger.info(f"检测到的语言模式: {lang_mode}")
@@ -379,49 +430,52 @@ class ActUtils:
         if not markers:
             return False
 
-        for marker, roi in zip([markers[0], markers[1]], [[640,0,340,135], [22,537,375,181]], strict=False):
-            logger.info(f"尝试点击标记: {marker}，区域: {roi}")       
+        for marker, roi in zip(
+            [markers[0], markers[1]],
+            [[640, 0, 340, 135], [22, 537, 375, 181]],
+            strict=False,
+        ):
+            logger.info(f"尝试点击标记: {marker}，区域: {roi}")
             open_finish = context.run_task(
                 "UtilsOCR",
                 pipeline_override={
                     "UtilsOCR": {
-                        "recognition": {
-                            "param": {
-                                "roi": roi,
-                                "expected": marker
-                            }
-                        },
-                        "action":{
-                            "type": "Click"
-                        },
-                        "timeout": 20000
+                        "recognition": {"param": {"roi": roi, "expected": marker}},
+                        "action": {"type": "Click"},
+                        "timeout": 20000,
                     }
-                }
+                },
             )
             if not cls.task_succeeded(open_finish):
                 logger.error(f"点击筛选失败: {marker}")
                 return False
-        
+
         # 当 AR_mode=True 时，element 和 weapon 可能为 None
-        element_path = Path(cls.UI_DATA.get("element", {}).get(element, "")) if element else None
-        rarity_path = Path(cls.UI_DATA.get("rarity", {}).get(str(rarity), "")) if rarity else None
-        weapon_path = Path(cls.UI_DATA.get("weapon", {}).get(weapon, "")) if weapon else None
-        
+        element_path = (
+            Path(cls.UI_DATA.get("element", {}).get(element, "")) if element else None
+        )
+        rarity_path = (
+            Path(cls.UI_DATA.get("rarity", {}).get(str(rarity), "")) if rarity else None
+        )
+        weapon_path = (
+            Path(cls.UI_DATA.get("weapon", {}).get(weapon, "")) if weapon else None
+        )
+
         if AR_mode:
             path_list = ["ar_mode", rarity_path]
-            roi_list = [[53,208,563,144], [667,215,553,114]]
-        else: 
+            roi_list = [[53, 208, 563, 144], [667, 215, 553, 114]]
+        else:
             path_list = [element_path, weapon_path, rarity_path]
-            roi_list = [[59,216,353,262], [467,215,347,340], [869,216,349,229]]
-        
+            roi_list = [[59, 216, 353, 262], [467, 215, 347, 340], [869, 216, 349, 229]]
+
         # 初始化标志变量
         ifsuit_finish = True
-        
+
         for path, roi in zip(path_list, roi_list, strict=False):
             # 跳过 None 的路径
             if path is None:
                 continue
-            
+
             if isinstance(path, Path):
                 path = str(path)
             path = cls.normalize_template_path(path)
@@ -431,58 +485,45 @@ class ActUtils:
                     pipeline_override={
                         "UtilsOCR": {
                             "recognition": {
-                                "param": {
-                                    "roi": roi,
-                                    "expected": markers[3]
-                                }
+                                "param": {"roi": roi, "expected": markers[3]}
                             },
-                            "action":{
-                                "type": "Click"
-                            }
+                            "action": {"type": "Click"},
                         }
-                    }
+                    },
                 )
                 if not cls.task_succeeded(ifsuit_finish):
                     return False
                 continue
-                
+
             logger.info(f"尝试使用模板点击筛选: {path}")
             template_finish = context.run_task(
                 "UtilsTemplateMatch",
                 pipeline_override={
-                    "UtilsTemplateMatch" :{
-                        "recognition":{
-                            "param":{
+                    "UtilsTemplateMatch": {
+                        "recognition": {
+                            "param": {
                                 "roi": roi,
                                 "template": str(path),
-                                "order_by": "Score"
+                                "order_by": "Score",
                             }
                         },
-                        "action":{
-                            "type": "Click"
-                        }
+                        "action": {"type": "Click"},
                     }
-                }
+                },
             )
             if not cls.task_succeeded(template_finish):
                 return False
 
         filter_finish = context.run_task(
-                "UtilsOCR",
-                pipeline_override={
-                    "UtilsOCR": {
-                        "recognition": {
-                            "param": {
-                                "expected": markers[2]
-                            }
-                        },
-                        "action":{
-                            "type": "Click"
-                        }
-                    }
+            "UtilsOCR",
+            pipeline_override={
+                "UtilsOCR": {
+                    "recognition": {"param": {"expected": markers[2]}},
+                    "action": {"type": "Click"},
                 }
-            )
-        
+            },
+        )
+
         if not cls.task_succeeded(filter_finish):
             logger.error(f"确认筛选失败: {element} {rarity}* {weapon}")
             return False

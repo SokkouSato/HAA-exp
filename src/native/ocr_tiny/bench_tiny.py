@@ -6,6 +6,7 @@ Measures both tensor-only and end-to-end (including uint8 BGR preprocessing + 3-
 - Cold load time (ms), single-line latency p50/p95 (ms), 3-box latency p50 (ms)
 - Numerical consistency vs ORT v6 Tiny: per-timestep argmax agreement rate & max line confidence error
 """
+
 from __future__ import annotations
 
 import ctypes as ct
@@ -43,40 +44,164 @@ def load_vocab() -> list[str]:
 
 def private_mb() -> float:
     class CountersEx(ct.Structure):
-        _fields_ = [("cb", ct.c_ulong), ("pf", ct.c_ulong)] + [(f"n{i}", ct.c_size_t) for i in range(9)]
+        _fields_ = [("cb", ct.c_ulong), ("pf", ct.c_ulong)] + [
+            (f"n{i}", ct.c_size_t) for i in range(9)
+        ]
 
     info = CountersEx()
     info.cb = ct.sizeof(info)
     get_proc = ct.windll.kernel32.GetCurrentProcess
     get_proc.restype = ct.c_void_p
-    ok = ct.windll.psapi.GetProcessMemoryInfo(ct.c_void_p(get_proc()), ct.byref(info), info.cb)
+    ok = ct.windll.psapi.GetProcessMemoryInfo(
+        ct.c_void_p(get_proc()), ct.byref(info), info.cb
+    )
     assert ok
     return info.n8 / 1048576.0
 
 
 def targets_all() -> list[tuple[str, str]]:
     digits = [
-        "10854", "8,750", "10000", "9999", "12001", "7854", "7105", "10500",
-        "8892", "9627", "15841", "6210", "8123", "7023", "11111", "12480",
-        "8704", "10201", "9000", "10486", "7777", "8659", "12893", "8166",
+        "10854",
+        "8,750",
+        "10000",
+        "9999",
+        "12001",
+        "7854",
+        "7105",
+        "10500",
+        "8892",
+        "9627",
+        "15841",
+        "6210",
+        "8123",
+        "7023",
+        "11111",
+        "12480",
+        "8704",
+        "10201",
+        "9000",
+        "10486",
+        "7777",
+        "8659",
+        "12893",
+        "8166",
     ]
     groups = {
         "ATK": digits,
-        "labels": ["ATK", "HP", "Level", "RANK", "NO MEMBER", "Friend", "Rank 72", "Skill", "Support", "NO MEMBER", "OK", "ATK 10020"],
-        "zh": ["确定", "取消", "助战选择", "确认使用", "体力不足", "今日任务", "战友", "返回", "恢复体力", "是否继续", "领取奖励", "活动任务"],
-        "tw": ["確定", "取消", "選擇支援", "確認使用", "體力不足", "今日任務", "戰友", "返回", "恢復體力", "是否繼續", "領取獎勵", "活動任務"],
-        "ja": ["決定", "キャンセル", "サポート選択", "確認", "スタミナ不足", "ミッション", "戦友", "戻る", "回復", "続ける", "受け取る", "イベント"],
-        "names": ["タケマル", "シロウ", "チラマンテㇷ゚", "バディの絆", "ヴァルキリー", "絆", "孙悟空", "仙狸", "瓦尔基里", "哈奴曼", "牛若丸", "雷神托尔"],
-        "foreign": ["彧翊", "暁纏", "綺羅", "鵺", "茉莉花", "龍驤", "燈籠", "祭典", "黄昏", "瑠璃", "叢雲", "霧雨"],
+        "labels": [
+            "ATK",
+            "HP",
+            "Level",
+            "RANK",
+            "NO MEMBER",
+            "Friend",
+            "Rank 72",
+            "Skill",
+            "Support",
+            "NO MEMBER",
+            "OK",
+            "ATK 10020",
+        ],
+        "zh": [
+            "确定",
+            "取消",
+            "助战选择",
+            "确认使用",
+            "体力不足",
+            "今日任务",
+            "战友",
+            "返回",
+            "恢复体力",
+            "是否继续",
+            "领取奖励",
+            "活动任务",
+        ],
+        "tw": [
+            "確定",
+            "取消",
+            "選擇支援",
+            "確認使用",
+            "體力不足",
+            "今日任務",
+            "戰友",
+            "返回",
+            "恢復體力",
+            "是否繼續",
+            "領取獎勵",
+            "活動任務",
+        ],
+        "ja": [
+            "決定",
+            "キャンセル",
+            "サポート選択",
+            "確認",
+            "スタミナ不足",
+            "ミッション",
+            "戦友",
+            "戻る",
+            "回復",
+            "続ける",
+            "受け取る",
+            "イベント",
+        ],
+        "names": [
+            "タケマル",
+            "シロウ",
+            "チラマンテㇷ゚",
+            "バディの絆",
+            "ヴァルキリー",
+            "絆",
+            "孙悟空",
+            "仙狸",
+            "瓦尔基里",
+            "哈奴曼",
+            "牛若丸",
+            "雷神托尔",
+        ],
+        "foreign": [
+            "彧翊",
+            "暁纏",
+            "綺羅",
+            "鵺",
+            "茉莉花",
+            "龍驤",
+            "燈籠",
+            "祭典",
+            "黄昏",
+            "瑠璃",
+            "叢雲",
+            "霧雨",
+        ],
     }
     return [(k, t) for k, seq in groups.items() for t in seq]
 
 
 def targets_digits_only() -> list[tuple[str, str]]:
     nums = [
-        "10854", "8750", "10000", "9999", "12001", "7854", "7105", "10500",
-        "8892", "9627", "15841", "6210", "8123", "7023", "11111", "12480",
-        "8704", "10201", "9000", "10486", "7777", "8659", "12893", "8166",
+        "10854",
+        "8750",
+        "10000",
+        "9999",
+        "12001",
+        "7854",
+        "7105",
+        "10500",
+        "8892",
+        "9627",
+        "15841",
+        "6210",
+        "8123",
+        "7023",
+        "11111",
+        "12480",
+        "8704",
+        "10201",
+        "9000",
+        "10486",
+        "7777",
+        "8659",
+        "12893",
+        "8166",
     ]
     return [("ATK", n) for n in nums]
 
@@ -94,10 +219,19 @@ def make_bgr_crop(i: int, group: str, text: str) -> np.ndarray:
     size = 27 + i % 5
     font = ImageFont.truetype(str(Path("C:/Windows/Fonts") / font_name), size)
     a, b, c_, d = font.getbbox(text)
-    fg, bg = ((249, 249, 248), (40, 51, 73)) if i % 2 == 0 else ((25, 32, 40), (241, 233, 213))
+    fg, bg = (
+        ((249, 249, 248), (40, 51, 73))
+        if i % 2 == 0
+        else ((25, 32, 40), (241, 233, 213))
+    )
     img = Image.new("RGB", (c_ - a + 10, d - b + 10), bg)
     ImageDraw.Draw(img).text(
-        (5 - a, 5 - b), text, font=font, fill=fg, stroke_width=1 if i % 4 == 0 else 0, stroke_fill=(95, 93, 102)
+        (5 - a, 5 - b),
+        text,
+        font=font,
+        fill=fg,
+        stroke_width=1 if i % 4 == 0 else 0,
+        stroke_fill=(95, 93, 102),
     )
     return np.ascontiguousarray(np.asarray(img, dtype=np.uint8)[:, :, ::-1])
 
@@ -150,7 +284,9 @@ def run_worker(protocol: str) -> None:
         so.inter_op_num_threads = 1
         so.log_severity_level = 3
         t0 = time.perf_counter_ns()
-        sess = ort.InferenceSession(str(ONNX_PATH), so, providers=["CPUExecutionProvider"])
+        sess = ort.InferenceSession(
+            str(ONNX_PATH), so, providers=["CPUExecutionProvider"]
+        )
         load_ms = (time.perf_counter_ns() - t0) / 1e6
 
         def infer_tensor(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -178,17 +314,39 @@ def run_worker(protocol: str) -> None:
         lib.tiny_cpu_supported.restype = ct.c_int
         lib.tiny_create.argtypes = [ct.c_char_p, ct.c_int, ct.POINTER(ct.c_int)]
         lib.tiny_create.restype = ct.c_void_p
-        lib.tiny_run.argtypes = [ct.c_void_p, ct.c_void_p, ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p]
+        lib.tiny_run.argtypes = [
+            ct.c_void_p,
+            ct.c_void_p,
+            ct.c_int,
+            ct.c_int,
+            ct.c_void_p,
+            ct.c_void_p,
+        ]
         lib.tiny_run.restype = ct.c_int
         lib.tiny_run_bgr.argtypes = [
-            ct.c_void_p, ct.c_void_p, ct.c_int, ct.c_int, ct.c_int,
-            ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p,
+            ct.c_void_p,
+            ct.c_void_p,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_int,
+            ct.c_void_p,
+            ct.c_void_p,
         ]
         lib.tiny_run_bgr.restype = ct.c_int
         lib.tiny_run_batch_bgr.argtypes = [
-            ct.c_void_p, ct.c_int,
-            ct.POINTER(ct.c_void_p), ct.POINTER(ct.c_int), ct.POINTER(ct.c_int), ct.POINTER(ct.c_int),
-            ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p, ct.POINTER(ct.c_int),
+            ct.c_void_p,
+            ct.c_int,
+            ct.POINTER(ct.c_void_p),
+            ct.POINTER(ct.c_int),
+            ct.POINTER(ct.c_int),
+            ct.POINTER(ct.c_int),
+            ct.c_int,
+            ct.c_int,
+            ct.c_void_p,
+            ct.c_void_p,
+            ct.POINTER(ct.c_int),
         ]
         lib.tiny_run_batch_bgr.restype = ct.c_int
         lib.tiny_destroy.argtypes = [ct.c_void_p]
@@ -207,14 +365,28 @@ def run_worker(protocol: str) -> None:
         b_rc = (ct.c_int * 3)()
 
         def infer_tensor(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            rc = lib.tiny_run(handle, x.ctypes.data, width, 0, ids_buf.ctypes.data, conf_buf.ctypes.data)
+            rc = lib.tiny_run(
+                handle,
+                x.ctypes.data,
+                width,
+                0,
+                ids_buf.ctypes.data,
+                conf_buf.ctypes.data,
+            )
             assert rc == 0, f"tiny_run rc={rc}"
             return ids_buf[:steps].copy(), conf_buf[:steps].copy()
 
         def infer_bgr(c: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             rc = lib.tiny_run_bgr(
-                handle, c.ctypes.data, c.shape[0], c.shape[1], c.strides[0],
-                width, 0, ids_buf.ctypes.data, conf_buf.ctypes.data,
+                handle,
+                c.ctypes.data,
+                c.shape[0],
+                c.shape[1],
+                c.strides[0],
+                width,
+                0,
+                ids_buf.ctypes.data,
+                conf_buf.ctypes.data,
             )
             assert rc == 0, f"tiny_run_bgr rc={rc}"
             return ids_buf[:steps].copy(), conf_buf[:steps].copy()
@@ -227,12 +399,24 @@ def run_worker(protocol: str) -> None:
                     b_ws[idx] = c.shape[1]
                     b_st[idx] = c.strides[0]
                 rc = lib.tiny_run_batch_bgr(
-                    handle, 3, b_ptrs, b_hs, b_ws, b_st,
-                    width, 0, ids_buf.ctypes.data, conf_buf.ctypes.data, b_rc,
+                    handle,
+                    3,
+                    b_ptrs,
+                    b_hs,
+                    b_ws,
+                    b_st,
+                    width,
+                    0,
+                    ids_buf.ctypes.data,
+                    conf_buf.ctypes.data,
+                    b_rc,
                 )
                 assert rc == 0, f"tiny_run_batch_bgr rc={rc}"
                 return [
-                    (ids_buf[k * steps : (k + 1) * steps].copy(), conf_buf[k * steps : (k + 1) * steps].copy())
+                    (
+                        ids_buf[k * steps : (k + 1) * steps].copy(),
+                        conf_buf[k * steps : (k + 1) * steps].copy(),
+                    )
                     for k in range(3)
                 ]
             return [infer_bgr(c0), infer_bgr(c1), infer_bgr(c2)]
@@ -280,13 +464,23 @@ def run_worker(protocol: str) -> None:
     for start in range(0, len(bgr_crops) - 2, 3):
         t0 = time.perf_counter_ns()
         if use_bgr_single or backend == "ort":
-            outs = infer_3box_e2e(bgr_crops[start], bgr_crops[start + 1], bgr_crops[start + 2])
+            outs = infer_3box_e2e(
+                bgr_crops[start], bgr_crops[start + 1], bgr_crops[start + 2]
+            )
         else:
-            outs = [infer_tensor(tensors[start]), infer_tensor(tensors[start + 1]), infer_tensor(tensors[start + 2])]
+            outs = [
+                infer_tensor(tensors[start]),
+                infer_tensor(tensors[start + 1]),
+                infer_tensor(tensors[start + 2]),
+            ]
         three_box_ms.append((time.perf_counter_ns() - t0) / 1e6)
         if use_bgr_single:
             for k, (ids, probs) in enumerate(outs):
-                tok = [i for i, cid in enumerate(ids) if cid and (i == 0 or cid != ids[i - 1])]
+                tok = [
+                    i
+                    for i, cid in enumerate(ids)
+                    if cid and (i == 0 or cid != ids[i - 1])
+                ]
                 text = "".join(vocab[int(ids[i])] for i in tok)
                 line_conf = float(np.mean(probs[tok])) if tok else 0.0
                 group, target = samples[start + k]
@@ -322,7 +516,9 @@ def run_worker(protocol: str) -> None:
         private_delta_mib=private_delta,
         rows=rows,
     )
-    (BUILD / f"bench_{protocol}.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    (BUILD / f"bench_{protocol}.json").write_text(
+        json.dumps(out, ensure_ascii=False), encoding="utf-8"
+    )
     summary_line = {k: v for k, v in out.items() if k != "rows"}
     print(json.dumps(summary_line, ensure_ascii=False), flush=True)
 
@@ -343,12 +539,18 @@ def run_compare(rounds: int = 3) -> None:
         order = protocols[::-1] if (r % 2 == 1) else protocols
         print(f"--- Round {r + 1}/{rounds} ---", flush=True)
         for p in order:
-            subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()), "worker", p], check=True)
+            subprocess.run(
+                [sys.executable, "-B", str(Path(__file__).resolve()), "worker", p],
+                check=True,
+            )
             rec = json.loads((BUILD / f"bench_{p}.json").read_text(encoding="utf-8"))
             rec.pop("rows")
             runs[p].append(rec)
 
-    details = {p: json.loads((BUILD / f"bench_{p}.json").read_text(encoding="utf-8"))["rows"] for p in protocols}
+    details = {
+        p: json.loads((BUILD / f"bench_{p}.json").read_text(encoding="utf-8"))["rows"]
+        for p in protocols
+    }
     summary: dict[str, dict] = {}
     for p in protocols:
         w = int(p.rsplit("-w", 1)[1])
@@ -369,12 +571,18 @@ def run_compare(rounds: int = 3) -> None:
             success=int(np.median([x["success"] for x in runs[p]])),
             p50_ms=round(float(np.median([x["p50_ms"] for x in runs[p]])), 3),
             p95_ms=round(float(np.median([x["p95_ms"] for x in runs[p]])), 3),
-            three_box_p50_ms=round(float(np.median([x["three_box_p50_ms"] for x in runs[p]])), 3),
+            three_box_p50_ms=round(
+                float(np.median([x["three_box_p50_ms"] for x in runs[p]])), 3
+            ),
             load_ms=round(float(np.median([x["load_ms"] for x in runs[p]])), 2),
-            private_delta_mib=round(float(np.median([x["private_delta_mib"] for x in runs[p]])), 2),
+            private_delta_mib=round(
+                float(np.median([x["private_delta_mib"] for x in runs[p]])), 2
+            ),
             step_match=f"{same_steps}/{total_steps}",
             step_match_pct=round(100.0 * same_steps / total_steps, 3),
-            diff_lines=sum(a["text"] != b["text"] for a, b in zip(ref, obs, strict=False)),
+            diff_lines=sum(
+                a["text"] != b["text"] for a, b in zip(ref, obs, strict=False)
+            ),
             max_step_conf_err=round(float(np.max(np.abs(ref_conf - obs_conf))), 6),
             max_line_conf_err=round(float(np.max(np.abs(ref_lconf - obs_lconf))), 6),
         )
@@ -395,7 +603,9 @@ def run_compare(rounds: int = 3) -> None:
     )
 
     report = dict(rounds=rounds, artifacts=artifacts, summary=summary, runs=runs)
-    (BUILD / "bench_summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (BUILD / "bench_summary.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
     print("\n=== Artifacts ===")
     print(

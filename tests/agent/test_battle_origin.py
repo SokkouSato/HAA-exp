@@ -12,12 +12,20 @@ from agent_modules import load_agent_module
 
 def recognition(text=None, box=None):
     hits = [] if text is None else [NS(text=text, box=box or [1100, 550, 80, 30])]
-    return NS(best_result=hits[0] if hits else None, all_results=hits, filtered_results=hits)
+    return NS(
+        best_result=hits[0] if hits else None, all_results=hits, filtered_results=hits
+    )
 
 
 class BattleScreen:
-    def __init__(self, origin=(700, 500), required_moves=1, results_after=4,
-                 cancel_after=None, error_after=None):
+    def __init__(
+        self,
+        origin=(700, 500),
+        required_moves=1,
+        results_after=4,
+        cancel_after=None,
+        error_after=None,
+    ):
         self.origin = origin
         self.required_moves = required_moves
         self.results_after = results_after
@@ -27,8 +35,10 @@ class BattleScreen:
         self.leader_lookups = 0
         self.completion_checks = 0
         self.saw_results = False
-        self.tasker = NS(stopping=False, controller=NS(
-            post_screencap=Mock(return_value=Mock()), cached_image=None))
+        self.tasker = NS(
+            stopping=False,
+            controller=NS(post_screencap=Mock(return_value=Mock()), cached_image=None),
+        )
 
     def run_recognition(self, entry, image, pipeline_override):
         params = pipeline_override[entry]["recognition"]["param"]
@@ -45,44 +55,71 @@ class BattleScreen:
             if self.error_after and self.completion_checks >= self.error_after:
                 return None
         if isinstance(expected, list) and "再次挑战" in expected:
-            if self.results_after is not None and self.completion_checks >= self.results_after and len(self.moves) >= self.required_moves:
+            if (
+                self.results_after is not None
+                and self.completion_checks >= self.results_after
+                and len(self.moves) >= self.required_moves
+            ):
                 self.saw_results = True
                 return recognition("再次挑战")
         return recognition()
 
     def run_action(self, entry, pipeline_override, **kwargs):
-        if entry == "UtilsTemplateMatch" and pipeline_override[entry]["action"]["type"] == "DoNothing":
+        if (
+            entry == "UtilsTemplateMatch"
+            and pipeline_override[entry]["action"]["type"] == "DoNothing"
+        ):
             return NS(success=True)
         if entry != "UtilsSwipe":
             raise AssertionError(f"Unexpected action: {entry}")
         swipe = pipeline_override[entry]
-        begin = swipe["action"]["param"]["begin"] if "action" in swipe else swipe["begin"]
+        begin = (
+            swipe["action"]["param"]["begin"] if "action" in swipe else swipe["begin"]
+        )
         self.moves.append(begin[:2])
         return NS(success=True)
 
 
 class BattleOriginTests(unittest.TestCase):
     def setUp(self):
-        self.shared = NS(combat_set=True, auto_combat_mode=False, leader_pos=[], current_lang="cn")
+        self.shared = NS(
+            combat_set=True, auto_combat_mode=False, leader_pos=[], current_lang="cn"
+        )
         self.module = load_agent_module(
-            "agent/custom/action/auto_combat.py", info_share=self.shared,
-            proj_path=NS(AUTO_COMBAT_DIR="unused"), act_mgr=Mock())
+            "agent/custom/action/auto_combat.py",
+            info_share=self.shared,
+            proj_path=NS(AUTO_COMBAT_DIR="unused"),
+            act_mgr=Mock(),
+        )
         self.action = self.module.AutoCombat()
         self.argv = NS(node_name="Global.AutoCombat", custom_action_param="script")
-        self.script = {"fight": {"pos": {"1": [0, 0], "2": [1, 0]},
-                                  "action": {"0": {"char": 2, "action": ["R"]}}}}
+        self.script = {
+            "fight": {
+                "pos": {"1": [0, 0], "2": [1, 0]},
+                "action": {"0": {"char": 2, "action": ["R"]}},
+            }
+        }
         self.module.data_io.find_target_files.return_value = self.script
 
     def run_battle(self, screen):
-        with patch.object(self.module.time, "sleep"), \
-             patch.object(self.module.time, "monotonic", side_effect=itertools.chain((0, 0), itertools.count(0, 100))), \
-             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        with (
+            patch.object(self.module.time, "sleep"),
+            patch.object(
+                self.module.time,
+                "monotonic",
+                side_effect=itertools.chain((0, 0), itertools.count(0, 100)),
+            ),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
             return self.action.run(screen, self.argv)
 
     def test_script_end_waits_for_results_without_finding_dead_leader_again(self):
         screen = BattleScreen()
         self.assertTrue(self.run_battle(screen))
-        self.assertTrue(screen.saw_results, "Finishing the script is not battle completion")
+        self.assertTrue(
+            screen.saw_results, "Finishing the script is not battle completion"
+        )
         self.assertEqual(screen.moves, [[810, 500]])
         self.assertEqual(screen.leader_lookups, 1)
         self.assertEqual(self.shared.leader_pos, [])

@@ -90,17 +90,25 @@ def _perturb_pil(im: Image.Image, case: str) -> Image.Image:
         dx, dy = map(int, case[1:].split(","))
         r = 4
         arr = np.pad(np.asarray(im), ((r, r), (r, r), (0, 0)), mode="edge")
-        return Image.fromarray(arr[r - dy : r + im.height - dy, r - dx : r + im.width - dx])
+        return Image.fromarray(
+            arr[r - dy : r + im.height - dy, r - dx : r + im.width - dx]
+        )
     if case == "crop":
         w, h = im.size
         return im.crop((3, 3, w - 3, h - 3))
     if case == "jpeg":
         buf = io.BytesIO()
-        im.resize((64, 64), Image.Resampling.BILINEAR).save(buf, format="JPEG", quality=62)
+        im.resize((64, 64), Image.Resampling.BILINEAR).save(
+            buf, format="JPEG", quality=62
+        )
         buf.seek(0)
         return Image.open(buf).convert("RGB")
     if case == "holdout":
-        im2 = ImageEnhance.Color(_perturb_pil(im, "p1,-1")).enhance(0.85).resize((53, 53), Image.Resampling.LANCZOS)
+        im2 = (
+            ImageEnhance.Color(_perturb_pil(im, "p1,-1"))
+            .enhance(0.85)
+            .resize((53, 53), Image.Resampling.LANCZOS)
+        )
         buf = io.BytesIO()
         im2.save(buf, format="JPEG", quality=71)
         buf.seek(0)
@@ -108,7 +116,9 @@ def _perturb_pil(im: Image.Image, case: str) -> Image.Image:
     if case == "dim":
         return ImageEnhance.Brightness(_perturb_pil(im, "p-1,-1")).enhance(0.82)
     if case == "tint":
-        return Image.fromarray(np.clip(np.asarray(im) * [1.06, 0.97, 0.90] + 3.0, 0, 255).astype(np.uint8))
+        return Image.fromarray(
+            np.clip(np.asarray(im) * [1.06, 0.97, 0.90] + 3.0, 0, 255).astype(np.uint8)
+        )
     if case == "desaturate":
         return ImageEnhance.Color(im).enhance(0.55)
     if case == "40px":
@@ -123,7 +133,9 @@ def _perturb_pil(im: Image.Image, case: str) -> Image.Image:
         return im.convert("L").convert("RGB")
     if case == "cover":
         im2 = im.copy()
-        ImageDraw.Draw(im2).rectangle((0, im2.height * 0.24, im2.width, im2.height * 0.54), fill=(46, 53, 61))
+        ImageDraw.Draw(im2).rectangle(
+            (0, im2.height * 0.24, im2.width, im2.height * 0.54), fill=(46, 53, 61)
+        )
         return im2
     raise ValueError(f"Unknown perturbation case: {case}")
 
@@ -149,11 +161,17 @@ def _get_working_set_mib() -> float:
     k32 = ctypes.windll.kernel32
     k32.GetCurrentProcess.restype = wt.HANDLE
     psapi = ctypes.windll.psapi
-    psapi.GetProcessMemoryInfo.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wt.DWORD]
+    psapi.GetProcessMemoryInfo.argtypes = [
+        wt.HANDLE,
+        ctypes.POINTER(PROCESS_MEMORY_COUNTERS),
+        wt.DWORD,
+    ]
     psapi.GetProcessMemoryInfo.restype = wt.BOOL
     pmc = PROCESS_MEMORY_COUNTERS()
     pmc.cb = ctypes.sizeof(pmc)
-    if not psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
+    if not psapi.GetProcessMemoryInfo(
+        k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb
+    ):
         return 0.0
     return pmc.WorkingSetSize / (1024.0 * 1024.0)
 
@@ -208,7 +226,9 @@ print(json.dumps({{
     "priv_delta": max(0.0, p1 - p0),
 }}))
 """
-    proc = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, check=True)
+    proc = subprocess.run(
+        [sys.executable, "-c", child], capture_output=True, text=True, check=True
+    )
     for line in reversed(proc.stdout.strip().splitlines()):
         line = line.strip()
         if line.startswith("{") and line.endswith("}"):
@@ -216,7 +236,9 @@ print(json.dumps({{
     raise RuntimeError(f"Unexpected subprocess output: {proc.stdout}\n{proc.stderr}")
 
 
-def _apply_rounded_corner_mask(im: Image.Image, *, radius: int = 10, border: int = 0, badge: bool = False) -> Image.Image:
+def _apply_rounded_corner_mask(
+    im: Image.Image, *, radius: int = 10, border: int = 0, badge: bool = False
+) -> Image.Image:
     """Simulate live support-list rounded-corner portrait mask, optional frame border, and corner badge."""
     w, h = im.size
     mask = Image.new("L", (w, h), 0)
@@ -235,7 +257,9 @@ def _apply_rounded_corner_mask(im: Image.Image, *, radius: int = 10, border: int
         )
     if badge:
         # Small dark pill in bottom-right corner (simulating Lv/status badge overlap)
-        draw.rounded_rectangle((int(w * 0.68), int(h * 0.78), w - 2, h - 2), radius=3, fill=(20, 24, 34))
+        draw.rounded_rectangle(
+            (int(w * 0.68), int(h * 0.78), w - 2, h - 2), radius=3, fill=(20, 24, 34)
+        )
     return out
 
 
@@ -256,7 +280,9 @@ class AvatarExp2Tests(unittest.TestCase):
         cls.ws_after = _get_working_set_mib()
         assert cls.v2_index is not None, "Failed to load avatar_descriptors_v2.npz"
         cls.low_indices = np.flatnonzero(cls.v2_index["char_is_lowstar"]).tolist()
-        cls.low_pils = {i: _load_pil(cls.v2_index["char_templates"][i]) for i in cls.low_indices}
+        cls.low_pils = {
+            i: _load_pil(cls.v2_index["char_templates"][i]) for i in cls.low_indices
+        }
 
     def test_01_runtime_has_zero_pil_or_cv2_imports(self) -> None:
         src = (AGENT_DIR / "utils" / "avatar_identifier.py").read_text(encoding="utf-8")
@@ -300,7 +326,9 @@ class AvatarExp2Tests(unittest.TestCase):
                 "avatar_descriptors_v2.npz must store all entries with ZIP_STORED",
             )
         deflate_buf = io.BytesIO()
-        with zipfile.ZipFile(deflate_buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zout:
+        with zipfile.ZipFile(
+            deflate_buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+        ) as zout:
             zout.write(v2_path, arcname=v2_path.name)
         v2_deflate9_kb = len(deflate_buf.getvalue()) / 1024.0
 
@@ -343,11 +371,17 @@ class AvatarExp2Tests(unittest.TestCase):
         # 1) All 8 post-numeric-id evil eye-diff overlays & 36x25 goblin/evil/default are permanently removed from repo
         for rel in EVIL_EYE_OVERLAYS:
             self.assertTrue(builder.is_excluded_evil_overlay(rel), f"Rule missed {rel}")
-            self.assertFalse((IMG_DIR / rel).exists(), f"Deleted evil overlay still exists on disk: {rel}")
+            self.assertFalse(
+                (IMG_DIR / rel).exists(),
+                f"Deleted evil overlay still exists on disk: {rel}",
+            )
             self.assertNotIn(rel, tpl_set, f"Evil overlay leaked into index: {rel}")
 
         self.assertFalse(builder.is_excluded_evil_overlay(SMALL_CORRUPT_ICON))
-        self.assertFalse((IMG_DIR / SMALL_CORRUPT_ICON).exists(), f"Deleted corrupt icon still exists on disk: {SMALL_CORRUPT_ICON}")
+        self.assertFalse(
+            (IMG_DIR / SMALL_CORRUPT_ICON).exists(),
+            f"Deleted corrupt icon still exists on disk: {SMALL_CORRUPT_ICON}",
+        )
         self.assertNotIn(SMALL_CORRUPT_ICON, tpl_set)
 
         # Scan full repo character/ and ar/ directories: 0 icons < 64px, 0 evil eye-diff overlays, 0 sparse-alpha diffs
@@ -365,19 +399,33 @@ class AvatarExp2Tests(unittest.TestCase):
                 with Image.open(p) as im:
                     if min(im.size) < builder.MIN_ICON_DIM:
                         small_on_disk.append(f"{rel_p} ({im.size})")
-                    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                    if im.mode in ("RGBA", "LA") or (
+                        im.mode == "P" and "transparency" in im.info
+                    ):
                         alpha = im.convert("RGBA").getchannel("A")
                         nz = sum(alpha.histogram()[1:])
                         total = im.size[0] * im.size[1]
                         if total > 0 and (nz / total) < 0.5:
                             sparse_alpha_on_disk.append(f"{rel_p} ({nz}/{total})")
-        self.assertEqual(small_on_disk, [], f"Found <64px icons on disk: {small_on_disk}")
-        self.assertEqual(evil_on_disk, [], f"Found evil eye-diff overlays on disk: {evil_on_disk}")
-        self.assertEqual(sparse_alpha_on_disk, [], f"Found transparent diff images on disk: {sparse_alpha_on_disk}")
+        self.assertEqual(
+            small_on_disk, [], f"Found <64px icons on disk: {small_on_disk}"
+        )
+        self.assertEqual(
+            evil_on_disk, [], f"Found evil eye-diff overlays on disk: {evil_on_disk}"
+        )
+        self.assertEqual(
+            sparse_alpha_on_disk,
+            [],
+            f"Found transparent diff images on disk: {sparse_alpha_on_disk}",
+        )
 
         # 2) catalog_icons.json naturally resolves goblin:evil -> goblin/evil/skin1 without runtime fallback
-        cat_data = json.loads((INDEX_DIR / "catalog_icons.json").read_text(encoding="utf-8"))
-        self.assertEqual(cat_data["characters"].get("goblin:evil"), VALID_GOBLIN_EVIL_SKIN1)
+        cat_data = json.loads(
+            (INDEX_DIR / "catalog_icons.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            cat_data["characters"].get("goblin:evil"), VALID_GOBLIN_EVIL_SKIN1
+        )
 
         # 3) goblin/evil/skin1 preserved & accurately recognized as goblin (evil)
         self.assertFalse(builder.is_excluded_evil_overlay(VALID_GOBLIN_EVIL_SKIN1))
@@ -389,7 +437,9 @@ class AvatarExp2Tests(unittest.TestCase):
         self.assertFalse(res_gob["element_unknown"])
 
         # 4) jerseydevil (substring 'evil' in char name) preserved & recognized
-        jd_tpls = [t for t in v2["char_templates"] if t.startswith("character/jerseydevil/")]
+        jd_tpls = [
+            t for t in v2["char_templates"] if t.startswith("character/jerseydevil/")
+        ]
         self.assertEqual(len(jd_tpls), 7)
         res_jd = ai.identify_avatar_fast(_load_bgr(jd_tpls[0]), index=v2)
         self.assertTrue(res_jd["matched"])
@@ -413,7 +463,9 @@ class AvatarExp2Tests(unittest.TestCase):
                 im = _perturb_pil(_load_pil(v2["char_templates"][i]), "holdout")
                 res = ai.identify_avatar_fast(_pil_to_bgr(im), index=v2)
                 hi_tested += 1
-                self.assertTrue(res["matched"], f"Missed skin {v2['char_templates'][i]}: {res}")
+                self.assertTrue(
+                    res["matched"], f"Missed skin {v2['char_templates'][i]}: {res}"
+                )
                 self.assertEqual(res["character_name"], cname)
                 self.assertEqual(res["character_id"], cid)
                 self.assertFalse(res["element_unknown"])
@@ -427,12 +479,16 @@ class AvatarExp2Tests(unittest.TestCase):
             im = _perturb_pil(self.low_pils[i], "p2,0")
             res = ai.identify_avatar_fast(_pil_to_bgr(im), index=v2)
             lo_tested += 1
-            self.assertTrue(res["matched"], f"Missed low-star skin {v2['char_templates'][i]}: {res}")
+            self.assertTrue(
+                res["matched"], f"Missed low-star skin {v2['char_templates'][i]}: {res}"
+            )
             self.assertEqual(res["character_name"], v2["char_names"][i])
             self.assertEqual(res["element"], v2["char_elements"][i])
             self.assertFalse(res["element_unknown"])
 
-        print(f"\n[Exp-2 Multi-Skin] high-star skins={hi_tested}/{hi_tested} (100%), low-star skins={lo_tested}/{lo_tested} (100%)")
+        print(
+            f"\n[Exp-2 Multi-Skin] high-star skins={hi_tested}/{hi_tested} (100%), low-star skins={lo_tested}/{lo_tested} (100%)"
+        )
 
     def test_04_ordinary_perturbations_closed_set(self) -> None:
         """Closed-set ordinary perturbations across all 573 low-star + 350 sampled high-star + 60 AR icons."""
@@ -441,7 +497,9 @@ class AvatarExp2Tests(unittest.TestCase):
         low_stats = collections.Counter()
         for case in cases:
             for i in self.low_indices:
-                res = ai.identify_avatar_fast(_pil_to_bgr(_perturb_pil(self.low_pils[i], case)), index=v2)
+                res = ai.identify_avatar_fast(
+                    _pil_to_bgr(_perturb_pil(self.low_pils[i], case)), index=v2
+                )
                 low_stats["total"] += 1
                 if not res["matched"]:
                     low_stats["rejected"] += 1
@@ -450,7 +508,10 @@ class AvatarExp2Tests(unittest.TestCase):
                         low_stats["family_only_ok"] += 1
                     else:
                         low_stats["wrong"] += 1
-                elif res["character_name"] == v2["char_names"][i] and res["element"] == v2["char_elements"][i]:
+                elif (
+                    res["character_name"] == v2["char_names"][i]
+                    and res["element"] == v2["char_elements"][i]
+                ):
                     low_stats["exact_ok"] += 1
                 else:
                     low_stats["wrong"] += 1
@@ -461,7 +522,11 @@ class AvatarExp2Tests(unittest.TestCase):
             im = _perturb_pil(_load_pil(v2["char_templates"][i]), "holdout")
             res = ai.identify_avatar_fast(_pil_to_bgr(im), index=v2)
             hi_stats["total"] += 1
-            if res["matched"] and res["character_name"] == v2["char_names"][i] and res["character_id"] == int(v2["char_ids"][i]):
+            if (
+                res["matched"]
+                and res["character_name"] == v2["char_names"][i]
+                and res["character_id"] == int(v2["char_ids"][i])
+            ):
                 hi_stats["exact_ok"] += 1
             elif not res["matched"]:
                 hi_stats["rejected"] += 1
@@ -502,7 +567,9 @@ class AvatarExp2Tests(unittest.TestCase):
         for case in stress_cases:
             st = collections.Counter()
             for i in self.low_indices:
-                res = ai.identify_avatar_fast(_pil_to_bgr(_perturb_pil(self.low_pils[i], case)), index=v2)
+                res = ai.identify_avatar_fast(
+                    _pil_to_bgr(_perturb_pil(self.low_pils[i], case)), index=v2
+                )
                 st["total"] += 1
                 if not res["matched"]:
                     st["rejected"] += 1
@@ -513,7 +580,10 @@ class AvatarExp2Tests(unittest.TestCase):
                         st["family_only_ok"] += 1
                     else:
                         st["wrong"] += 1
-                elif res["character_name"] == v2["char_names"][i] and res["element"] == v2["char_elements"][i]:
+                elif (
+                    res["character_name"] == v2["char_names"][i]
+                    and res["element"] == v2["char_elements"][i]
+                ):
                     st["exact_ok"] += 1
                 else:
                     st["wrong"] += 1
@@ -552,7 +622,9 @@ class AvatarExp2Tests(unittest.TestCase):
         for i in rep_indices:
             nm = v2["char_names"][i]
             excl = names_arr == nm
-            res = ai.identify_avatar_fast(_load_bgr(v2["char_templates"][i]), index=v2, excluded_mask=excl)
+            res = ai.identify_avatar_fast(
+                _load_bgr(v2["char_templates"][i]), index=v2, excluded_mask=excl
+            )
             if res["matched"]:
                 fp += 1
                 fp_examples.append((v2["char_templates"][i], res))
@@ -562,7 +634,9 @@ class AvatarExp2Tests(unittest.TestCase):
             f"\n[Exp-2 LOIO Open-Set] tested={len(rep_indices)} icons across {len(seen_counts)} distinct characters "
             f"| false_accept={fp}/{len(rep_indices)} ({fp_rate:.2f}%) in {elapsed:.2f}s"
         )
-        self.assertLess(fp_rate, 0.5, f"LOIO false accept rate >= 0.5%: {fp_examples[:5]}")
+        self.assertLess(
+            fp_rate, 0.5, f"LOIO false accept rate >= 0.5%: {fp_examples[:5]}"
+        )
 
     def test_07_support_card_fast_path_latency_and_compat(self) -> None:
         """Verify identify_support_card takes v2 fast path (0 UtilsFeatureMatch calls) & verify_character_portrait."""
@@ -570,21 +644,30 @@ class AvatarExp2Tests(unittest.TestCase):
 
         # Synthetic 1280x720 support card frame at calibrated live-screen coords (char x=488..592, AR x=611..715)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        char_pil = _load_pil("character/masakado/02/skin1/icon_masakado02_skin1.png").resize(
+        char_pil = _load_pil(
+            "character/masakado/02/skin1/icon_masakado02_skin1.png"
+        ).resize((104, 104), Image.Resampling.BILINEAR)
+        char_bgr = _pil_to_bgr(char_pil)
+        ar_pil = _load_pil(v2["ar_templates"][0]).resize(
             (104, 104), Image.Resampling.BILINEAR
         )
-        char_bgr = _pil_to_bgr(char_pil)
-        ar_pil = _load_pil(v2["ar_templates"][0]).resize((104, 104), Image.Resampling.BILINEAR)
         ar_bgr = _pil_to_bgr(ar_pil)
         frame[198:302, 488:592] = char_bgr
         frame[198:302, 611:715] = ar_bgr
 
         strict_ctx = MagicMock()
-        strict_ctx.run_recognition.side_effect = AssertionError("v2 fast path must NOT call UtilsFeatureMatch!")
+        strict_ctx.run_recognition.side_effect = AssertionError(
+            "v2 fast path must NOT call UtilsFeatureMatch!"
+        )
 
         # Warmup & verify zero FeatureMatch calls
         res = ai.identify_support_card(
-            strict_ctx, frame, [185, 315], element_hint="infinity", need_character=True, need_ar=True
+            strict_ctx,
+            frame,
+            [185, 315],
+            element_hint="infinity",
+            need_character=True,
+            need_ar=True,
         )
         self.assertEqual(res.get("character_name"), "masakado")
         self.assertEqual(res.get("character_id"), 2)
@@ -606,17 +689,28 @@ class AvatarExp2Tests(unittest.TestCase):
         t1 = time.perf_counter()
         for _ in range(50):
             ai.identify_support_card(
-                strict_ctx, frame, [185, 315], element_hint="infinity", need_character=True, need_ar=True
+                strict_ctx,
+                frame,
+                [185, 315],
+                element_hint="infinity",
+                need_character=True,
+                need_ar=True,
             )
         card_ms = (time.perf_counter() - t1) * 1000.0 / 50.0
 
-        print(f"\n[Exp-2B Latency] single crop={crop_ms:.2f} ms | support card (char+AR, 0 FeatureMatch)={card_ms:.2f} ms")
+        print(
+            f"\n[Exp-2B Latency] single crop={crop_ms:.2f} ms | support card (char+AR, 0 FeatureMatch)={card_ms:.2f} ms"
+        )
         self.assertLessEqual(crop_ms, 2.5)
         self.assertLess(card_ms, 5.0)
 
         # Verify verify_character_portrait uses v2 cleanly
-        self.assertTrue(ai.verify_character_portrait(frame, [488, 198, 104, 104], "masakado", 2))
-        self.assertFalse(ai.verify_character_portrait(frame, [488, 198, 104, 104], "horkeukamui", 1))
+        self.assertTrue(
+            ai.verify_character_portrait(frame, [488, 198, 104, 104], "masakado", 2)
+        )
+        self.assertFalse(
+            ai.verify_character_portrait(frame, [488, 198, 104, 104], "horkeukamui", 1)
+        )
 
     def test_08_leave_one_variant_out_newest_alt_zero_false_accept(self) -> None:
         """LOVO: remove the newest (highest-numbered) variant of every multi-variant character -> 0 false accepts."""
@@ -625,7 +719,9 @@ class AvatarExp2Tests(unittest.TestCase):
         cids_arr = v2["char_ids"]
         is_lo = v2["char_is_lowstar"]
 
-        by_char: dict[str, dict[int, list[int]]] = collections.defaultdict(lambda: collections.defaultdict(list))
+        by_char: dict[str, dict[int, list[int]]] = collections.defaultdict(
+            lambda: collections.defaultdict(list)
+        )
         for i in range(len(names_arr)):
             if not bool(is_lo[i]) and int(cids_arr[i]) > 0:
                 by_char[str(names_arr[i])][int(cids_arr[i])].append(i)
@@ -641,7 +737,9 @@ class AvatarExp2Tests(unittest.TestCase):
             idxs = var_map[newest_id]
             q_idx = next((i for i in idxs if v2["char_skins"][i] == "default"), idxs[0])
             excl = (names_arr == cname) & (cids_arr == newest_id)
-            res = ai.identify_avatar_fast(_load_bgr(v2["char_templates"][q_idx]), index=v2, excluded_mask=excl)
+            res = ai.identify_avatar_fast(
+                _load_bgr(v2["char_templates"][q_idx]), index=v2, excluded_mask=excl
+            )
             if res["matched"]:
                 fp += 1
                 fp_examples.append((v2["char_templates"][q_idx], res))
@@ -657,7 +755,7 @@ class AvatarExp2Tests(unittest.TestCase):
         v2 = self.v2_index
         is_lo = v2["char_is_lowstar"]
         hi_idxs = np.flatnonzero(~is_lo).tolist()[::60]  # ~59 high-star portraits
-        lo_idxs = np.flatnonzero(is_lo).tolist()[::10]   # ~58 low-star portraits
+        lo_idxs = np.flatnonzero(is_lo).tolist()[::10]  # ~58 low-star portraits
 
         profiles = (
             ("rounded_r10", {"radius": 10, "border": 0, "badge": False}, 95.0),
@@ -667,7 +765,9 @@ class AvatarExp2Tests(unittest.TestCase):
         for prof_name, kw, min_exact_pct in profiles:
             st = collections.Counter()
             for i in hi_idxs + lo_idxs:
-                im = _apply_rounded_corner_mask(_load_pil(v2["char_templates"][i]), **kw)
+                im = _apply_rounded_corner_mask(
+                    _load_pil(v2["char_templates"][i]), **kw
+                )
                 res = ai.identify_avatar_fast(_pil_to_bgr(im), index=v2)
                 st["total"] += 1
                 if not res["matched"]:
@@ -678,18 +778,25 @@ class AvatarExp2Tests(unittest.TestCase):
                     else:
                         st["wrong"] += 1
                 elif bool(is_lo[i]):
-                    if res["character_name"] == v2["char_names"][i] and res["element"] == v2["char_elements"][i]:
+                    if (
+                        res["character_name"] == v2["char_names"][i]
+                        and res["element"] == v2["char_elements"][i]
+                    ):
                         st["exact_ok"] += 1
                     else:
                         st["wrong"] += 1
                 else:
-                    if res["character_name"] == v2["char_names"][i] and res["character_id"] == int(v2["char_ids"][i]):
+                    if res["character_name"] == v2["char_names"][i] and res[
+                        "character_id"
+                    ] == int(v2["char_ids"][i]):
                         st["exact_ok"] += 1
                     else:
                         st["wrong"] += 1
             acc = st["exact_ok"] / st["total"] * 100.0
             print(f"\n[Exp-2B Occlusion:{prof_name}] {dict(st)} ({acc:.1f}% exact)")
-            self.assertEqual(st["wrong"], 0, f"Misidentification under {prof_name}: {dict(st)}")
+            self.assertEqual(
+                st["wrong"], 0, f"Misidentification under {prof_name}: {dict(st)}"
+            )
             self.assertGreaterEqual(acc, min_exact_pct)
 
     def test_10_jpg_index_rebuild_and_recognition_roundtrip(self) -> None:
@@ -710,7 +817,9 @@ class AvatarExp2Tests(unittest.TestCase):
                     im.convert("RGB").save(dst, format="JPEG", quality=85)
                 return rel_jpg
 
-            def _make_synthetic_jpg(rel_jpg: str, size: tuple[int, int], color: tuple[int, int, int]) -> str:
+            def _make_synthetic_jpg(
+                rel_jpg: str, size: tuple[int, int], color: tuple[int, int, int]
+            ) -> str:
                 dst = tmp_img / rel_jpg
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 Image.new("RGB", size, color).save(dst, format="JPEG", quality=85)
@@ -718,15 +827,31 @@ class AvatarExp2Tests(unittest.TestCase):
 
             # 1) High-star cards (masakado #02 skins + suzuka #01 default + synthetic excluded suzuka #01 evil overlay)
             char_json = {
-                "masakado": {"02": {"rarity": 5, "element": "infinity", "path": "character/masakado/02"}},
-                "suzuka": {"01": {"rarity": 3, "element": "fire", "path": "character/suzuka/01"}},
+                "masakado": {
+                    "02": {
+                        "rarity": 5,
+                        "element": "infinity",
+                        "path": "character/masakado/02",
+                    }
+                },
+                "suzuka": {
+                    "01": {
+                        "rarity": 3,
+                        "element": "fire",
+                        "path": "character/suzuka/01",
+                    }
+                },
             }
             hi_jpgs = [
                 _copy_as_jpg("character/masakado/02/default/icon_masakado02.png"),
                 _copy_as_jpg("character/masakado/02/skin1/icon_masakado02_skin1.png"),
                 _copy_as_jpg("character/suzuka/01/default/icon_suzuka01.png"),
             ]
-            evil_jpg = _make_synthetic_jpg("character/suzuka/01/evil/icon_suzuka01_evil.jpg", (100, 100), (12, 12, 12))
+            evil_jpg = _make_synthetic_jpg(
+                "character/suzuka/01/evil/icon_suzuka01_evil.jpg",
+                (100, 100),
+                (12, 12, 12),
+            )
 
             # 2) Low-star mob with multi-element chroma bank + synthetic <64px corrupt jpg + valid goblin/evil/skin1 jpg
             low_json = {
@@ -739,9 +864,15 @@ class AvatarExp2Tests(unittest.TestCase):
             lo_jpgs = [
                 _copy_as_jpg("character/goblin/evil/skin1/icon_goblinevil01_skin1.png"),
                 _copy_as_jpg("character/goblin/fire/skin1/icon_goblinfire01_skin1.png"),
-                _copy_as_jpg("character/goblin/water/skin1/icon_goblinwater01_skin1.png"),
+                _copy_as_jpg(
+                    "character/goblin/water/skin1/icon_goblinwater01_skin1.png"
+                ),
             ]
-            small_jpg = _make_synthetic_jpg("character/goblin/evil/default/icon_goblinevil01.jpg", (36, 25), (80, 60, 40))
+            small_jpg = _make_synthetic_jpg(
+                "character/goblin/evil/default/icon_goblinevil01.jpg",
+                (36, 25),
+                (80, 60, 40),
+            )
 
             # 3) AR cards: ar.json still references legacy .png paths while disk holds .jpg!
             full_ar = json.loads((INDEX_DIR / "ar.json").read_text(encoding="utf-8"))
@@ -751,12 +882,18 @@ class AvatarExp2Tests(unittest.TestCase):
                 ar_subset[k] = info
                 ar_jpgs.append((k, _copy_as_jpg(info["path"])))
 
-            (tmp_idx / "characters.json").write_text(json.dumps(char_json), encoding="utf-8")
-            (tmp_idx / "characters_lowstar.json").write_text(json.dumps(low_json), encoding="utf-8")
+            (tmp_idx / "characters.json").write_text(
+                json.dumps(char_json), encoding="utf-8"
+            )
+            (tmp_idx / "characters_lowstar.json").write_text(
+                json.dumps(low_json), encoding="utf-8"
+            )
             (tmp_idx / "ar.json").write_text(json.dumps(ar_subset), encoding="utf-8")
 
             out_npz = tmp_idx / "avatar_descriptors_v2.npz"
-            builder.build_index_v2(index_dir=tmp_idx, image_dir=tmp_img, out_path=out_npz)
+            builder.build_index_v2(
+                index_dir=tmp_idx, image_dir=tmp_img, out_path=out_npz
+            )
             jpg_v2 = ai.load_v2_index(npz_path=out_npz, use_cache=False)
             self.assertIsNotNone(jpg_v2)
 
@@ -774,7 +911,10 @@ class AvatarExp2Tests(unittest.TestCase):
                 with Image.open(tmp_img / rel_j) as im:
                     bgr = _pil_to_bgr(im.convert("RGB"))
                 res = ai.identify_avatar_fast(bgr, index=jpg_v2)
-                self.assertTrue(res["matched"], f"Failed to recognize rebuilt .jpg icon {rel_j}: {res}")
+                self.assertTrue(
+                    res["matched"],
+                    f"Failed to recognize rebuilt .jpg icon {rel_j}: {res}",
+                )
                 self.assertEqual(res["template"], rel_j)
                 self.assertFalse(res["element_unknown"])
 
@@ -782,10 +922,15 @@ class AvatarExp2Tests(unittest.TestCase):
                 with Image.open(tmp_img / rel_j) as im:
                     bgr = _pil_to_bgr(im.convert("RGB"))
                 res_ar = ai.identify_ar_fast(bgr, index=jpg_v2)
-                self.assertTrue(res_ar["matched"], f"Failed to recognize rebuilt .jpg AR {ar_key}: {res_ar}")
+                self.assertTrue(
+                    res_ar["matched"],
+                    f"Failed to recognize rebuilt .jpg AR {ar_key}: {res_ar}",
+                )
                 self.assertEqual(res_ar["ar_key"], ar_key)
                 self.assertEqual(res_ar["template"], rel_j)
-            print("\n[Exp-2B JPG Rebuild] 6/6 .jpg chars + 1/1 chroma bank + 5/5 .jpg ARs rebuilt & recognized (100%)")
+            print(
+                "\n[Exp-2B JPG Rebuild] 6/6 .jpg chars + 1/1 chroma bank + 5/5 .jpg ARs rebuilt & recognized (100%)"
+            )
             # Release mmap-backed views before TemporaryDirectory removes out_npz on Windows.
             del jpg_v2
 
@@ -813,19 +958,123 @@ class AvatarExp2Tests(unittest.TestCase):
         # (label, file, band, exp_char_name, exp_char_id, exp_skin(s), exp_ar_key)
         # Note: jackfrost/02/default and jackfrost/02/skin1 are bit-for-bit identical PNGs (max_abs_diff == 0).
         support_cases = [
-            ("火:諒光(4★)", "sup1_012_t095.17s.png", (185, 324), "sitri", 2, ("default",), "ar_sitri_hippolytus"),
-            ("火:Dimas(NO_MEM)", "sup1_012_t095.17s.png", (347, 490), None, 0, None, None),
-            ("火:フクヨシ(5★)", "sup1_012_t095.17s.png", (511, 654), "oniwaka", 2, ("default",), "ar_jinn_triton"),
-            ("火:ArDing(5★)", "sup1_021_t098.17s.png", (264, 407), "aegir", 4, ("default",), None),
-            ("火:rm.(4★)", "sup1_021_t098.17s.png", (428, 571), "claude", 2, ("default",), "ar_heracles_echo"),
-            ("火:Phai(NO_MEM)", "sup1_025_t099.50s.png", (165, 297), None, 0, None, None),
-            ("火:烟火(4★)", "sup1_025_t099.50s.png", (484, 627), "barong", 2, ("default",), None),
-            ("FREE:諒光(5★ 丝带)", "sup1_033_t102.17s.png", (185, 324), "moritaka", 2, ("default",), "ar_summoners_salomon"),
-            ("FREE:Dimas(5★ 新AR)", "sup1_033_t102.17s.png", (347, 490), "kyouma1999", 2, ("default",), None),
-            ("FREE:フクヨシ(5★ 丝带)", "sup1_033_t102.17s.png", (511, 654), "jackfrost", 2, ("default", "skin1"), "ar_kengo_oniwaka"),
-            ("FREE:うずまき(3★)", "sup1_046_t106.50s.png", (208, 351), "player", 1, ("skin2",), None),
-            ("FREE:ArDing(5★)", "sup1_046_t106.50s.png", (371, 515), "masakado", 2, ("skin1",), None),
-            ("FREE:rm.(4★)", "sup1_046_t106.50s.png", (536, 679), "hanuman", 2, ("default",), "ar_9thAnniversary_exchange"),
+            (
+                "火:諒光(4★)",
+                "sup1_012_t095.17s.png",
+                (185, 324),
+                "sitri",
+                2,
+                ("default",),
+                "ar_sitri_hippolytus",
+            ),
+            (
+                "火:Dimas(NO_MEM)",
+                "sup1_012_t095.17s.png",
+                (347, 490),
+                None,
+                0,
+                None,
+                None,
+            ),
+            (
+                "火:フクヨシ(5★)",
+                "sup1_012_t095.17s.png",
+                (511, 654),
+                "oniwaka",
+                2,
+                ("default",),
+                "ar_jinn_triton",
+            ),
+            (
+                "火:ArDing(5★)",
+                "sup1_021_t098.17s.png",
+                (264, 407),
+                "aegir",
+                4,
+                ("default",),
+                None,
+            ),
+            (
+                "火:rm.(4★)",
+                "sup1_021_t098.17s.png",
+                (428, 571),
+                "claude",
+                2,
+                ("default",),
+                "ar_heracles_echo",
+            ),
+            (
+                "火:Phai(NO_MEM)",
+                "sup1_025_t099.50s.png",
+                (165, 297),
+                None,
+                0,
+                None,
+                None,
+            ),
+            (
+                "火:烟火(4★)",
+                "sup1_025_t099.50s.png",
+                (484, 627),
+                "barong",
+                2,
+                ("default",),
+                None,
+            ),
+            (
+                "FREE:諒光(5★ 丝带)",
+                "sup1_033_t102.17s.png",
+                (185, 324),
+                "moritaka",
+                2,
+                ("default",),
+                "ar_summoners_salomon",
+            ),
+            (
+                "FREE:Dimas(5★ 新AR)",
+                "sup1_033_t102.17s.png",
+                (347, 490),
+                "kyouma1999",
+                2,
+                ("default",),
+                None,
+            ),
+            (
+                "FREE:フクヨシ(5★ 丝带)",
+                "sup1_033_t102.17s.png",
+                (511, 654),
+                "jackfrost",
+                2,
+                ("default", "skin1"),
+                "ar_kengo_oniwaka",
+            ),
+            (
+                "FREE:うずまき(3★)",
+                "sup1_046_t106.50s.png",
+                (208, 351),
+                "player",
+                1,
+                ("skin2",),
+                None,
+            ),
+            (
+                "FREE:ArDing(5★)",
+                "sup1_046_t106.50s.png",
+                (371, 515),
+                "masakado",
+                2,
+                ("skin1",),
+                None,
+            ),
+            (
+                "FREE:rm.(4★)",
+                "sup1_046_t106.50s.png",
+                (536, 679),
+                "hanuman",
+                2,
+                ("default",),
+                "ar_9thAnniversary_exchange",
+            ),
         ]
 
         frame_cache: dict[str, np.ndarray] = {}
@@ -841,7 +1090,9 @@ class AvatarExp2Tests(unittest.TestCase):
             bgr = frame_cache[fname]
 
             t0 = time.perf_counter()
-            res = ai.identify_support_card(None, bgr, band, need_character=True, need_ar=True)
+            res = ai.identify_support_card(
+                None, bgr, band, need_character=True, need_ar=True
+            )
             dt_ms = (time.perf_counter() - t0) * 1000.0
             card_lat_ms.append(dt_ms)
 
@@ -865,7 +1116,9 @@ class AvatarExp2Tests(unittest.TestCase):
             else:
                 if got_c is not None:
                     char_fp += 1
-                self.assertIsNone(got_c, f"{label}: false positive char on NO MEMBER: {res}")
+                self.assertIsNone(
+                    got_c, f"{label}: false positive char on NO MEMBER: {res}"
+                )
 
             if exp_ar is not None:
                 ar_total += 1
@@ -874,11 +1127,15 @@ class AvatarExp2Tests(unittest.TestCase):
             else:
                 if got_ar is not None:
                     ar_fp += 1
-                self.assertIsNone(got_ar, f"{label}: false positive AR on empty/unlisted slot: {res}")
+                self.assertIsNone(
+                    got_ar, f"{label}: false positive AR on empty/unlisted slot: {res}"
+                )
 
         # Friend request popup kf_039 (jackfrost#2 default/skin1 + ar_kengo_oniwaka)
         bgr39 = _load_1280_bgr(kf39_path)
-        fr_card = ai.identify_support_card(None, bgr39, (271, 415), need_character=True, need_ar=True)
+        fr_card = ai.identify_support_card(
+            None, bgr39, (271, 415), need_character=True, need_ar=True
+        )
         print(
             f"  {'战友弹窗 kf_039':22s} | char={str(fr_card.get('character_name')):10s}#{int(fr_card.get('character_id') or 0)}/"
             f"{str(fr_card.get('character_skin')):7s} ({float(fr_card.get('character_score') or 0.0):.4f}) "
@@ -905,7 +1162,9 @@ class AvatarExp2Tests(unittest.TestCase):
         with zipfile.ZipFile(v2_path, "r") as zf:
             infos = zf.infolist()
             self.assertEqual(len(infos), 38)
-            self.assertTrue(all(info.compress_type == zipfile.ZIP_STORED for info in infos))
+            self.assertTrue(
+                all(info.compress_type == zipfile.ZIP_STORED for info in infos)
+            )
 
         def _cold_load_ms(target_npz: Path, runs: int) -> float:
             child = f"""
@@ -920,7 +1179,12 @@ assert v2 is not None
 """
             samples: list[float] = []
             for _ in range(runs):
-                proc = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, check=True)
+                proc = subprocess.run(
+                    [sys.executable, "-c", child],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
                 samples.append(float(proc.stdout.strip().splitlines()[-1]))
             return float(np.median(samples))
 
@@ -950,7 +1214,9 @@ assert v2 is not None
             comp_arrs = ai._load_npz_zero_copy(comp_path)
             self.assertEqual(set(stored_arrs.keys()), set(comp_arrs.keys()))
             for k in stored_arrs:
-                self.assertTrue(np.array_equal(stored_arrs[k], comp_arrs[k]), f"Mismatch on {k}")
+                self.assertTrue(
+                    np.array_equal(stored_arrs[k], comp_arrs[k]), f"Mismatch on {k}"
+                )
 
             sample_char = _load_bgr(VALID_GOBLIN_EVIL_SKIN1)
             res_stored = ai.identify_avatar_fast(sample_char, index=self.v2_index)
@@ -988,9 +1254,21 @@ assert v2 is not None
                 zf.writestr("arr.npy", self._npy_bytes(expected))
             raw = z64_path.read_bytes()
             eocd_pos = raw.rfind(b"PK\x05\x06")
-            cd_count, cd_size, cd_offset = struct.unpack_from("<HII", raw, eocd_pos + 10)
+            cd_count, cd_size, cd_offset = struct.unpack_from(
+                "<HII", raw, eocd_pos + 10
+            )
             z64_eocd = struct.pack(
-                "<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, cd_count, cd_count, cd_size, cd_offset
+                "<IQHHIIQQQQ",
+                0x06064B50,
+                44,
+                45,
+                45,
+                0,
+                0,
+                cd_count,
+                cd_count,
+                cd_size,
+                cd_offset,
             )
             z64_loc = struct.pack("<IIQI", 0x07064B50, 0, eocd_pos, 1)
             std_eocd = bytearray(raw[eocd_pos:])
@@ -1013,8 +1291,12 @@ assert v2 is not None
         with tempfile.TemporaryDirectory() as td:
             mixed_path = Path(td) / "mixed_bzip2.npz"
             with zipfile.ZipFile(mixed_path, "w") as zf:
-                zf.writestr("first.npy", self._npy_bytes(a), compress_type=zipfile.ZIP_STORED)
-                zf.writestr("second.npy", self._npy_bytes(b), compress_type=zipfile.ZIP_BZIP2)
+                zf.writestr(
+                    "first.npy", self._npy_bytes(a), compress_type=zipfile.ZIP_STORED
+                )
+                zf.writestr(
+                    "second.npy", self._npy_bytes(b), compress_type=zipfile.ZIP_BZIP2
+                )
 
             loaded = ai._load_npz_zero_copy(mixed_path)
             self.assertEqual(set(loaded.keys()), {"first", "second"})
@@ -1028,16 +1310,28 @@ assert v2 is not None
         with tempfile.TemporaryDirectory() as td:
             obj_path = Path(td) / "stored_object.npz"
             with zipfile.ZipFile(obj_path, "w") as zf:
-                zf.writestr("first.npy", self._npy_bytes(a), compress_type=zipfile.ZIP_STORED)
-                zf.writestr("obj.npy", self._npy_bytes(obj, allow_pickle=True), compress_type=zipfile.ZIP_STORED)
+                zf.writestr(
+                    "first.npy", self._npy_bytes(a), compress_type=zipfile.ZIP_STORED
+                )
+                zf.writestr(
+                    "obj.npy",
+                    self._npy_bytes(obj, allow_pickle=True),
+                    compress_type=zipfile.ZIP_STORED,
+                )
 
             with self.assertRaises(ValueError):
                 ai._load_npz_zero_copy(obj_path)
 
             corrupt_deflate_path = Path(td) / "stored_plus_corrupt_deflate.npz"
             with zipfile.ZipFile(corrupt_deflate_path, "w") as zf:
-                zf.writestr("first.npy", self._npy_bytes(a), compress_type=zipfile.ZIP_STORED)
-                zf.writestr("bad.npy", b"valid-payload-placeholder", compress_type=zipfile.ZIP_DEFLATED)
+                zf.writestr(
+                    "first.npy", self._npy_bytes(a), compress_type=zipfile.ZIP_STORED
+                )
+                zf.writestr(
+                    "bad.npy",
+                    b"valid-payload-placeholder",
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
             raw = bytearray(corrupt_deflate_path.read_bytes())
             # Corrupt the first byte of the second entry's raw deflate stream
             second_lfh = raw.find(b"PK\x03\x04", 10)

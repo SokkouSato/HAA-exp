@@ -89,10 +89,11 @@ class StartupScreen(CustomRecognition):
             templates = params["template"]
             if isinstance(templates, str):
                 templates = [templates]
-            hit = (("titlelogo.png" in templates and screen == "title")
-                   or ("login.png" in templates and screen == "loading"))
+            hit = ("titlelogo.png" in templates and screen == "title") or (
+                "login.png" in templates and screen == "loading"
+            )
         elif kind == "ColorMatch":
-            hit = (screen == "home" and params["lower"] == [[244, 237, 0]])
+            hit = screen == "home" and params["lower"] == [[244, 237, 0]]
         elif kind == "OCR":
             texts = {
                 "update": ["OK"],
@@ -104,7 +105,9 @@ class StartupScreen(CustomRecognition):
             patterns = params["expected"]
             if isinstance(patterns, str):
                 patterns = [patterns]
-            hit = any(re.search(pattern, text) for pattern in patterns for text in texts)
+            hit = any(
+                re.search(pattern, text) for pattern in patterns for text in texts
+            )
         if hit:
             self.state["matched"] = argv.node_name
             return [600, 570, 80, 48]
@@ -125,27 +128,59 @@ class GoBackAction(CustomAction):
 
 
 class StartupTests(unittest.TestCase):
-    def replay(self, screen="title", entry="Startup.Entry", after_title="announcement",
-               launch_screen="loading", network_failures=0, announcements=1):
-        state = dict(screen=screen, after_title=after_title, launch_screen=launch_screen,
-                     starts=0, clicks=[], matched=None, loading_frames=4, backs=0,
-                     network_failures=network_failures, announcements=announcements)
+    def replay(
+        self,
+        screen="title",
+        entry="Startup.Entry",
+        after_title="announcement",
+        launch_screen="loading",
+        network_failures=0,
+        announcements=1,
+    ):
+        state = dict(
+            screen=screen,
+            after_title=after_title,
+            launch_screen=launch_screen,
+            starts=0,
+            clicks=[],
+            matched=None,
+            loading_frames=4,
+            backs=0,
+            network_failures=network_failures,
+            announcements=announcements,
+        )
         pipeline = {}
         for filename in ("startup.json", "global.json"):
-            pipeline.update(json.loads((ROOT / "assets/resource/base/pipeline" / filename)
-                                       .read_text(encoding="utf-8")))
+            pipeline.update(
+                json.loads(
+                    (ROOT / "assets/resource/base/pipeline" / filename).read_text(
+                        encoding="utf-8"
+                    )
+                )
+            )
         for node in pipeline.values():
             if "recognition" in node:
-                node["recognition"] = {"type": "Custom", "param": {
-                    "custom_recognition": "StartupScreen",
-                    "custom_recognition_param": node["recognition"],
-                }}
-            node.update(pre_delay=0, post_delay=0, pre_wait_freezes=0,
-                        post_wait_freezes=0, timeout=30, rate_limit=1)
+                node["recognition"] = {
+                    "type": "Custom",
+                    "param": {
+                        "custom_recognition": "StartupScreen",
+                        "custom_recognition_param": node["recognition"],
+                    },
+                }
+            node.update(
+                pre_delay=0,
+                post_delay=0,
+                pre_wait_freezes=0,
+                post_wait_freezes=0,
+                timeout=30,
+                rate_limit=1,
+            )
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)
             (bundle / "pipeline").mkdir()
-            (bundle / "pipeline/startup.json").write_text(json.dumps(pipeline), encoding="utf-8")
+            (bundle / "pipeline/startup.json").write_text(
+                json.dumps(pipeline), encoding="utf-8"
+            )
             resource = Resource()
             resource.register_custom_recognition("StartupScreen", StartupScreen(state))
             resource.register_custom_action("GoBack", GoBackAction(state))
@@ -173,23 +208,35 @@ class StartupTests(unittest.TestCase):
 
     def test_global_recovery_on_title_finishes_login_and_announcement(self):
         state = self.replay(entry="Global.Entry")
-        self.assertEqual(state["clicks"], ["Startup.OpenGame.Title", "Global.AnnouncementShutdown"])
+        self.assertEqual(
+            state["clicks"], ["Startup.OpenGame.Title", "Global.AnnouncementShutdown"]
+        )
         self.assertEqual(state["starts"], 0)
 
     def test_title_can_go_directly_to_announcement(self):
         state = self.replay(entry="Startup.OpenGame.Title")
-        self.assertEqual(state["clicks"], ["Startup.OpenGame.Title", "Global.AnnouncementShutdown"])
+        self.assertEqual(
+            state["clicks"], ["Startup.OpenGame.Title", "Global.AnnouncementShutdown"]
+        )
 
     def test_cold_launch_retains_loading_and_title_sequence(self):
         state = self.replay(screen="launcher")
         self.assertEqual(state["starts"], 1)
-        self.assertEqual(state["clicks"], ["Startup.OpenGame.Title", "Global.AnnouncementShutdown"])
+        self.assertEqual(
+            state["clicks"], ["Startup.OpenGame.Title", "Global.AnnouncementShutdown"]
+        )
 
     def test_update_confirmation_returns_to_loading_and_title(self):
         state = self.replay(screen="launcher", launch_screen="update")
         self.assertEqual(state["starts"], 1)
-        self.assertEqual(state["clicks"], ["Startup.Update_1", "Startup.OpenGame.Title",
-                                           "Global.AnnouncementShutdown"])
+        self.assertEqual(
+            state["clicks"],
+            [
+                "Startup.Update_1",
+                "Startup.OpenGame.Title",
+                "Global.AnnouncementShutdown",
+            ],
+        )
 
     def test_startup_on_home_does_not_launch_app(self):
         state = self.replay(screen="home")
@@ -203,8 +250,14 @@ class StartupTests(unittest.TestCase):
 
     def test_reward_still_closes_following_announcement(self):
         state = self.replay(after_title="reward")
-        self.assertEqual(state["clicks"], ["Startup.OpenGame.Title", "Global.LoginReward",
-                                           "Global.AnnouncementShutdown"])
+        self.assertEqual(
+            state["clicks"],
+            [
+                "Startup.OpenGame.Title",
+                "Global.LoginReward",
+                "Global.AnnouncementShutdown",
+            ],
+        )
 
     def test_title_can_go_directly_to_home(self):
         state = self.replay(after_title="home")
@@ -216,18 +269,35 @@ class StartupTests(unittest.TestCase):
 
     def test_network_error_after_title_closes_and_retries_login(self):
         state = self.replay(network_failures=1)
-        self.assertEqual(state["clicks"], ["Startup.OpenGame.Title", "Global.GetRidOfNetworkError",
-                                           "Startup.OpenGame.Title", "Global.AnnouncementShutdown"])
+        self.assertEqual(
+            state["clicks"],
+            [
+                "Startup.OpenGame.Title",
+                "Global.GetRidOfNetworkError",
+                "Startup.OpenGame.Title",
+                "Global.AnnouncementShutdown",
+            ],
+        )
         self.assertEqual(state["starts"], 0)
 
     def test_loading_error_exit_recovers_through_global(self):
         state = self.replay(screen="launcher", launch_screen="network-error")
         self.assertEqual(state["starts"], 1)
-        self.assertEqual(state["clicks"], ["Global.GetRidOfNetworkError", "Startup.OpenGame.Title",
-                                           "Global.AnnouncementShutdown"])
+        self.assertEqual(
+            state["clicks"],
+            [
+                "Global.GetRidOfNetworkError",
+                "Startup.OpenGame.Title",
+                "Global.AnnouncementShutdown",
+            ],
+        )
 
     def test_startup_external_edges_share_global_exit(self):
-        startup = json.loads((ROOT / "assets/resource/base/pipeline/startup.json").read_text(encoding="utf-8"))
+        startup = json.loads(
+            (ROOT / "assets/resource/base/pipeline/startup.json").read_text(
+                encoding="utf-8"
+            )
+        )
         for name, node in startup.items():
             for field in ("next", "on_error"):
                 for target in node.get(field, []):

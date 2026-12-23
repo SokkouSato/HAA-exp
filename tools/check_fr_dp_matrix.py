@@ -67,7 +67,9 @@ def load_json_object(path: Path, label: str) -> dict[str, Any]:
     return data
 
 
-def _validate_schema(data: dict[str, Any], label: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
+def _validate_schema(
+    data: dict[str, Any], label: str
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
     errors: list[str] = []
     schema_version = data.get("schema_version")
     if isinstance(schema_version, bool) or schema_version != SCHEMA_VERSION:
@@ -94,7 +96,9 @@ def _validate_schema(data: dict[str, Any], label: str) -> tuple[dict[str, dict[s
 
         item_id = entry.get("id")
         if not isinstance(item_id, str) or not item_id or item_id.strip() != item_id:
-            errors.append(f"{label}: items[{idx}].id must be a non-empty string without outer whitespace")
+            errors.append(
+                f"{label}: items[{idx}].id must be a non-empty string without outer whitespace"
+            )
             continue
         if not _ID_RE.match(item_id):
             errors.append(
@@ -113,11 +117,15 @@ def _validate_schema(data: dict[str, Any], label: str) -> tuple[dict[str, dict[s
 
         fr = entry.get("fr")
         if not isinstance(fr, str) or not fr.strip():
-            errors.append(f"{label}: item {item_id!r} must have a non-empty 'fr' string")
+            errors.append(
+                f"{label}: item {item_id!r} must have a non-empty 'fr' string"
+            )
 
         dp = entry.get("dp")
         if not isinstance(dp, str) or not dp.strip():
-            errors.append(f"{label}: item {item_id!r} must have a non-empty 'dp' string")
+            errors.append(
+                f"{label}: item {item_id!r} must have a non-empty 'dp' string"
+            )
 
         deps = entry.get("depends_on")
         normalized_deps: list[str] = []
@@ -298,7 +306,9 @@ def validate_matrix(
         if cand_item["kind"] != "core":
             continue
         tool_deps = sorted(
-            dep for dep in cand_item["depends_on"] if matrix_items[dep]["kind"] == "tool"
+            dep
+            for dep in cand_item["depends_on"]
+            if matrix_items[dep]["kind"] == "tool"
         )
         if tool_deps:
             errors.append(
@@ -341,7 +351,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="Validate HAA declarative FR-DP architecture matrix against its locked baseline."
     )
     parser.add_argument("matrix_path", help="Path to candidate fr_dp_matrix.json")
-    parser.add_argument("--base", required=True, dest="baseline_path", help="Path to fr_dp_baseline.json")
+    parser.add_argument(
+        "--base",
+        required=True,
+        dest="baseline_path",
+        help="Path to fr_dp_baseline.json",
+    )
     parser.add_argument(
         "--baseline-lock",
         default=None,

@@ -26,5 +26,5 @@ __all__ = [
     "QuestSelect",
     "GoBack",
     "Counter",
-    "DungeonFail"
+    "DungeonFail",
 ]

@@ -3,6 +3,7 @@
 Zero external ONNX dependency: parses ModelProto/GraphProto/TensorProto directly in pure Python + NumPy.
 Folds BatchNorm into Conv2d/Conv1d weights and verifies source model SHA-256 + keys.txt digit indices.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,7 +19,9 @@ DEFAULT_ONNX: Path | None = Path(_DEFAULT_ONNX_ENV) if _DEFAULT_ONNX_ENV else No
 DEFAULT_KEYS = Path(__file__).resolve().parent / "keys_v6_tiny.txt"
 DEFAULT_OUT_DIR = Path(__file__).resolve().parent / "build"
 
-EXPECTED_ONNX_SHA256 = "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6"
+EXPECTED_ONNX_SHA256 = (
+    "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6"
+)
 MAGIC = 0x54365648  # "HV6T" little-endian
 VERSION = 1
 DTYPE_FP32 = 0
@@ -134,7 +137,9 @@ def load_onnx_float_tensors(onnx_path: Path) -> dict[str, np.ndarray]:
 # ---------------------------------------------------------------------------
 # Packing helpers (must match offsets in rec_tiny.cpp verbatim)
 # ---------------------------------------------------------------------------
-def _fold_bn(w: np.ndarray, t: dict[str, np.ndarray], bn_prefix: str, eps: float = 1e-5):
+def _fold_bn(
+    w: np.ndarray, t: dict[str, np.ndarray], bn_prefix: str, eps: float = 1e-5
+):
     scale = t[f"{bn_prefix}.w_0"]
     shift = t[f"{bn_prefix}.b_0"]
     mean = t[f"{bn_prefix}.w_1"]
@@ -145,13 +150,17 @@ def _fold_bn(w: np.ndarray, t: dict[str, np.ndarray], bn_prefix: str, eps: float
     return wf.astype(np.float32), bf.astype(np.float32)
 
 
-def pack_weights(onnx_path: Path, keys_path: Path | None = None) -> tuple[np.ndarray, list[tuple[str, int]]]:
+def pack_weights(
+    onnx_path: Path, keys_path: Path | None = None
+) -> tuple[np.ndarray, list[tuple[str, int]]]:
     if keys_path is not None and keys_path.is_file():
         keys = keys_path.read_text(encoding="utf-8-sig").splitlines()
         voc = [""] + keys + [" "]
         assert len(voc) == 6906, f"Expected 6906 vocab entries, got {len(voc)}"
         for i, ch in enumerate("0123456789"):
-            assert voc[33 + i] == ch, f"Digit {ch!r} expected at index {33 + i}, got {voc[33 + i]!r}"
+            assert voc[33 + i] == ch, (
+                f"Digit {ch!r} expected at index {33 + i}, got {voc[33 + i]!r}"
+            )
 
     t = load_onnx_float_tensors(onnx_path)
     chunks: list[np.ndarray] = []
@@ -205,7 +214,13 @@ def pack_weights(onnx_path: Path, keys_path: Path | None = None) -> tuple[np.nda
 
     # 3. Stage 1 (H=12, C=48)
     emit_dw3("s1_0_dw", "conv2d_43.w_0", "p2o.pd_op.reshape.0.0")
-    emit_se("s1_0_se", "conv2d_4.w_0", "p2o.pd_op.reshape.1.0", "conv2d_5.w_0", "p2o.pd_op.reshape.2.0")
+    emit_se(
+        "s1_0_se",
+        "conv2d_4.w_0",
+        "p2o.pd_op.reshape.1.0",
+        "conv2d_5.w_0",
+        "p2o.pd_op.reshape.2.0",
+    )
     emit_pw("s1_0_pw1", "conv2d_44.w_0", "p2o.pd_op.reshape.3.0")
     emit_pw("s1_0_pw2", "conv2d_45.w_0", "p2o.pd_op.reshape.4.0")
 
@@ -219,7 +234,13 @@ def pack_weights(onnx_path: Path, keys_path: Path | None = None) -> tuple[np.nda
 
     # 4. Stage 2 (H=6, C=96)
     emit_dw3("s2_0_dw", "conv2d_54.w_0", "p2o.pd_op.reshape.11.0")
-    emit_se("s2_0_se", "conv2d_17.w_0", "p2o.pd_op.reshape.12.0", "conv2d_18.w_0", "p2o.pd_op.reshape.13.0")
+    emit_se(
+        "s2_0_se",
+        "conv2d_17.w_0",
+        "p2o.pd_op.reshape.12.0",
+        "conv2d_18.w_0",
+        "p2o.pd_op.reshape.13.0",
+    )
     emit_pw("s2_0_pw1", "conv2d_55.w_0", "p2o.pd_op.reshape.14.0")
     emit_pw("s2_0_pw2", "conv2d_56.w_0", "p2o.pd_op.reshape.15.0")
 
@@ -233,7 +254,13 @@ def pack_weights(onnx_path: Path, keys_path: Path | None = None) -> tuple[np.nda
 
     # 5. Stage 3 (H=3, C=160)
     emit_dw3("s3_0_dw", "conv2d_65.w_0", "p2o.pd_op.reshape.22.0")
-    emit_se("s3_0_se", "conv2d_30.w_0", "p2o.pd_op.reshape.23.0", "conv2d_31.w_0", "p2o.pd_op.reshape.24.0")
+    emit_se(
+        "s3_0_se",
+        "conv2d_30.w_0",
+        "p2o.pd_op.reshape.23.0",
+        "conv2d_31.w_0",
+        "p2o.pd_op.reshape.24.0",
+    )
     emit_pw("s3_0_pw1", "conv2d_66.w_0", "p2o.pd_op.reshape.25.0")
     emit_pw("s3_0_pw2", "conv2d_67.w_0", "p2o.pd_op.reshape.26.0")
 
@@ -273,7 +300,9 @@ def write_packed_bin(path: Path, packed_f32: np.ndarray, fp16: bool) -> int:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Pack PP-OCRv6 Tiny ONNX weights for haa_ocr_tiny.dll")
+    ap = argparse.ArgumentParser(
+        description="Pack PP-OCRv6 Tiny ONNX weights for haa_ocr_tiny.dll"
+    )
     ap.add_argument(
         "--onnx",
         type=Path,
@@ -282,8 +311,14 @@ def main() -> None:
     )
     ap.add_argument("--keys", type=Path, default=DEFAULT_KEYS)
     ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
-    ap.add_argument("--fp32", action="store_true", help="Also write FP32 weights for precision comparison")
-    ap.add_argument("--print-offsets", action="store_true", help="Print C++ constexpr offset table")
+    ap.add_argument(
+        "--fp32",
+        action="store_true",
+        help="Also write FP32 weights for precision comparison",
+    )
+    ap.add_argument(
+        "--print-offsets", action="store_true", help="Print C++ constexpr offset table"
+    )
     args = ap.parse_args()
 
     if args.onnx is None:
@@ -292,12 +327,16 @@ def main() -> None:
     packed_f32, offsets = pack_weights(args.onnx, args.keys)
     f16_path = args.out_dir / "rec_v6_tiny.f16.bin"
     n_f16 = write_packed_bin(f16_path, packed_f32, fp16=True)
-    print(f"FP16: {f16_path} -> {n_f16:,} bytes ({n_f16 / 1048576:.3f} MiB), elems={packed_f32.size}")
+    print(
+        f"FP16: {f16_path} -> {n_f16:,} bytes ({n_f16 / 1048576:.3f} MiB), elems={packed_f32.size}"
+    )
 
     if args.fp32:
         f32_path = args.out_dir / "rec_v6_tiny.f32.bin"
         n_f32 = write_packed_bin(f32_path, packed_f32, fp16=False)
-        print(f"FP32: {f32_path} -> {n_f32:,} bytes ({n_f32 / 1048576:.3f} MiB), elems={packed_f32.size}")
+        print(
+            f"FP32: {f32_path} -> {n_f32:,} bytes ({n_f32 / 1048576:.3f} MiB), elems={packed_f32.size}"
+        )
 
     if args.print_offsets:
         for name, off in offsets:

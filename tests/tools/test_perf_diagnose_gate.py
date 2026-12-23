@@ -32,11 +32,18 @@ def _extract_probe_script(workflow_text: str) -> str:
         flags=re.DOTALL,
     )
     if not match:
-        raise AssertionError("Could not find $probe = @' ... '@ block in exp-release.yml")
+        raise AssertionError(
+            "Could not find $probe = @' ... '@ block in exp-release.yml"
+        )
     raw_lines = match.group(1).splitlines()
-    non_empty = [len(line) - len(line.lstrip(" ")) for line in raw_lines if line.strip()]
+    non_empty = [
+        len(line) - len(line.lstrip(" ")) for line in raw_lines if line.strip()
+    ]
     indent = min(non_empty) if non_empty else 0
-    return "\n".join(line[indent:] if len(line) >= indent else "" for line in raw_lines) + "\n"
+    return (
+        "\n".join(line[indent:] if len(line) >= indent else "" for line in raw_lines)
+        + "\n"
+    )
 
 
 def _is_tiny_ocr_ready() -> bool:
@@ -52,7 +59,9 @@ class PerfDiagnoseGateTests(unittest.TestCase):
     def test_workflow_coverage_passes_and_requires_perf_diagnose_gate(self) -> None:
         items = {item.id: item for item in check_workflow_coverage.EXP_REQUIRED_CHECKS}
         self.assertIn("perf_diagnose_gate", items)
-        self.assertEqual(items["perf_diagnose_gate"].tokens, ("perf_diagnose.py", "HAA_PERF_TRACE"))
+        self.assertEqual(
+            items["perf_diagnose_gate"].tokens, ("perf_diagnose.py", "HAA_PERF_TRACE")
+        )
         self.assertEqual(check_workflow_coverage.check_coverage(), [])
 
         proc = subprocess.run(
@@ -74,13 +83,21 @@ class PerfDiagnoseGateTests(unittest.TestCase):
                 encoding="utf-8",
             )
             errors = check_workflow_coverage.check_coverage(exp_workflow=broken_exp)
-            self.assertTrue(any("perf_diagnose_gate" in err and "perf_diagnose.py" in err for err in errors))
+            self.assertTrue(
+                any(
+                    "perf_diagnose_gate" in err and "perf_diagnose.py" in err
+                    for err in errors
+                )
+            )
 
     def test_exp_release_workflow_wires_perf_gate_after_tests(self) -> None:
         exp_text = EXP_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("Run Agent-Friendly perf telemetry gate", exp_text)
         self.assertIn("HAA_PERF_TRACE", exp_text)
-        self.assertIn("tools/perf_diagnose.py .tools/perf_trace.jsonl --max-p50-ms 35 --max-fallback-rate 0.0", exp_text)
+        self.assertIn(
+            "tools/perf_diagnose.py .tools/perf_trace.jsonl --max-p50-ms 35 --max-fallback-rate 0.0",
+            exp_text,
+        )
         self.assertIn("GITHUB_STEP_SUMMARY", exp_text)
         self.assertIn("Remove-Item -LiteralPath $tracePath", exp_text)
 
@@ -95,7 +112,11 @@ class PerfDiagnoseGateTests(unittest.TestCase):
         except ImportError:
             return
         parsed = yaml.safe_load(exp_text)
-        step_names = [s.get("name") for s in parsed["jobs"]["build"]["steps"] if isinstance(s, dict)]
+        step_names = [
+            s.get("name")
+            for s in parsed["jobs"]["build"]["steps"]
+            if isinstance(s, dict)
+        ]
         self.assertIn("Run Agent-Friendly perf telemetry gate", step_names)
 
     def test_offline_probe_and_perf_diagnose_real_run(self) -> None:
@@ -118,10 +139,16 @@ class PerfDiagnoseGateTests(unittest.TestCase):
                 encoding="utf-8",
                 check=False,
             )
-            self.assertEqual(probe_proc.returncode, 0, msg=probe_proc.stderr or probe_proc.stdout)
+            self.assertEqual(
+                probe_proc.returncode, 0, msg=probe_proc.stderr or probe_proc.stdout
+            )
             self.assertTrue(trace_path.is_file())
 
-            events = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            events = [
+                json.loads(line)
+                for line in trace_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
             self.assertEqual(len(events), 10)
             for ev in events:
                 self.assertEqual(ev["stage"], "select_support_page_scan")
@@ -146,7 +173,9 @@ class PerfDiagnoseGateTests(unittest.TestCase):
                 encoding="utf-8",
                 check=False,
             )
-            self.assertEqual(diag_proc.returncode, 0, msg=diag_proc.stderr or diag_proc.stdout)
+            self.assertEqual(
+                diag_proc.returncode, 0, msg=diag_proc.stderr or diag_proc.stdout
+            )
             report = json.loads(diag_proc.stdout.strip())
             self.assertEqual(report["mode"], "single")
             self.assertEqual(report["status"], "ok")

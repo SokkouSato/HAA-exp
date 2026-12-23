@@ -27,34 +27,50 @@ AR_SVD_DIM = 32
 _IMAGE_EXT_PRIORITY = {".png": 0, ".jpg": 1, ".jpeg": 2}
 
 
-def _build_char_masks() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _build_char_masks() -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray
+]:
     """Build fixed live-UI occlusion masks for character portraits (outer 2px border + top-left weapon + bottom-right stars)."""
     m24 = np.ones((24, 24), dtype=np.float32)
     m24[:2, :] = 0.0
     m24[-2:, :] = 0.0
     m24[:, :2] = 0.0
     m24[:, -2:] = 0.0
-    m24[:9, :8] = 0.0    # top-left weapon badge
+    m24[:9, :8] = 0.0  # top-left weapon badge
     m24[19:, 10:] = 0.0  # bottom-right rarity stars
 
     m8 = np.ones((8, 8), dtype=np.float32)
-    m8[:3, :3] = 0.0     # top-left weapon badge
-    m8[6:, 3:] = 0.0     # bottom-right rarity stars
+    m8[:3, :3] = 0.0  # top-left weapon badge
+    m8[6:, 3:] = 0.0  # bottom-right rarity stars
 
     m16 = np.ones((16, 16), dtype=bool)
     m16[[0, -1], :] = False
     m16[:, [0, -1]] = False
-    m16[:6, :6] = False   # top-left weapon badge (exact 2x of m8[:3, :3], covers m24[:9, :8])
-    m16[12:, 6:] = False  # bottom-right rarity stars (exact 2x of m8[6:, 3:], covers m24[19:, 10:])
+    m16[:6, :6] = (
+        False  # top-left weapon badge (exact 2x of m8[:3, :3], covers m24[:9, :8])
+    )
+    m16[12:, 6:] = (
+        False  # bottom-right rarity stars (exact 2x of m8[6:, 3:], covers m24[19:, 10:])
+    )
 
     m24_flat = np.ascontiguousarray(m24.ravel(), dtype=np.float32)
-    m24_mean_w = np.ascontiguousarray(m24_flat / float(m24_flat.sum()), dtype=np.float32)
+    m24_mean_w = np.ascontiguousarray(
+        m24_flat / float(m24_flat.sum()), dtype=np.float32
+    )
     m8_flat = np.ascontiguousarray(m8.ravel(), dtype=np.float32)
-    m_c8_scaled = np.ascontiguousarray(np.concatenate((m8_flat, m8_flat)) * 3.0, dtype=np.float32)
+    m_c8_scaled = np.ascontiguousarray(
+        np.concatenate((m8_flat, m8_flat)) * 3.0, dtype=np.float32
+    )
     return m24_flat, m24_mean_w, m8_flat, m_c8_scaled, m16
 
 
-_CHAR_MASK24_FLAT, _CHAR_MASK24_MEAN_W, _CHAR_MASK8_FLAT, _CHAR_MASK_C8_SCALED, _CHAR_MASK16 = _build_char_masks()
+(
+    _CHAR_MASK24_FLAT,
+    _CHAR_MASK24_MEAN_W,
+    _CHAR_MASK8_FLAT,
+    _CHAR_MASK_C8_SCALED,
+    _CHAR_MASK16,
+) = _build_char_masks()
 _CHAR_MASK24_ZERO = _CHAR_MASK24_FLAT == 0.0
 _CHAR_MASK_C8_ZERO = _CHAR_MASK_C8_SCALED == 0.0
 
@@ -70,7 +86,11 @@ def _iter_icon_files(folder: Path) -> list[Path]:
             continue
         rel_stem = p.relative_to(folder).with_suffix("").as_posix().lower()
         prev = chosen.get(rel_stem)
-        if prev is None or prio < prev[0] or (prio == prev[0] and p.as_posix() < prev[1].as_posix()):
+        if (
+            prev is None
+            or prio < prev[0]
+            or (prio == prev[0] and p.as_posix() < prev[1].as_posix())
+        ):
             chosen[rel_stem] = (prio, p)
     return [item[1] for _, item in sorted(chosen.items(), key=lambda kv: kv[0])]
 
@@ -87,7 +107,9 @@ def _resolve_image_path(img_dir: Path, raw_path: str) -> tuple[Path, str] | None
     return None
 
 
-def _decode_y24c8_table(y24_u8: np.ndarray, c8_i8: np.ndarray, *, masked: bool = False) -> np.ndarray:
+def _decode_y24c8_table(
+    y24_u8: np.ndarray, c8_i8: np.ndarray, *, masked: bool = False
+) -> np.ndarray:
     """Decode compact uint8 Y24 + int8 C8 into L2-normalized (N, 704) float32 descriptors."""
     n = int(y24_u8.shape[0])
     if n == 0:
@@ -115,7 +137,9 @@ def _quantize_svd_proj(proj_f32: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     if proj_f32.shape[0] == 0:
         return np.zeros(proj_f32.shape, dtype=np.int8), np.zeros((0,), dtype=np.float32)
     row_max = np.maximum(np.abs(proj_f32).max(axis=1, keepdims=True), 1e-6)
-    proj_i8 = np.clip(np.rint(proj_f32 / row_max * 127.0), -127.0, 127.0).astype(np.int8)
+    proj_i8 = np.clip(np.rint(proj_f32 / row_max * 127.0), -127.0, 127.0).astype(
+        np.int8
+    )
     scale = (row_max[:, 0] / 127.0).astype(np.float32)
     return proj_i8, scale
 
@@ -129,7 +153,9 @@ def _to_ascii_bytes_array(strings: list[str]) -> np.ndarray:
     return np.asarray(encoded, dtype=f"S{max_len}")
 
 
-def _dict_encode_strings(strings: list[str], *, allow_u8: bool = False) -> tuple[np.ndarray, np.ndarray]:
+def _dict_encode_strings(
+    strings: list[str], *, allow_u8: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
     """Dictionary-encode repetitive string columns into compact (|S vocab, uint8/uint16 indices)."""
     vocab_map: dict[str, int] = {}
     vocab_list: list[str] = []
@@ -173,7 +199,9 @@ def resize_rgb_bilinear(rgb: np.ndarray, dst_h: int, dst_w: int) -> np.ndarray:
     return np.moveaxis(out, 0, -1)
 
 
-def extract_y24c8_raw(rgb: np.ndarray, *, masked: bool = False) -> tuple[np.ndarray, np.ndarray]:
+def extract_y24c8_raw(
+    rgb: np.ndarray, *, masked: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
     """Extract compact Y24 (uint8, 576) and centered Cb8/Cr8 (int8, 128) from RGB array."""
     r24 = resize_rgb_bilinear(rgb, 24, 24)
     y = 0.299000 * r24[:, :, 0] + 0.587000 * r24[:, :, 1] + 0.114000 * r24[:, :, 2]
@@ -182,7 +210,9 @@ def extract_y24c8_raw(rgb: np.ndarray, *, masked: bool = False) -> tuple[np.ndar
     r8 = resize_rgb_bilinear(rgb, 8, 8)
     cb = -0.168736 * r8[:, :, 0] - 0.331264 * r8[:, :, 1] + 0.500000 * r8[:, :, 2]
     cr = 0.500000 * r8[:, :, 0] - 0.418688 * r8[:, :, 1] - 0.081312 * r8[:, :, 2]
-    c_i8 = np.clip(np.rint(np.concatenate((cb.ravel(), cr.ravel()))), -128.0, 127.0).astype(np.int8)
+    c_i8 = np.clip(
+        np.rint(np.concatenate((cb.ravel(), cr.ravel()))), -128.0, 127.0
+    ).astype(np.int8)
     if masked:
         y_u8[_CHAR_MASK24_ZERO] = 0
         c_i8[_CHAR_MASK_C8_ZERO] = 0
@@ -211,7 +241,9 @@ def is_excluded_evil_overlay(rel_path: str) -> bool:
     return len(parts) >= 4 and parts[1].isdigit() and parts[2].lower() == "evil"
 
 
-def _select_chroma_bank(native_grids: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, int] | None:
+def _select_chroma_bank(
+    native_grids: list[np.ndarray],
+) -> tuple[np.ndarray, np.ndarray, int] | None:
     """Select up to 8 separated high-variance interior points avoiding live UI occlusion zones."""
     grid = np.stack(native_grids, axis=0)  # (M, 16, 16, 2)
     var = grid.var(axis=0).sum(axis=2)  # (16, 16)
@@ -349,12 +381,16 @@ def build_index() -> Path:
     out_path = INDEX_DIR / "avatar_descriptors.npz"
     np.savez_compressed(
         out_path,
-        char_vecs=np.asarray(char_vecs, dtype=np.float16) if char_vecs else np.zeros((0, 256), dtype=np.float16),
+        char_vecs=np.asarray(char_vecs, dtype=np.float16)
+        if char_vecs
+        else np.zeros((0, 256), dtype=np.float16),
         char_names=np.asarray(char_names, dtype=str),
         char_ids=np.asarray(char_ids, dtype=np.int16),
         char_elements=np.asarray(char_elements, dtype=str),
         char_templates=np.asarray(char_templates, dtype=str),
-        ar_vecs=np.asarray(ar_vecs, dtype=np.float16) if ar_vecs else np.zeros((0, 256), dtype=np.float16),
+        ar_vecs=np.asarray(ar_vecs, dtype=np.float16)
+        if ar_vecs
+        else np.zeros((0, 256), dtype=np.float16),
         ar_keys=np.asarray(ar_keys, dtype=str),
         ar_templates=np.asarray(ar_templates, dtype=str),
     )
@@ -386,9 +422,13 @@ def build_index_v2(
 
     char_data = json.loads((idx_dir / "characters.json").read_text(encoding="utf-8"))
     low_file = idx_dir / "characters_lowstar.json"
-    low_data = json.loads(low_file.read_text(encoding="utf-8")) if low_file.is_file() else {}
+    low_data = (
+        json.loads(low_file.read_text(encoding="utf-8")) if low_file.is_file() else {}
+    )
     ar_file = idx_dir / "ar.json"
-    ar_data = json.loads(ar_file.read_text(encoding="utf-8")) if ar_file.is_file() else {}
+    ar_data = (
+        json.loads(ar_file.read_text(encoding="utf-8")) if ar_file.is_file() else {}
+    )
 
     char_y24: list[np.ndarray] = []
     char_c8: list[np.ndarray] = []
@@ -554,7 +594,7 @@ def build_index_v2(
             shared_low_var = np.ones((16, 16), dtype=bool)
 
         for ci, refc in zip(members, grids, strict=False):
-            mask = shared_low_var & _CHAR_MASK16 & ((refc ** 2).sum(axis=2) > 200.0)
+            mask = shared_low_var & _CHAR_MASK16 & ((refc**2).sum(axis=2) > 200.0)
             if int(mask.sum()) >= 16:
                 ref_energy = float((refc[mask] ** 2).sum())
                 bits = np.packbits(mask.ravel())
@@ -595,10 +635,24 @@ def build_index_v2(
         ar_keys.append(ar_key)
         ar_templates.append(resolved_rel)
 
-    char_y24_arr = np.asarray(char_y24, dtype=np.uint8) if char_y24 else np.zeros((0, 576), dtype=np.uint8)
-    char_c8_arr = np.asarray(char_c8, dtype=np.int8) if char_c8 else np.zeros((0, 128), dtype=np.int8)
-    ar_y24_arr = np.asarray(ar_y24, dtype=np.uint8) if ar_y24 else np.zeros((0, 576), dtype=np.uint8)
-    ar_c8_arr = np.asarray(ar_c8, dtype=np.int8) if ar_c8 else np.zeros((0, 128), dtype=np.int8)
+    char_y24_arr = (
+        np.asarray(char_y24, dtype=np.uint8)
+        if char_y24
+        else np.zeros((0, 576), dtype=np.uint8)
+    )
+    char_c8_arr = (
+        np.asarray(char_c8, dtype=np.int8)
+        if char_c8
+        else np.zeros((0, 128), dtype=np.int8)
+    )
+    ar_y24_arr = (
+        np.asarray(ar_y24, dtype=np.uint8)
+        if ar_y24
+        else np.zeros((0, 576), dtype=np.uint8)
+    )
+    ar_c8_arr = (
+        np.asarray(ar_c8, dtype=np.int8) if ar_c8 else np.zeros((0, 128), dtype=np.int8)
+    )
 
     # 5. Offline SVD coarse projection bases + quantized int8 coarse feature tables
     # Characters use UI-occlusion-masked Y24C8; AR cards keep unmasked full-frame Y24C8.
@@ -643,7 +697,11 @@ def build_index_v2(
             identity_to_id[ikey] = iid
         char_identity_ids.append(iid)
 
-    id_dtype = np.int16 if max(len(group_keys_list), len(family_keys_list), len(identity_to_id)) < 32767 else np.int32
+    id_dtype = (
+        np.int16
+        if max(len(group_keys_list), len(family_keys_list), len(identity_to_id)) < 32767
+        else np.int32
+    )
     char_name_vocab, char_name_idx = _dict_encode_strings(char_names)
     char_elem_vocab, char_elem_idx = _dict_encode_strings(char_elements, allow_u8=True)
     char_skin_vocab, char_skin_idx = _dict_encode_strings(char_skins, allow_u8=True)
@@ -675,7 +733,9 @@ def build_index_v2(
         "group_keys": _to_ascii_bytes_array(group_keys_list),
         "family_keys": _to_ascii_bytes_array(family_keys_list),
         "bank_group_ids": np.asarray(bank_group_ids, dtype=np.int32),
-        "bank_yx": np.asarray(bank_yx, dtype=np.uint8) if bank_yx else np.zeros((0, 8, 2), dtype=np.uint8),
+        "bank_yx": np.asarray(bank_yx, dtype=np.uint8)
+        if bank_yx
+        else np.zeros((0, 8, 2), dtype=np.uint8),
         "bank_n_pts": np.asarray(bank_n_pts, dtype=np.uint8),
         "bank_member_offsets": np.asarray(bank_member_offsets, dtype=np.int32),
         "bank_member_char_idx": np.asarray(bank_member_char_idx, dtype=np.int32),
@@ -715,10 +775,18 @@ def build_index_v2(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build HAA avatar & AR descriptor index.")
-    parser.add_argument("--v1", action="store_true", help="Build legacy v1 spatial BGR histogram index.")
-    parser.add_argument("--v2", action="store_true", help="Build v2 Y24C8 + low-star chroma bank index.")
-    parser.add_argument("--all", action="store_true", help="Build both v1 and v2 indices.")
+    parser = argparse.ArgumentParser(
+        description="Build HAA avatar & AR descriptor index."
+    )
+    parser.add_argument(
+        "--v1", action="store_true", help="Build legacy v1 spatial BGR histogram index."
+    )
+    parser.add_argument(
+        "--v2", action="store_true", help="Build v2 Y24C8 + low-star chroma bank index."
+    )
+    parser.add_argument(
+        "--all", action="store_true", help="Build both v1 and v2 indices."
+    )
     args = parser.parse_args(argv)
 
     if args.all:

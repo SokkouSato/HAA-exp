@@ -117,7 +117,11 @@ _V6_OCR_ENV = os.environ.get("HAA_V6_OCR_DIR", "").strip()
 DEFAULT_V6_OCR_DIR: Path | None = Path(_V6_OCR_ENV) if _V6_OCR_ENV else None
 TINY_OCR_SRC_DIR = REPO_ROOT / "src" / "native" / "ocr_tiny"
 TINY_OCR_REL_DST = "model/ocr_tiny"
-TINY_OCR_REQUIRED_FILES = ("haa_ocr_tiny.dll", "rec_v6_tiny.f16.bin", "keys_v6_tiny.txt")
+TINY_OCR_REQUIRED_FILES = (
+    "haa_ocr_tiny.dll",
+    "rec_v6_tiny.f16.bin",
+    "keys_v6_tiny.txt",
+)
 _ICON_IMAGE_EXTENSIONS = (".png", ".jpg")
 
 RESOURCE_STATE_FILENAME = "resource-version-state.json"
@@ -129,7 +133,9 @@ CATALOG_ICON_INDEX_SCHEMA_VERSION = 1
 _SEMVER_RE = re.compile(r"^([vV]?)(\d+)\.(\d+)\.(\d+)(.*)$")
 _STRICT_SOFTWARE_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
-_UPDATE_SEMVER_RE = re.compile(r"(\d+(?:\.\d+){1,3})(?:[-_.]?([A-Za-z][A-Za-z0-9.\-_]*))?")
+_UPDATE_SEMVER_RE = re.compile(
+    r"(\d+(?:\.\d+){1,3})(?:[-_.]?([A-Za-z][A-Za-z0-9.\-_]*))?"
+)
 _PRERELEASE_STAGE_RANKS = {
     "canary": 1,
     "nightly": 1,
@@ -279,23 +285,33 @@ def load_release_baseline(manifest_path: Path) -> ReleaseBaseline:
     try:
         raw_text = path.read_text(encoding="utf-8")
     except Exception as exc:
-        raise ValueError(f"Failed to read release baseline manifest {path}: {exc}") from exc
+        raise ValueError(
+            f"Failed to read release baseline manifest {path}: {exc}"
+        ) from exc
     try:
         data = json.loads(raw_text)
     except Exception as exc:
-        raise ValueError(f"Malformed JSON in release baseline manifest {path}: {exc}") from exc
+        raise ValueError(
+            f"Malformed JSON in release baseline manifest {path}: {exc}"
+        ) from exc
     if not isinstance(data, dict):
         raise ValueError(f"Release baseline manifest must be a JSON object: {path}")
 
     required = ("software_version", "resource_version", "assets_content_hash")
-    missing = [k for k in required if not isinstance(data.get(k), str) or not data[k].strip()]
+    missing = [
+        k for k in required if not isinstance(data.get(k), str) or not data[k].strip()
+    ]
     if missing:
         raise ValueError(
             f"Release baseline manifest {path} is missing required field(s): {', '.join(missing)}"
         )
 
     schema_ver = data.get("schema_version", BASELINE_SCHEMA_VERSION)
-    if isinstance(schema_ver, bool) or not isinstance(schema_ver, int) or schema_ver != BASELINE_SCHEMA_VERSION:
+    if (
+        isinstance(schema_ver, bool)
+        or not isinstance(schema_ver, int)
+        or schema_ver != BASELINE_SCHEMA_VERSION
+    ):
         raise ValueError(
             f"Unsupported release baseline schema_version in {path}: {schema_ver!r} (expected {BASELINE_SCHEMA_VERSION})"
         )
@@ -310,17 +326,29 @@ def load_release_baseline(manifest_path: Path) -> ReleaseBaseline:
 
     assets_hash = data["assets_content_hash"].strip().lower()
     if not _SHA256_HEX_RE.match(assets_hash):
-        raise ValueError(f"Invalid baseline assets_content_hash in {path}: {assets_hash!r}")
+        raise ValueError(
+            f"Invalid baseline assets_content_hash in {path}: {assets_hash!r}"
+        )
 
     file_count_raw = data.get("file_count")
     file_count: int | None = None
     if file_count_raw is not None:
-        if isinstance(file_count_raw, bool) or not isinstance(file_count_raw, int) or file_count_raw < 0:
-            raise ValueError(f"Invalid baseline file_count in {path}: {file_count_raw!r}")
+        if (
+            isinstance(file_count_raw, bool)
+            or not isinstance(file_count_raw, int)
+            or file_count_raw < 0
+        ):
+            raise ValueError(
+                f"Invalid baseline file_count in {path}: {file_count_raw!r}"
+            )
         file_count = file_count_raw
 
     git_commit_raw = data.get("git_commit")
-    git_commit = str(git_commit_raw).strip() if isinstance(git_commit_raw, str) and git_commit_raw.strip() else None
+    git_commit = (
+        str(git_commit_raw).strip()
+        if isinstance(git_commit_raw, str) and git_commit_raw.strip()
+        else None
+    )
 
     return ReleaseBaseline(
         schema_version=schema_ver,
@@ -359,24 +387,30 @@ def _hash_assets_from_zip(zip_path: Path) -> tuple[str, int, str]:
         elif any(n.startswith("assets/") for n in names):
             prefix = "assets/"
         else:
-            raise ValueError(f"Baseline ZIP {zip_path} does not contain HAA/assets/ or assets/ entries")
+            raise ValueError(
+                f"Baseline ZIP {zip_path} does not contain HAA/assets/ or assets/ entries"
+            )
 
         for info in zf.infolist():
             if info.is_dir():
                 continue
             if not info.filename.startswith(prefix):
                 continue
-            rel = info.filename[len(prefix):]
+            rel = info.filename[len(prefix) :]
             if not rel or "__pycache__" in rel.split("/"):
                 continue
             low_name = rel.rsplit("/", 1)[-1].lower()
-            if low_name in (".gitignore", RESOURCE_STATE_FILENAME) or low_name.endswith((".pyc", ".pyo")):
+            if low_name in (".gitignore", RESOURCE_STATE_FILENAME) or low_name.endswith(
+                (".pyc", ".pyo")
+            ):
                 continue
             data = zf.read(info.filename)
             if rel == "interface.json":
                 parsed = json.loads(data.decode("utf-8"))
                 if not isinstance(parsed, dict):
-                    raise ValueError(f"interface.json in {zip_path} is not a JSON object")
+                    raise ValueError(
+                        f"interface.json in {zip_path} is not a JSON object"
+                    )
                 raw_ver = str(parsed.get("version") or "").strip()
                 if raw_ver:
                     iface_ver = raw_ver
@@ -392,14 +426,18 @@ def _hash_assets_from_zip(zip_path: Path) -> tuple[str, int, str]:
                 entries[rel] = hashlib.sha256(data).hexdigest()
 
     if not iface_ver:
-        raise ValueError(f"Baseline ZIP {zip_path} is missing assets/interface.json 'version'")
+        raise ValueError(
+            f"Baseline ZIP {zip_path} is missing assets/interface.json 'version'"
+        )
     digest = hashlib.sha256()
     for rel_posix in sorted(entries.keys()):
         digest.update(f"{rel_posix}\0{entries[rel_posix]}\n".encode("utf-8"))
     return digest.hexdigest(), len(entries), iface_ver
 
 
-def load_release_baseline_from_zip(zip_path: Path, *, software_version: str | None = None) -> ReleaseBaseline:
+def load_release_baseline_from_zip(
+    zip_path: Path, *, software_version: str | None = None
+) -> ReleaseBaseline:
     """Builds a ReleaseBaseline directly from an authentic historical release ZIP."""
     content_hash, file_count, res_ver = _hash_assets_from_zip(zip_path)
     sw_ver = (software_version or "").strip()
@@ -411,7 +449,9 @@ def load_release_baseline_from_zip(zip_path: Path, *, software_version: str | No
             )
         sw_ver = m.group(1)
     if not _SEMVER_RE.match(sw_ver):
-        raise ValueError(f"Invalid baseline software_version {sw_ver!r} derived from {zip_path.name!r}")
+        raise ValueError(
+            f"Invalid baseline software_version {sw_ver!r} derived from {zip_path.name!r}"
+        )
     return ReleaseBaseline(
         schema_version=BASELINE_SCHEMA_VERSION,
         software_version=sw_ver,
@@ -460,7 +500,10 @@ def check_git_clean(repo_root: Path = REPO_ROOT) -> tuple[bool, str]:
     if lines:
         sample = "\n".join(lines[:15])
         extra = f"\n... (+{len(lines) - 15} more)" if len(lines) > 15 else ""
-        return False, f"working tree has {len(lines)} uncommitted change(s):\n{sample}{extra}"
+        return (
+            False,
+            f"working tree has {len(lines)} uncommitted change(s):\n{sample}{extra}",
+        )
     return True, ""
 
 
@@ -490,7 +533,9 @@ def build_assets_content_manifest(assets_dir: Path) -> dict[str, str]:
         if any(part == "__pycache__" for part in rel_parts):
             continue
         low_name = path.name.lower()
-        if low_name in (".gitignore", RESOURCE_STATE_FILENAME) or low_name.endswith((".pyc", ".pyo")):
+        if low_name in (".gitignore", RESOURCE_STATE_FILENAME) or low_name.endswith(
+            (".pyc", ".pyo")
+        ):
             continue
 
         rel_posix = path.relative_to(assets_dir).as_posix()
@@ -575,7 +620,9 @@ def resolve_resource_version(
         prev_hash = baseline_manifest.assets_content_hash
     elif require_baseline:
         if state_path is None:
-            raise ValueError("Release resource version resolution requires a baseline manifest.")
+            raise ValueError(
+                "Release resource version resolution requires a baseline manifest."
+            )
         loaded_baseline = load_release_baseline(state_path)
         prev_ver = loaded_baseline.resource_version
         prev_hash = loaded_baseline.assets_content_hash
@@ -583,8 +630,12 @@ def resolve_resource_version(
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
             if isinstance(state, dict):
-                pv = str(state.get("version") or state.get("resource_version") or "").strip()
-                ph = str(state.get("content_hash") or state.get("assets_content_hash") or "").strip()
+                pv = str(
+                    state.get("version") or state.get("resource_version") or ""
+                ).strip()
+                ph = str(
+                    state.get("content_hash") or state.get("assets_content_hash") or ""
+                ).strip()
                 if pv:
                     prev_ver = pv
                 if ph:
@@ -593,7 +644,9 @@ def resolve_resource_version(
             pass
 
     if require_baseline and (not prev_hash or not prev_ver):
-        raise ValueError("Release baseline is missing required resource version or content hash.")
+        raise ValueError(
+            "Release baseline is missing required resource version or content hash."
+        )
 
     if prev_hash is None:
         resolved_ver = current_ver
@@ -612,7 +665,11 @@ def resolve_resource_version(
             bumped = True
             reason = "content_changed_manual_bump"
         else:
-            base_ver = prev_ver if (prev_ver and compare_versions(prev_ver, current_ver) >= 0) else current_ver
+            base_ver = (
+                prev_ver
+                if (prev_ver and compare_versions(prev_ver, current_ver) >= 0)
+                else current_ver
+            )
             resolved_ver = bump_resource_version(base_ver)
             bumped = True
             reason = "content_changed_auto_bump"
@@ -620,7 +677,10 @@ def resolve_resource_version(
     if update_interface_json and iface_data is not None and resolved_ver != current_ver:
         iface_data["version"] = resolved_ver
         tmp_iface = iface_path.with_suffix(".json.tmp")
-        tmp_iface.write_text(json.dumps(iface_data, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp_iface.write_text(
+            json.dumps(iface_data, indent=4, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
         os.replace(tmp_iface, iface_path)
 
     if write_state and state_path is not None:
@@ -641,7 +701,8 @@ def resolve_resource_version(
                 },
                 indent=2,
                 ensure_ascii=False,
-            ) + "\n",
+            )
+            + "\n",
             encoding="utf-8",
         )
         os.replace(tmp_state, state_path)
@@ -662,7 +723,7 @@ def _normalize_rel_image_path(raw: str) -> str:
     low = s.lower()
     for prefix in _IMAGE_REL_PREFIXES:
         if low.startswith(prefix):
-            s = s[len(prefix):]
+            s = s[len(prefix) :]
             break
     return s
 
@@ -671,10 +732,14 @@ def _validate_relative_posix_icon_path(rel_path: str) -> str:
     if not rel_path:
         return ""
     if "\\" in rel_path or ":" in rel_path or rel_path.startswith("/"):
-        raise ValueError(f"Catalog icon index path must be relative POSIX, got: {rel_path!r}")
+        raise ValueError(
+            f"Catalog icon index path must be relative POSIX, got: {rel_path!r}"
+        )
     parts = rel_path.split("/")
     if any(p in ("", ".", "..") for p in parts):
-        raise ValueError(f"Catalog icon index path contains unsafe segment: {rel_path!r}")
+        raise ValueError(
+            f"Catalog icon index path contains unsafe segment: {rel_path!r}"
+        )
     return rel_path
 
 
@@ -694,7 +759,9 @@ def _resolve_character_icon_rel(image_root: Path, rel_dir: str) -> str:
         return ""
     full_path = image_root / Path(*norm.split("/"))
     if full_path.is_file():
-        return _validate_relative_posix_icon_path(full_path.relative_to(image_root).as_posix())
+        return _validate_relative_posix_icon_path(
+            full_path.relative_to(image_root).as_posix()
+        )
     if not full_path.is_dir():
         return ""
 
@@ -703,19 +770,31 @@ def _resolve_character_icon_rel(image_root: Path, rel_dir: str) -> str:
 
     def_dir = full_path / "default"
     if def_dir.is_dir():
-        def_imgs = [p for p in def_dir.iterdir() if p.is_file() and p.suffix.lower() in _ICON_IMAGE_EXTENSIONS]
+        def_imgs = [
+            p
+            for p in def_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in _ICON_IMAGE_EXTENSIONS
+        ]
         if def_imgs:
             first = min(def_imgs, key=_win_sort_key)
-            return _validate_relative_posix_icon_path(first.relative_to(image_root).as_posix())
+            return _validate_relative_posix_icon_path(
+                first.relative_to(image_root).as_posix()
+            )
 
-    all_imgs = [p for p in full_path.rglob("*") if p.is_file() and p.suffix.lower() in _ICON_IMAGE_EXTENSIONS]
+    all_imgs = [
+        p
+        for p in full_path.rglob("*")
+        if p.is_file() and p.suffix.lower() in _ICON_IMAGE_EXTENSIONS
+    ]
     if not all_imgs:
         return ""
     first = min(all_imgs, key=_win_sort_key)
     return _validate_relative_posix_icon_path(first.relative_to(image_root).as_posix())
 
 
-def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = None) -> Path:
+def build_catalog_icon_index(
+    assets_dir: Path, *, output_path: Path | None = None
+) -> Path:
     """Builds a deterministic relative-path-only icon index for FormationCatalog.
 
     Reads assets/index/{characters,characters_lowstar,ar,ui}.json and resolves relative
@@ -725,7 +804,11 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
     assets_dir = Path(assets_dir).resolve()
     index_dir = assets_dir / "index"
     image_root = _pick_assets_image_root(assets_dir)
-    out_path = Path(output_path).resolve() if output_path is not None else (index_dir / CATALOG_ICON_INDEX_FILENAME)
+    out_path = (
+        Path(output_path).resolve()
+        if output_path is not None
+        else (index_dir / CATALOG_ICON_INDEX_FILENAME)
+    )
 
     characters: dict[str, str] = {}
     high_path = index_dir / "characters.json"
@@ -744,8 +827,14 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
                         continue
                     if vid <= 0:
                         continue
-                    rel_path = v.get("path") if isinstance(v.get("path"), str) else f"character/{key}/{vid:02d}"
-                    characters[f"{key}:{vid:02d}"] = _resolve_character_icon_rel(image_root, rel_path)
+                    rel_path = (
+                        v.get("path")
+                        if isinstance(v.get("path"), str)
+                        else f"character/{key}/{vid:02d}"
+                    )
+                    characters[f"{key}:{vid:02d}"] = _resolve_character_icon_rel(
+                        image_root, rel_path
+                    )
 
     low_path = index_dir / "characters_lowstar.json"
     if low_path.is_file():
@@ -757,8 +846,14 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
                 for elem_key, v in sorted(char_obj.items()):
                     if not isinstance(v, dict):
                         continue
-                    rel_path = v.get("path") if isinstance(v.get("path"), str) else f"character/{key}/{elem_key}"
-                    characters[f"{key}:{elem_key}"] = _resolve_character_icon_rel(image_root, rel_path)
+                    rel_path = (
+                        v.get("path")
+                        if isinstance(v.get("path"), str)
+                        else f"character/{key}/{elem_key}"
+                    )
+                    characters[f"{key}:{elem_key}"] = _resolve_character_icon_rel(
+                        image_root, rel_path
+                    )
 
     ar_icons: dict[str, str] = {}
     ar_path = index_dir / "ar.json"
@@ -768,8 +863,16 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
             for raw_id, v in sorted(ar_data.items()):
                 if not isinstance(v, dict):
                     continue
-                ar_id = raw_id[:-4] if raw_id.lower().endswith(_ICON_IMAGE_EXTENSIONS) else raw_id
-                rel_path = v.get("path") if isinstance(v.get("path"), str) else f"ar/{ar_id}.png"
+                ar_id = (
+                    raw_id[:-4]
+                    if raw_id.lower().endswith(_ICON_IMAGE_EXTENSIONS)
+                    else raw_id
+                )
+                rel_path = (
+                    v.get("path")
+                    if isinstance(v.get("path"), str)
+                    else f"ar/{ar_id}.png"
+                )
                 norm = _normalize_rel_image_path(rel_path)
                 full_file: Path | None = None
                 if norm:
@@ -793,7 +896,9 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
                                 full_file = cand
                                 break
                 if full_file is not None and full_file.is_file():
-                    ar_icons[ar_id] = _validate_relative_posix_icon_path(full_file.relative_to(image_root).as_posix())
+                    ar_icons[ar_id] = _validate_relative_posix_icon_path(
+                        full_file.relative_to(image_root).as_posix()
+                    )
                 else:
                     ar_icons[ar_id] = ""
 
@@ -807,11 +912,17 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
             for cid, raw_val in sorted(comm_obj.items()):
                 if cid.lower() == "empty":
                     continue
-                raw_rel = raw_val if isinstance(raw_val, str) else f"fight/community/community_{cid}.png"
+                raw_rel = (
+                    raw_val
+                    if isinstance(raw_val, str)
+                    else f"fight/community/community_{cid}.png"
+                )
                 norm = _normalize_rel_image_path(raw_rel)
                 full_file = image_root / Path(*norm.split("/")) if norm else None
                 if full_file is not None and full_file.is_file():
-                    communities[cid] = _validate_relative_posix_icon_path(full_file.relative_to(image_root).as_posix())
+                    communities[cid] = _validate_relative_posix_icon_path(
+                        full_file.relative_to(image_root).as_posix()
+                    )
                 else:
                     communities[cid] = ""
                 seen_comm_lower.add(cid.lower())
@@ -824,10 +935,12 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
             stem = png.stem
             if not stem.lower().startswith("community_"):
                 continue
-            cid = stem[len("community_"):]
+            cid = stem[len("community_") :]
             if not cid or cid.lower() == "empty" or cid.lower() in seen_comm_lower:
                 continue
-            communities[cid] = _validate_relative_posix_icon_path(png.relative_to(image_root).as_posix())
+            communities[cid] = _validate_relative_posix_icon_path(
+                png.relative_to(image_root).as_posix()
+            )
             seen_comm_lower.add(cid.lower())
 
     support_elements: dict[str, dict[str, str]] = {}
@@ -837,8 +950,16 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
         elem_file = image_root / Path(*elem_rel.split("/"))
         tab_file = image_root / Path(*tab_rel.split("/"))
         support_elements[key] = {
-            "element": _validate_relative_posix_icon_path(elem_file.relative_to(image_root).as_posix()) if elem_file.is_file() else "",
-            "support": _validate_relative_posix_icon_path(tab_file.relative_to(image_root).as_posix()) if tab_file.is_file() else "",
+            "element": _validate_relative_posix_icon_path(
+                elem_file.relative_to(image_root).as_posix()
+            )
+            if elem_file.is_file()
+            else "",
+            "support": _validate_relative_posix_icon_path(
+                tab_file.relative_to(image_root).as_posix()
+            )
+            if tab_file.is_file()
+            else "",
         }
 
     payload = {
@@ -846,7 +967,9 @@ def build_catalog_icon_index(assets_dir: Path, *, output_path: Path | None = Non
         "characters": dict(sorted(characters.items(), key=lambda kv: kv[0])),
         "ar": dict(sorted(ar_icons.items(), key=lambda kv: kv[0])),
         "communities": dict(sorted(communities.items(), key=lambda kv: kv[0])),
-        "support_elements": {k: support_elements[k] for k in sorted(support_elements.keys())},
+        "support_elements": {
+            k: support_elements[k] for k in sorted(support_elements.keys())
+        },
     }
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -869,7 +992,9 @@ def dotnet_env() -> dict[str, str]:
     return env
 
 
-def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None) -> None:
+def run_cmd(
+    cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None
+) -> None:
     print(f"[RUN] {' '.join(cmd)}")
     subprocess.run(cmd, env=env, cwd=str(cwd or REPO_ROOT), check=True)
 
@@ -880,24 +1005,76 @@ def has_msvc_linker() -> bool:
 
 def cmd_test_core(_args: argparse.Namespace) -> int:
     env = dotnet_env()
-    run_cmd([str(DOTNET_EXE), "build", str(REPO_ROOT / "tests" / "Haa.Core.Tests" / "Haa.Core.Tests.csproj"), "-c", "Release", "--source", str(NUGET_CACHE)], env=env)
-    run_cmd([str(DOTNET_EXE), "run", "--project", str(REPO_ROOT / "tests" / "Haa.Core.Tests" / "Haa.Core.Tests.csproj"), "-c", "Release", "--no-build"], env=env)
+    run_cmd(
+        [
+            str(DOTNET_EXE),
+            "build",
+            str(REPO_ROOT / "tests" / "Haa.Core.Tests" / "Haa.Core.Tests.csproj"),
+            "-c",
+            "Release",
+            "--source",
+            str(NUGET_CACHE),
+        ],
+        env=env,
+    )
+    run_cmd(
+        [
+            str(DOTNET_EXE),
+            "run",
+            "--project",
+            str(REPO_ROOT / "tests" / "Haa.Core.Tests" / "Haa.Core.Tests.csproj"),
+            "-c",
+            "Release",
+            "--no-build",
+        ],
+        env=env,
+    )
     return 0
 
 
 def cmd_test_wpf(_args: argparse.Namespace) -> int:
     env = dotnet_env()
-    run_cmd([str(DOTNET_EXE), "build", str(REPO_ROOT / "tests" / "Haa.Wpf.Tests" / "Haa.Wpf.Tests.csproj"), "-c", "Release", "--source", str(NUGET_CACHE)], env=env)
-    run_cmd([str(DOTNET_EXE), "run", "--project", str(REPO_ROOT / "tests" / "Haa.Wpf.Tests" / "Haa.Wpf.Tests.csproj"), "-c", "Release", "--no-build"], env=env)
+    run_cmd(
+        [
+            str(DOTNET_EXE),
+            "build",
+            str(REPO_ROOT / "tests" / "Haa.Wpf.Tests" / "Haa.Wpf.Tests.csproj"),
+            "-c",
+            "Release",
+            "--source",
+            str(NUGET_CACHE),
+        ],
+        env=env,
+    )
+    run_cmd(
+        [
+            str(DOTNET_EXE),
+            "run",
+            "--project",
+            str(REPO_ROOT / "tests" / "Haa.Wpf.Tests" / "Haa.Wpf.Tests.csproj"),
+            "-c",
+            "Release",
+            "--no-build",
+        ],
+        env=env,
+    )
     return 0
 
 
-def assemble_embeddable_python(target_py_dir: Path, base_python_prefix: Path, site_packages_src: Path) -> None:
+def assemble_embeddable_python(
+    target_py_dir: Path, base_python_prefix: Path, site_packages_src: Path
+) -> None:
     """Builds a lean embeddable CPython 3.12 directory with python312.zip + minimal agent packages."""
     target_py_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Core Python executables & runtime DLLs
-    for name in ("python.exe", "python3.dll", "python312.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+    for name in (
+        "python.exe",
+        "python3.dll",
+        "python312.dll",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+    ):
         src = base_python_prefix / name
         if src.is_file():
             shutil.copy2(src, target_py_dir / name)
@@ -909,7 +1086,11 @@ def assemble_embeddable_python(target_py_dir: Path, base_python_prefix: Path, si
             if not item.is_file():
                 continue
             low = item.name.lower()
-            if low in EXCLUDED_PYTHON_DLLS or low.endswith(".pdb") or low.endswith(".cat"):
+            if (
+                low in EXCLUDED_PYTHON_DLLS
+                or low.endswith(".pdb")
+                or low.endswith(".cat")
+            ):
                 continue
             if low.endswith((".pyd", ".dll")):
                 shutil.copy2(item, target_py_dir / item.name)
@@ -917,7 +1098,9 @@ def assemble_embeddable_python(target_py_dir: Path, base_python_prefix: Path, si
     # 3. Compress minimal stdlib into python312.zip (eliminates ~4,300 loose files + Doc/test/tcl/idlelib)
     lib_src = base_python_prefix / "Lib"
     stdlib_zip = target_py_dir / "python312.zip"
-    with zipfile.ZipFile(stdlib_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    with zipfile.ZipFile(
+        stdlib_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf:
         for item in sorted(lib_src.rglob("*")):
             if not item.is_file():
                 continue
@@ -926,7 +1109,10 @@ def assemble_embeddable_python(target_py_dir: Path, base_python_prefix: Path, si
                 continue
             if any(part in ("__pycache__", "test", "tests") for part in rel.parts):
                 continue
-            if item.suffix in (".pyc", ".pyo", ".exe", ".dll", ".pyd", ".chm", ".txt") and rel.parts[0] != "encodings":
+            if (
+                item.suffix in (".pyc", ".pyo", ".exe", ".dll", ".pyd", ".chm", ".txt")
+                and rel.parts[0] != "encodings"
+            ):
                 if item.suffix != ".py":
                     continue
             if item.suffix == ".py":
@@ -960,9 +1146,32 @@ def assemble_embeddable_python(target_py_dir: Path, base_python_prefix: Path, si
                     ignored.add(n)
                 elif low == "lib" and dir_path.name == "_core":
                     ignored.add(n)
-                elif low in ("__pycache__", "tests", "testing", "doc", "docs", "include", "f2py", "distutils", "typing"):
+                elif low in (
+                    "__pycache__",
+                    "tests",
+                    "testing",
+                    "doc",
+                    "docs",
+                    "include",
+                    "f2py",
+                    "distutils",
+                    "typing",
+                ):
                     ignored.add(n)
-                elif low.endswith((".pyc", ".pyo", ".pdb", ".h", ".a", ".lib", ".pyi", ".c", ".cpp", ".pxd")):
+                elif low.endswith(
+                    (
+                        ".pyc",
+                        ".pyo",
+                        ".pdb",
+                        ".h",
+                        ".a",
+                        ".lib",
+                        ".pyi",
+                        ".c",
+                        ".cpp",
+                        ".pxd",
+                    )
+                ):
                     ignored.add(n)
             return ignored
 
@@ -997,7 +1206,11 @@ def stage_tiny_ocr(
     search_dirs: list[Path]
     if tiny_ocr_dir is not None:
         base = Path(tiny_ocr_dir)
-        search_dirs = [base, base.parent] if base.name.lower() == "build" else [base, base / "build"]
+        search_dirs = (
+            [base, base.parent]
+            if base.name.lower() == "build"
+            else [base, base / "build"]
+        )
     else:
         search_dirs = [TINY_OCR_SRC_DIR / "build", TINY_OCR_SRC_DIR]
 
@@ -1029,7 +1242,9 @@ def stage_tiny_ocr(
 LEAN_AVATAR_JPEG_QUALITY = 85
 
 
-def _convert_png_to_jpeg(src_png: Path, dst_jpg: Path, *, quality: int = LEAN_AVATAR_JPEG_QUALITY) -> tuple[int, int]:
+def _convert_png_to_jpeg(
+    src_png: Path, dst_jpg: Path, *, quality: int = LEAN_AVATAR_JPEG_QUALITY
+) -> tuple[int, int]:
     """Converts a staged PNG image to RGB JPEG (compositing alpha over a dark neutral background)."""
     from PIL import Image
 
@@ -1044,7 +1259,14 @@ def _convert_png_to_jpeg(src_png: Path, dst_jpg: Path, *, quality: int = LEAN_AV
             rgb = im.copy()
         else:
             rgb = im.convert("RGB")
-        rgb.save(dst_jpg, format="JPEG", quality=quality, optimize=True, progressive=False, subsampling=2)
+        rgb.save(
+            dst_jpg,
+            format="JPEG",
+            quality=quality,
+            optimize=True,
+            progressive=False,
+            subsampling=2,
+        )
     return before_bytes, dst_jpg.stat().st_size
 
 
@@ -1090,7 +1312,11 @@ def convert_staged_avatars_to_jpg(
         sub_dir = image_root / sub
         if sub_dir.is_dir():
             png_targets.extend(
-                sorted(p for p in sub_dir.rglob("*") if p.is_file() and p.suffix.lower() == ".png")
+                sorted(
+                    p
+                    for p in sub_dir.rglob("*")
+                    if p.is_file() and p.suffix.lower() == ".png"
+                )
             )
 
     before_total = 0
@@ -1100,7 +1326,9 @@ def convert_staged_avatars_to_jpg(
 
         def _convert_one(png_path: Path) -> tuple[int, int]:
             jpg_path = png_path.with_suffix(".jpg")
-            before_b, after_b = _convert_png_to_jpeg(png_path, jpg_path, quality=quality)
+            before_b, after_b = _convert_png_to_jpeg(
+                png_path, jpg_path, quality=quality
+            )
             png_path.unlink()
             return before_b, after_b
 
@@ -1126,7 +1354,8 @@ def convert_staged_avatars_to_jpg(
         if changed:
             tmp_path = idx_path.with_suffix(idx_path.suffix + ".tmp")
             tmp_path.write_text(
-                json.dumps(updated, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                json.dumps(updated, indent=2, ensure_ascii=False, sort_keys=True)
+                + "\n",
                 encoding="utf-8",
                 newline="\n",
             )
@@ -1152,7 +1381,9 @@ def stage_assets(
     lean_jpg_avatars: bool = False,
 ) -> None:
     if ocr_profile not in OCR_PROFILES:
-        raise ValueError(f"Unsupported ocr_profile: {ocr_profile!r} (expected one of {OCR_PROFILES})")
+        raise ValueError(
+            f"Unsupported ocr_profile: {ocr_profile!r} (expected one of {OCR_PROFILES})"
+        )
 
     dist_assets.mkdir(parents=True, exist_ok=True)
 
@@ -1234,7 +1465,9 @@ def stage_agent(repo_agent: Path, dist_agent: Path) -> None:
     shutil.copytree(
         repo_agent,
         dist_agent,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "requirements.txt"),
+        ignore=shutil.ignore_patterns(
+            "__pycache__", "*.pyc", "*.pyo", "requirements.txt"
+        ),
         dirs_exist_ok=True,
     )
     compileall.compile_dir(str(dist_agent), quiet=2, force=False)
@@ -1245,7 +1478,9 @@ def write_docs_and_filelist(dist_root: Path, version: str) -> list[str]:
     if lic_src.is_file():
         shutil.copy2(lic_src, dist_root / "LICENSE.txt")
     else:
-        (dist_root / "LICENSE.txt").write_text("GNU General Public License v3.0\n", encoding="utf-8")
+        (dist_root / "LICENSE.txt").write_text(
+            "GNU General Public License v3.0\n", encoding="utf-8"
+        )
 
     (dist_root / "THIRD_PARTY_NOTICES.md").write_text(
         "# Third-Party Notices\n\n"
@@ -1288,7 +1523,9 @@ def create_zip_archive(dist_root: Path, zip_path: Path) -> Path:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     if zip_path.exists():
         zip_path.unlink()
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    with zipfile.ZipFile(
+        zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf:
         for f in sorted(dist_root.rglob("*")):
             if f.is_file():
                 rel = f.relative_to(dist_root).as_posix()
@@ -1301,7 +1538,9 @@ def create_resource_zip_archive(dist_root: Path, zip_path: Path) -> Path:
     if zip_path.exists():
         zip_path.unlink()
     assets_dir = dist_root / "assets"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    with zipfile.ZipFile(
+        zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf:
         for f in sorted(assets_dir.rglob("*")):
             if f.is_file():
                 rel = f.relative_to(dist_root).as_posix()
@@ -1309,7 +1548,9 @@ def create_resource_zip_archive(dist_root: Path, zip_path: Path) -> Path:
     return zip_path
 
 
-def prepare_build_context(args: argparse.Namespace) -> tuple[str, str, ReleaseBaseline | None, Path | None]:
+def prepare_build_context(
+    args: argparse.Namespace,
+) -> tuple[str, str, ReleaseBaseline | None, Path | None]:
     """Validates build mode/version/baseline/git invariants before running any compilation.
 
     Returns (mode, effective_version, baseline_manifest_or_None, baseline_path_or_None).
@@ -1321,7 +1562,9 @@ def prepare_build_context(args: argparse.Namespace) -> tuple[str, str, ReleaseBa
     allow_dirty = bool(getattr(args, "allow_dirty", False))
 
     if baseline_manifest_arg and baseline_zip_arg:
-        raise ValueError("Specify at most one of --baseline-manifest or --baseline-zip.")
+        raise ValueError(
+            "Specify at most one of --baseline-manifest or --baseline-zip."
+        )
 
     if mode == "smoke":
         version = (raw_version or "").strip() or DEFAULT_SMOKE_VERSION
@@ -1344,7 +1587,11 @@ def prepare_build_context(args: argparse.Namespace) -> tuple[str, str, ReleaseBa
         baseline_path = Path(baseline_zip_arg).resolve()
         baseline = load_release_baseline_from_zip(baseline_path)
     else:
-        baseline_path = Path(baseline_manifest_arg).resolve() if baseline_manifest_arg else DEFAULT_BASELINE_MANIFEST
+        baseline_path = (
+            Path(baseline_manifest_arg).resolve()
+            if baseline_manifest_arg
+            else DEFAULT_BASELINE_MANIFEST
+        )
         baseline = load_release_baseline(baseline_path)
 
     if compare_versions(version, baseline.software_version) <= 0:
@@ -1384,38 +1631,57 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     env = dotnet_env()
     dist_root = Path(args.output).resolve()
-    if mode == "release" and (dist_root.parent == REPO_ROOT / "dist" / "smoke"
-                              or dist_root.exists() or (dist_root.parent / "SHA256SUMS.txt").exists()
-                              or any(dist_root.parent.glob("*.zip"))):
-        raise ValueError("Release requires an explicit --output in a fresh version directory")
+    if mode == "release" and (
+        dist_root.parent == REPO_ROOT / "dist" / "smoke"
+        or dist_root.exists()
+        or (dist_root.parent / "SHA256SUMS.txt").exists()
+        or any(dist_root.parent.glob("*.zip"))
+    ):
+        raise ValueError(
+            "Release requires an explicit --output in a fresh version directory"
+        )
     if dist_root.exists():
         shutil.rmtree(dist_root)
     dist_root.mkdir(parents=True, exist_ok=True)
 
     # 1. Publish Haa.Wpf self-contained win-x64 compressed single-file (keeps native DLLs beside HAA.exe for fast startup)
-    run_cmd([
-        str(DOTNET_EXE), "publish",
-        str(REPO_ROOT / "src" / "Haa.Wpf" / "Haa.Wpf.csproj"),
-        "-c", "Release",
-        "-r", "win-x64",
-        "--self-contained", "true",
-        "-p:PublishSingleFile=true",
-        "-p:EnableCompressionInSingleFile=true",
-        "-p:IncludeNativeLibrariesForSelfExtract=false",
-        "-p:PublishReadyToRun=false",
-        "-p:DebugType=none",
-        "-p:DebugSymbols=false",
-        f"-p:Version={version}",
-        "--source", str(NUGET_CACHE),
-        "-o", str(dist_root),
-    ], env=env)
+    run_cmd(
+        [
+            str(DOTNET_EXE),
+            "publish",
+            str(REPO_ROOT / "src" / "Haa.Wpf" / "Haa.Wpf.csproj"),
+            "-c",
+            "Release",
+            "-r",
+            "win-x64",
+            "--self-contained",
+            "true",
+            "-p:PublishSingleFile=true",
+            "-p:EnableCompressionInSingleFile=true",
+            "-p:IncludeNativeLibrariesForSelfExtract=false",
+            "-p:PublishReadyToRun=false",
+            "-p:DebugType=none",
+            "-p:DebugSymbols=false",
+            f"-p:Version={version}",
+            "--source",
+            str(NUGET_CACHE),
+            "-o",
+            str(dist_root),
+        ],
+        env=env,
+    )
 
     # Strip unneeded diagnostic binaries & PDBs from .NET publish output
     for item in list(dist_root.rglob("*")):
         if not item.is_file():
             continue
         low = item.name.lower()
-        if low in STRIPPED_DOTNET_FILES or low.endswith(".pdb") or "diasymreader" in low or "mscordaccore" in low:
+        if (
+            low in STRIPPED_DOTNET_FILES
+            or low.endswith(".pdb")
+            or "diasymreader" in low
+            or "mscordaccore" in low
+        ):
             item.unlink(missing_ok=True)
 
     # 2. Publish single-file HAA.Updater.exe (NativeAOT when available, else trimmed compressed single-file)
@@ -1423,36 +1689,54 @@ def cmd_build(args: argparse.Namespace) -> int:
     updater_dir.mkdir(parents=True, exist_ok=True)
     use_aot = bool(args.aot or has_msvc_linker())
     if use_aot:
-        run_cmd([
-            str(DOTNET_EXE), "publish",
-            str(REPO_ROOT / "src" / "Haa.Updater" / "Haa.Updater.csproj"),
-            "-c", "Release",
-            "-r", "win-x64",
-            "--self-contained", "true",
-            "-p:PublishAot=true",
-            "-p:InvariantGlobalization=true",
-            "-p:DebugType=none",
-            "-p:DebugSymbols=false",
-            "--source", str(NUGET_CACHE),
-            "-o", str(updater_dir),
-        ], env=env)
+        run_cmd(
+            [
+                str(DOTNET_EXE),
+                "publish",
+                str(REPO_ROOT / "src" / "Haa.Updater" / "Haa.Updater.csproj"),
+                "-c",
+                "Release",
+                "-r",
+                "win-x64",
+                "--self-contained",
+                "true",
+                "-p:PublishAot=true",
+                "-p:InvariantGlobalization=true",
+                "-p:DebugType=none",
+                "-p:DebugSymbols=false",
+                "--source",
+                str(NUGET_CACHE),
+                "-o",
+                str(updater_dir),
+            ],
+            env=env,
+        )
     else:
-        run_cmd([
-            str(DOTNET_EXE), "publish",
-            str(REPO_ROOT / "src" / "Haa.Updater" / "Haa.Updater.csproj"),
-            "-c", "Release",
-            "-r", "win-x64",
-            "--self-contained", "true",
-            "-p:PublishSingleFile=true",
-            "-p:PublishTrimmed=true",
-            "-p:IncludeNativeLibrariesForSelfExtract=true",
-            "-p:EnableCompressionInSingleFile=true",
-            "-p:InvariantGlobalization=true",
-            "-p:DebugType=none",
-            "-p:DebugSymbols=false",
-            "--source", str(NUGET_CACHE),
-            "-o", str(updater_dir),
-        ], env=env)
+        run_cmd(
+            [
+                str(DOTNET_EXE),
+                "publish",
+                str(REPO_ROOT / "src" / "Haa.Updater" / "Haa.Updater.csproj"),
+                "-c",
+                "Release",
+                "-r",
+                "win-x64",
+                "--self-contained",
+                "true",
+                "-p:PublishSingleFile=true",
+                "-p:PublishTrimmed=true",
+                "-p:IncludeNativeLibrariesForSelfExtract=true",
+                "-p:EnableCompressionInSingleFile=true",
+                "-p:InvariantGlobalization=true",
+                "-p:DebugType=none",
+                "-p:DebugSymbols=false",
+                "--source",
+                str(NUGET_CACHE),
+                "-o",
+                str(updater_dir),
+            ],
+            env=env,
+        )
 
     # Keep strictly HAA.Updater.exe inside updater/ (strip stray pdbs if any)
     for item in list(updater_dir.iterdir()):
@@ -1462,7 +1746,9 @@ def cmd_build(args: argparse.Namespace) -> int:
     # 3. Copy single shared set of MaaFramework native DLLs into dist/HAA root
     maa_bin = VENV_SITE / "maa" / "bin"
     copied_dlls = copy_shared_maa_dlls(maa_bin, dist_root)
-    print(f"[INFO] Copied {len(copied_dlls)} shared MaaFramework native DLLs to {dist_root}")
+    print(
+        f"[INFO] Copied {len(copied_dlls)} shared MaaFramework native DLLs to {dist_root}"
+    )
 
     # 4. Copy MaaAgentBinary (ADB touch helpers; omit unused 12.3 MB minicap since Default screencap disables it)
     agent_bin_src = VENV_SITE / "MaaAgentBinary"
@@ -1481,7 +1767,9 @@ def cmd_build(args: argparse.Namespace) -> int:
         ocr_profile=getattr(args, "ocr_profile", "legacy"),
         v6_ocr_dir=Path(args.v6_ocr_dir) if getattr(args, "v6_ocr_dir", None) else None,
         include_tiny_ocr=bool(getattr(args, "include_tiny_ocr", False)),
-        tiny_ocr_dir=Path(args.tiny_ocr_dir) if getattr(args, "tiny_ocr_dir", None) else None,
+        tiny_ocr_dir=Path(args.tiny_ocr_dir)
+        if getattr(args, "tiny_ocr_dir", None)
+        else None,
         lean_jpg_avatars=bool(getattr(args, "lean_jpg_avatars", False)),
     )
     state_arg = getattr(args, "resource_state_file", None)
@@ -1496,7 +1784,11 @@ def cmd_build(args: argparse.Namespace) -> int:
             require_baseline=True,
         )
     else:
-        state_path = Path(state_arg).resolve() if state_arg else (dist_root.parent / RESOURCE_STATE_FILENAME)
+        state_path = (
+            Path(state_arg).resolve()
+            if state_arg
+            else (dist_root.parent / RESOURCE_STATE_FILENAME)
+        )
         write_smoke_state = state_path != DEFAULT_BASELINE_MANIFEST.resolve()
         if baseline_path is not None and state_path == baseline_path.resolve():
             write_smoke_state = False
@@ -1524,21 +1816,27 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     total_bytes = sum(p.stat().st_size for p in dist_root.rglob("*") if p.is_file())
     done_tag = "[SMOKE DONE]" if mode == "smoke" else "[RELEASE DONE]"
-    print(f"{done_tag} Unpacked bundle: {len(managed) + 1} files, {total_bytes / (1024 * 1024):.2f} MB -> {dist_root}")
+    print(
+        f"{done_tag} Unpacked bundle: {len(managed) + 1} files, {total_bytes / (1024 * 1024):.2f} MB -> {dist_root}"
+    )
 
     if not args.no_zip:
         zip_path = dist_root.parent / f"HAA-{version}-win-x64.zip"
         create_zip_archive(dist_root, zip_path)
         zip_mb = zip_path.stat().st_size / (1024 * 1024)
         sha256 = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-        print(f"{done_tag} ZIP archive: {zip_mb:.2f} MB -> {zip_path} (sha256={sha256[:16]}...)")
+        print(
+            f"{done_tag} ZIP archive: {zip_mb:.2f} MB -> {zip_path} (sha256={sha256[:16]}...)"
+        )
 
         res_ver = res_decision.version
         res_zip_path = dist_root.parent / f"HAA-resource-{res_ver}.zip"
         create_resource_zip_archive(dist_root, res_zip_path)
         res_mb = res_zip_path.stat().st_size / (1024 * 1024)
         res_sha = hashlib.sha256(res_zip_path.read_bytes()).hexdigest()
-        print(f"{done_tag} Resource ZIP: {res_mb:.2f} MB -> {res_zip_path} (sha256={res_sha[:16]}...)")
+        print(
+            f"{done_tag} Resource ZIP: {res_mb:.2f} MB -> {res_zip_path} (sha256={res_sha[:16]}...)"
+        )
 
         sums_path = dist_root.parent / "SHA256SUMS.txt"
         sums_path.write_text(
@@ -1559,11 +1857,17 @@ def cmd_record_baseline(args: argparse.Namespace) -> int:
             raise FileNotFoundError(f"Staged assets directory not found: {dist_assets}")
         iface_path = dist_assets / "interface.json"
         if not iface_path.is_file():
-            raise FileNotFoundError(f"Missing interface.json in staged assets directory: {iface_path}")
+            raise FileNotFoundError(
+                f"Missing interface.json in staged assets directory: {iface_path}"
+            )
         iface_data = json.loads(iface_path.read_text(encoding="utf-8"))
         if not isinstance(iface_data, dict):
-            raise ValueError(f"Invalid interface.json (not a JSON object): {iface_path}")
-        res_ver = (args.resource_version or "").strip() or str(iface_data.get("version") or "").strip()
+            raise ValueError(
+                f"Invalid interface.json (not a JSON object): {iface_path}"
+            )
+        res_ver = (args.resource_version or "").strip() or str(
+            iface_data.get("version") or ""
+        ).strip()
         if not res_ver or not _SEMVER_RE.match(res_ver):
             raise ValueError(f"Invalid or missing resource version: {res_ver!r}")
 
@@ -1582,7 +1886,11 @@ def cmd_record_baseline(args: argparse.Namespace) -> int:
             file_count=len(entries),
             git_commit=git_commit,
         )
-        out_path = Path(args.baseline_manifest).resolve() if args.baseline_manifest else DEFAULT_BASELINE_MANIFEST
+        out_path = (
+            Path(args.baseline_manifest).resolve()
+            if args.baseline_manifest
+            else DEFAULT_BASELINE_MANIFEST
+        )
         write_release_baseline(out_path, baseline)
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
         print(f"[FAIL] {exc}", file=sys.stderr)
@@ -1612,24 +1920,50 @@ def cmd_build_catalog_index(args: argparse.Namespace) -> int:
 def cmd_test_all(args: argparse.Namespace) -> int:
     cmd_test_core(args)
     cmd_test_wpf(args)
-    run_cmd([str(DOTNET_EXE), "build", str(REPO_ROOT / "src/Haa.Updater/Haa.Updater.csproj"),
-             "-c", "Release", "--source", str(NUGET_CACHE)], env=dotnet_env())
+    run_cmd(
+        [
+            str(DOTNET_EXE),
+            "build",
+            str(REPO_ROOT / "src/Haa.Updater/Haa.Updater.csproj"),
+            "-c",
+            "Release",
+            "--source",
+            str(NUGET_CACHE),
+        ],
+        env=dotnet_env(),
+    )
     # MaaFramework registers process-wide actions. Keep files isolated, as in Windows CI.
     agent_dir = REPO_ROOT / "tests" / "agent"
     cases = sorted(agent_dir.glob("test_*.py"))
     if not cases:
         raise RuntimeError("No Agent tests found")
     for case in cases:
-        run_cmd([str(VENV_PYTHON), "-m", "pytest", "-q", str(case)],
-                env={**os.environ, "PYTHONPATH": str(agent_dir)})
-    run_cmd([str(VENV_PYTHON), "-m", "unittest", "discover", "-s", str(REPO_ROOT / "tests" / "Haa.Updater.Tests"), "-q"])
+        run_cmd(
+            [str(VENV_PYTHON), "-m", "pytest", "-q", str(case)],
+            env={**os.environ, "PYTHONPATH": str(agent_dir)},
+        )
+    run_cmd(
+        [
+            str(VENV_PYTHON),
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            str(REPO_ROOT / "tests" / "Haa.Updater.Tests"),
+            "-q",
+        ]
+    )
     tools_tests_dir = REPO_ROOT / "tests" / "tools"
     tool_cases = sorted(tools_tests_dir.glob("test_*.py"))
     if not tool_cases:
         raise RuntimeError("No Tools tests found")
     tools_dir = str(REPO_ROOT / "tools")
     existing_pythonpath = os.environ.get("PYTHONPATH", "")
-    tools_pythonpath = f"{tools_dir}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else tools_dir
+    tools_pythonpath = (
+        f"{tools_dir}{os.pathsep}{existing_pythonpath}"
+        if existing_pythonpath
+        else tools_dir
+    )
     run_cmd(
         [str(VENV_PYTHON), "-m", "pytest", "-q", str(tools_tests_dir)],
         env={**os.environ, "PYTHONPATH": tools_pythonpath},
@@ -1645,8 +1979,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("test-wpf", help="Build and run Haa.Wpf.Tests")
     sub.add_parser("test-all", help="Run all C# and Python test suites")
 
-    p_idx = sub.add_parser("build-catalog-index", help="Generate deterministic assets/index/catalog_icons.json")
-    p_idx.add_argument("--assets", default=str(REPO_ROOT / "assets"), help="Path to assets directory")
+    p_idx = sub.add_parser(
+        "build-catalog-index",
+        help="Generate deterministic assets/index/catalog_icons.json",
+    )
+    p_idx.add_argument(
+        "--assets", default=str(REPO_ROOT / "assets"), help="Path to assets directory"
+    )
 
     p_build = sub.add_parser("build", help="Build lean portable HAA distribution")
     p_build.add_argument(
@@ -1655,11 +1994,27 @@ def main(argv: list[str] | None = None) -> int:
         default="smoke",
         help="Build mode: 'smoke' (local dev/test, never mutates tracked baseline) or 'release' (strict candidate build)",
     )
-    p_build.add_argument("--version", default=None, help="Package version string (required and > baseline in --mode release)")
-    p_build.add_argument("--output", default=str(REPO_ROOT / "dist" / "smoke" / "HAA"), help="Output bundle directory (use a fresh directory for releases)")
-    p_build.add_argument("--no-zip", action="store_true", help="Skip creating ZIP archive")
-    p_build.add_argument("--aot", action="store_true", help="Force NativeAOT for HAA.Updater")
-    p_build.add_argument("--resource-state-file", default=None, help="Path to smoke-mode resource content-hash state JSON")
+    p_build.add_argument(
+        "--version",
+        default=None,
+        help="Package version string (required and > baseline in --mode release)",
+    )
+    p_build.add_argument(
+        "--output",
+        default=str(REPO_ROOT / "dist" / "smoke" / "HAA"),
+        help="Output bundle directory (use a fresh directory for releases)",
+    )
+    p_build.add_argument(
+        "--no-zip", action="store_true", help="Skip creating ZIP archive"
+    )
+    p_build.add_argument(
+        "--aot", action="store_true", help="Force NativeAOT for HAA.Updater"
+    )
+    p_build.add_argument(
+        "--resource-state-file",
+        default=None,
+        help="Path to smoke-mode resource content-hash state JSON",
+    )
     p_build.add_argument(
         "--baseline-manifest",
         default=None,
@@ -1706,19 +2061,29 @@ def main(argv: list[str] | None = None) -> int:
         "record-baseline",
         help="Explicitly update tools/release_baseline.json after a release succeeds",
     )
-    p_rec.add_argument("--software-version", required=True, help="Released software version (X.Y.Z)")
+    p_rec.add_argument(
+        "--software-version", required=True, help="Released software version (X.Y.Z)"
+    )
     p_rec.add_argument(
         "--dist-assets",
         default=str(REPO_ROOT / "dist" / "HAA" / "assets"),
         help="Path to staged assets directory from the released build",
     )
-    p_rec.add_argument("--resource-version", default=None, help="Override resource version (defaults to dist interface.json version)")
+    p_rec.add_argument(
+        "--resource-version",
+        default=None,
+        help="Override resource version (defaults to dist interface.json version)",
+    )
     p_rec.add_argument(
         "--baseline-manifest",
         default=None,
         help=f"Target baseline manifest path (default: {DEFAULT_BASELINE_MANIFEST})",
     )
-    p_rec.add_argument("--git-commit", default=None, help="Optional git short commit SHA (defaults to HEAD)")
+    p_rec.add_argument(
+        "--git-commit",
+        default=None,
+        help="Optional git short commit SHA (defaults to HEAD)",
+    )
 
     args = parser.parse_args(argv)
     if args.command == "test-core":

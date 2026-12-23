@@ -1,5 +1,6 @@
 """Unit, security-boundary, UTF-8 path, batching, thread-safety, and numerical-parity tests
 for haa_ocr_tiny.dll + tiny_ocr_ctypes.py."""
+
 from __future__ import annotations
 
 import ctypes as ct
@@ -77,7 +78,9 @@ def _find_cjk_font(preferred: str) -> str | None:
     return None
 
 
-def _load_font(font_name: str, size: int, *, require_cjk: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+def _load_font(
+    font_name: str, size: int, *, require_cjk: bool = False
+) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     fonts_dir = Path("C:/Windows/Fonts")
     if require_cjk:
         cjk_path = _find_cjk_font(font_name)
@@ -99,7 +102,9 @@ def _load_font(font_name: str, size: int, *, require_cjk: bool = False) -> Image
     return ImageFont.load_default()
 
 
-def _render_bgr(text: str, font_name: str = "arialbd.ttf", size: int = 28) -> np.ndarray:
+def _render_bgr(
+    text: str, font_name: str = "arialbd.ttf", size: int = 28
+) -> np.ndarray:
     needs_cjk = any(ord(ch) > 127 for ch in text)
     font = _load_font(font_name, size, require_cjk=needs_cjk)
     if text:
@@ -122,7 +127,9 @@ def test_artifacts_size_keys_and_width_bounds():
     assert tiny.DEFAULT_KEYS.resolve() == KEYS_PATH.resolve()
     assert "haa-experiments" not in str(tiny.DEFAULT_KEYS).lower()
     assert DLL_PATH.stat().st_size <= 80 * 1024  # <= 80 KiB
-    assert 2.0 * 1024 * 1024 <= FP16_PATH.stat().st_size <= 2.3 * 1024 * 1024  # ~2.11 MiB
+    assert (
+        2.0 * 1024 * 1024 <= FP16_PATH.stat().st_size <= 2.3 * 1024 * 1024
+    )  # ~2.11 MiB
 
     lib = ct.CDLL(str(DLL_PATH))
     lib.tiny_cpu_supported.restype = ct.c_int
@@ -154,7 +161,9 @@ def test_chinese_utf8_path_loading_and_inference():
         shutil.copy2(KEYS_PATH, k_copy)
 
         with tiny.TinyOcrEngine(DLL_PATH, w_copy, k_copy, max_w=96) as eng:
-            text, conf = eng.recognize_bgr(_render_bgr("10854"), width=96, digit_only=True)
+            text, conf = eng.recognize_bgr(
+                _render_bgr("10854"), width=96, digit_only=True
+            )
             assert text == "10854"
             assert conf > 0.90
             batch_res = eng.recognize_batch_bgr(
@@ -193,8 +202,16 @@ def test_raw_api_canary_guards_and_error_codes():
     lib.tiny_scratch_floats.argtypes = [ct.c_int]
     lib.tiny_scratch_floats.restype = ct.c_int
     lib.tiny_recognize_raw.argtypes = [
-        ct.c_void_p, ct.c_int, ct.c_void_p, ct.c_int, ct.c_int,
-        ct.c_void_p, ct.c_int, ct.c_int, ct.c_void_p, ct.c_void_p,
+        ct.c_void_p,
+        ct.c_int,
+        ct.c_void_p,
+        ct.c_int,
+        ct.c_int,
+        ct.c_void_p,
+        ct.c_int,
+        ct.c_int,
+        ct.c_void_p,
+        ct.c_void_p,
     ]
     lib.tiny_recognize_raw.restype = ct.c_int
     lib.tiny_create.argtypes = [ct.c_char_p, ct.c_int, ct.POINTER(ct.c_int)]
@@ -216,26 +233,67 @@ def test_raw_api_canary_guards_and_error_codes():
         conf = np.zeros(width // 8, dtype=np.float32)
 
         rc = lib.tiny_recognize_raw(
-            x.ctypes.data, width, payload.ctypes.data, 1, w_count,
-            scratch.ctypes.data, scratch.size, 0, ids.ctypes.data, conf.ctypes.data,
+            x.ctypes.data,
+            width,
+            payload.ctypes.data,
+            1,
+            w_count,
+            scratch.ctypes.data,
+            scratch.size,
+            0,
+            ids.ctypes.data,
+            conf.ctypes.data,
         )
         assert rc == 0
         assert (arena[:16] == 12345.0).all() and (arena[-16:] == 12345.0).all()
         assert np.isfinite(conf).all() and conf.min() >= 0.0 and conf.max() <= 1.0001
 
     # Invalid arguments must return -1 cleanly
-    assert lib.tiny_recognize_raw(
-        x.ctypes.data, 100, payload.ctypes.data, 1, w_count,
-        scratch.ctypes.data, scratch.size, 0, ids.ctypes.data, conf.ctypes.data,
-    ) == -1
-    assert lib.tiny_recognize_raw(
-        x.ctypes.data, 4112, payload.ctypes.data, 1, w_count,
-        scratch.ctypes.data, scratch.size, 0, ids.ctypes.data, conf.ctypes.data,
-    ) == -1
-    assert lib.tiny_recognize_raw(
-        x.ctypes.data, 96, payload.ctypes.data, 1, w_count - 1,
-        scratch.ctypes.data, scratch.size, 0, ids.ctypes.data, conf.ctypes.data,
-    ) == -1
+    assert (
+        lib.tiny_recognize_raw(
+            x.ctypes.data,
+            100,
+            payload.ctypes.data,
+            1,
+            w_count,
+            scratch.ctypes.data,
+            scratch.size,
+            0,
+            ids.ctypes.data,
+            conf.ctypes.data,
+        )
+        == -1
+    )
+    assert (
+        lib.tiny_recognize_raw(
+            x.ctypes.data,
+            4112,
+            payload.ctypes.data,
+            1,
+            w_count,
+            scratch.ctypes.data,
+            scratch.size,
+            0,
+            ids.ctypes.data,
+            conf.ctypes.data,
+        )
+        == -1
+    )
+    assert (
+        lib.tiny_recognize_raw(
+            x.ctypes.data,
+            96,
+            payload.ctypes.data,
+            1,
+            w_count - 1,
+            scratch.ctypes.data,
+            scratch.size,
+            0,
+            ids.ctypes.data,
+            conf.ctypes.data,
+        )
+        == -1
+    )
 
     err = ct.c_int(0)
     assert lib.tiny_create(str(FP16_PATH).encode("utf-8"), 4112, ct.byref(err)) is None
@@ -256,7 +314,9 @@ def test_recognize_bgr_strided_view_and_dynamic_widths():
 
             t_bgr, c_bgr = eng.recognize_bgr(roi_view, width=96, digit_only=True)
             t_old, c_old = eng.recognize(crop, width=96, digit_only=True)
-            t_ten, c_ten = eng.recognize_tensor(tiny.preprocess_bgr(crop, width=96), digit_only=True)
+            t_ten, c_ten = eng.recognize_tensor(
+                tiny.preprocess_bgr(crop, width=96), digit_only=True
+            )
             assert t_bgr == t_old == t_ten == num
             assert c_bgr > 0.90
             assert abs(c_bgr - c_old) < 1e-6
@@ -264,15 +324,21 @@ def test_recognize_bgr_strided_view_and_dynamic_widths():
 
         # Auto-grow scratch when width > initial max_w (96 -> 256)
         if _find_cjk_font("msyhbd.ttc") is not None:
-            text_zh, conf_zh = eng.recognize_bgr(_render_bgr("助战选择", "msyhbd.ttc"), width=256)
+            text_zh, conf_zh = eng.recognize_bgr(
+                _render_bgr("助战选择", "msyhbd.ttc"), width=256
+            )
             assert text_zh == "助战选择"
             assert conf_zh > 0.90
         else:
-            text_wide, conf_wide = eng.recognize_bgr(_render_bgr("NO MEMBER", "arialbd.ttf"), width=256)
+            text_wide, conf_wide = eng.recognize_bgr(
+                _render_bgr("NO MEMBER", "arialbd.ttf"), width=256
+            )
             assert text_wide == "NO MEMBER"
             assert conf_wide > 0.90
 
-        text_en, conf_en = eng.recognize_bgr(_render_bgr("NO MEMBER", "arialbd.ttf"), width=160)
+        text_en, conf_en = eng.recognize_bgr(
+            _render_bgr("NO MEMBER", "arialbd.ttf"), width=160
+        )
         assert text_en == "NO MEMBER"
         assert conf_en > 0.90
 
@@ -293,7 +359,11 @@ def test_recognize_batch_bgr_parity_mixed_rejection_and_chunking():
             assert abs(cs - cb) < 1e-6
 
         # Mixed valid digits + non-digits with digit_only=True (per-box rejection, no contamination)
-        non_digit_cjk = ("确定", "msyhbd.ttc", "") if _find_cjk_font("msyhbd.ttc") is not None else ("RANK", "arialbd.ttf", "")
+        non_digit_cjk = (
+            ("确定", "msyhbd.ttc", "")
+            if _find_cjk_font("msyhbd.ttc") is not None
+            else ("RANK", "arialbd.ttf", "")
+        )
         mixed_specs = [
             ("10854", "arialbd.ttf", "10854"),
             ("ATK", "arialbd.ttf", ""),
@@ -313,10 +383,28 @@ def test_recognize_batch_bgr_parity_mixed_rejection_and_chunking():
 
         # Batch > MAX_BATCH (18 boxes) auto-chunks transparently across MAX_BATCH=16 boundary
         eighteen_nums = [
-            "10854", "8750", "10000", "9999", "12001", "7854", "7105", "10500", "12568",
-            "8892", "9627", "15841", "6210", "8123", "7023", "11111", "12480", "8704",
+            "10854",
+            "8750",
+            "10000",
+            "9999",
+            "12001",
+            "7854",
+            "7105",
+            "10500",
+            "12568",
+            "8892",
+            "9627",
+            "15841",
+            "6210",
+            "8123",
+            "7023",
+            "11111",
+            "12480",
+            "8704",
         ]
-        eighteen_res = eng.recognize_batch_bgr([_render_bgr(n) for n in eighteen_nums], width=96, digit_only=True)
+        eighteen_res = eng.recognize_batch_bgr(
+            [_render_bgr(n) for n in eighteen_nums], width=96, digit_only=True
+        )
         assert [t for t, _ in eighteen_res] == eighteen_nums
         assert all(c > 0.90 for _, c in eighteen_res)
 
@@ -328,13 +416,13 @@ def test_recognize_batch_bgr_ex_heterogeneous_widths_digit_mask_and_bounds():
     wide_fnt = "msyhbd.ttc" if has_cjk else "arialbd.ttf"
     specs = [
         ("12568", "arialbd.ttf", 80, True, "12568"),
-        ("ATK", "arialbd.ttf", 64, True, ""),       # rejected by digit_mask bit 1
+        ("ATK", "arialbd.ttf", 64, True, ""),  # rejected by digit_mask bit 1
         ("85/85", "arialbd.ttf", 80, False, "85/85"),
         ("11111", "arialbd.ttf", 80, True, "11111"),
-        ("ATK", "arialbd.ttf", 64, False, "ATK"),   # allowed when digit_mask bit 4 == 0
+        ("ATK", "arialbd.ttf", 64, False, "ATK"),  # allowed when digit_mask bit 4 == 0
         ("NO MEMBER", "arialbd.ttf", 160, False, "NO MEMBER"),
         (wide_txt, wide_fnt, 256, False, wide_txt),
-        ("Lv.80", "arialbd.ttf", 96, True, ""),     # rejected by digit_mask bit 7
+        ("Lv.80", "arialbd.ttf", 96, True, ""),  # rejected by digit_mask bit 7
         ("10000", "arialbd.ttf", 80, True, "10000"),
         ("72/72", "arialbd.ttf", 80, False, "72/72"),
     ]
@@ -344,10 +432,15 @@ def test_recognize_batch_bgr_ex_heterogeneous_widths_digit_mask_and_bounds():
 
     with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, max_w=96) as eng:
         assert eng._has_batch_ex is True
-        singles = [eng.recognize_bgr(c, width=w, digit_only=d) for c, w, d in zip(crops, widths, dflags, strict=False)]
+        singles = [
+            eng.recognize_bgr(c, width=w, digit_only=d)
+            for c, w, d in zip(crops, widths, dflags, strict=False)
+        ]
         batched = eng.recognize_batch_bgr(crops, width=widths, digit_only=dflags)
         assert len(batched) == len(specs)
-        for (ts, cs), (tb, cb), (_, _, _, _, exp) in zip(singles, batched, specs, strict=False):
+        for (ts, cs), (tb, cb), (_, _, _, _, exp) in zip(
+            singles, batched, specs, strict=False
+        ):
             assert ts == tb == exp
             assert abs(cs - cb) < 1e-6
 
@@ -359,19 +452,39 @@ def test_recognize_batch_bgr_ex_heterogeneous_widths_digit_mask_and_bounds():
         with pytest.raises(ValueError):
             eng.recognize_batch_bgr(crops[:3], width=[80, 80], digit_only=True)
         with pytest.raises(ValueError):
-            eng.recognize_batch_bgr(crops[:3], width=[80, 80, 80], digit_only=[True, False])
+            eng.recognize_batch_bgr(
+                crops[:3], width=[80, 80, 80], digit_only=[True, False]
+            )
         with pytest.raises(ValueError):
             eng.recognize_batch_bgr(crops[:2], width=[80, 100], digit_only=True)
 
         # Direct C-API boundary checks for tiny_run_batch_bgr_ex
         rc_null = eng._lib.tiny_run_batch_bgr_ex(
-            eng._handle, 1, None, eng._batch_hs, eng._batch_ws, eng._batch_strides,
-            eng._batch_out_ws, ct.c_uint32(0), eng._ids.ctypes.data, eng._conf.ctypes.data, eng._batch_rc,
+            eng._handle,
+            1,
+            None,
+            eng._batch_hs,
+            eng._batch_ws,
+            eng._batch_strides,
+            eng._batch_out_ws,
+            ct.c_uint32(0),
+            eng._ids.ctypes.data,
+            eng._conf.ctypes.data,
+            eng._batch_rc,
         )
         assert rc_null == tiny.RC_INVALID_ARG
         rc_bad_b = eng._lib.tiny_run_batch_bgr_ex(
-            eng._handle, tiny.MAX_BATCH + 1, eng._batch_ptrs, eng._batch_hs, eng._batch_ws, eng._batch_strides,
-            eng._batch_out_ws, ct.c_uint32(0), eng._ids.ctypes.data, eng._conf.ctypes.data, eng._batch_rc,
+            eng._handle,
+            tiny.MAX_BATCH + 1,
+            eng._batch_ptrs,
+            eng._batch_hs,
+            eng._batch_ws,
+            eng._batch_strides,
+            eng._batch_out_ws,
+            ct.c_uint32(0),
+            eng._ids.ctypes.data,
+            eng._conf.ctypes.data,
+            eng._batch_rc,
         )
         assert rc_bad_b == tiny.RC_INVALID_ARG
 
@@ -395,10 +508,17 @@ def test_digit_only_rejects_non_digits_without_shrinking_softmax():
         if _find_cjk_font("msyhbd.ttc") is not None:
             bad_cases.append(("确定", "msyhbd.ttc"))
         for bad, font in bad_cases:
-            t_rej, c_rej = eng.recognize_bgr(_render_bgr(bad, font), width=160, digit_only=True)
-            assert (t_rej, c_rej) == ("", 0.0), f"Expected rejection for {bad!r}, got {(t_rej, c_rej)}"
+            t_rej, c_rej = eng.recognize_bgr(
+                _render_bgr(bad, font), width=160, digit_only=True
+            )
+            assert (t_rej, c_rej) == ("", 0.0), (
+                f"Expected rejection for {bad!r}, got {(t_rej, c_rej)}"
+            )
 
-        assert eng.recognize_bgr(_render_bgr(""), width=96, digit_only=True) == ("", 0.0)
+        assert eng.recognize_bgr(_render_bgr(""), width=96, digit_only=True) == (
+            "",
+            0.0,
+        )
 
 
 def test_thread_safety_concurrent_calls():
@@ -411,6 +531,7 @@ def test_thread_safety_concurrent_calls():
     barrier = threading.Barrier(4)
 
     with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, max_w=96) as eng:
+
         def worker(tid: int) -> None:
             barrier.wait()
             for step in range(8):
@@ -421,7 +542,9 @@ def test_thread_safety_concurrent_calls():
                     t, c = eng.recognize_bgr(crop_wide, width=256, digit_only=False)
                     assert t == wide_label and c > 0.90
                 else:
-                    t, c = eng.recognize_bgr(crops_num[step % 3], width=96, digit_only=True)
+                    t, c = eng.recognize_bgr(
+                        crops_num[step % 3], width=96, digit_only=True
+                    )
                     assert t == ["10854", "9999", "12480"][step % 3] and c > 0.90
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -453,7 +576,11 @@ def test_singleton_lifecycle_and_bad_weight_path():
 
 
 def test_numerical_parity_against_ort_v6_tiny():
-    if PYLIBS_DIR is not None and PYLIBS_DIR.is_dir() and str(PYLIBS_DIR) not in sys.path:
+    if (
+        PYLIBS_DIR is not None
+        and PYLIBS_DIR.is_dir()
+        and str(PYLIBS_DIR) not in sys.path
+    ):
         sys.path.insert(0, str(PYLIBS_DIR))
     if ONNX_PATH is None or not ONNX_PATH.is_file():
         pytest.skip("Set HAA_EXP_V6_TINY_ONNX to run ORT numerical parity test")
@@ -474,13 +601,19 @@ def test_numerical_parity_against_ort_v6_tiny():
         ("NO MEMBER", "arialbd.ttf", 160),
     ]
     if _find_cjk_font("msyhbd.ttc") is not None:
-        cases.extend([
-            ("助战选择", "msyhbd.ttc", 256),
-            ("领取奖励", "msyhbd.ttc", 256),
-        ])
+        cases.extend(
+            [
+                ("助战选择", "msyhbd.ttc", 256),
+                ("领取奖励", "msyhbd.ttc", 256),
+            ]
+        )
 
     with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, max_w=256) as eng_f16:
-        eng_f32 = tiny.TinyOcrEngine(DLL_PATH, FP32_PATH, max_w=256) if FP32_PATH.is_file() else None
+        eng_f32 = (
+            tiny.TinyOcrEngine(DLL_PATH, FP32_PATH, max_w=256)
+            if FP32_PATH.is_file()
+            else None
+        )
         try:
             for label, font, width in cases:
                 bgr = _render_bgr(label, font)
@@ -488,7 +621,11 @@ def test_numerical_parity_against_ort_v6_tiny():
                 raw = sess.run(None, {"x": x})[0][0]
                 ort_ids = raw.argmax(axis=1)
                 ort_probs = raw[np.arange(len(ort_ids)), ort_ids]
-                tok = [i for i, cid in enumerate(ort_ids) if cid and (i == 0 or cid != ort_ids[i - 1])]
+                tok = [
+                    i
+                    for i, cid in enumerate(ort_ids)
+                    if cid and (i == 0 or cid != ort_ids[i - 1])
+                ]
                 ort_txt = "".join(eng_f16.vocab[int(ort_ids[i])] for i in tok)
                 ort_conf = float(np.mean(ort_probs[tok])) if tok else 0.0
 
@@ -568,11 +705,14 @@ def test_portable_candidate_path_resolution_order(monkeypatch):
         try:
             with tiny.TinyOcrEngine(dll, weights, keys, max_w=96) as eng:
                 lib_handle = eng._lib._handle
-                txt, conf = eng.recognize_bgr(_render_bgr("1100"), width=96, digit_only=True)
+                txt, conf = eng.recognize_bgr(
+                    _render_bgr("1100"), width=96, digit_only=True
+                )
                 assert txt == "1100" and conf > 0.90
         finally:
             if lib_handle is not None and sys.platform == "win32":
                 import _ctypes
+
                 _ctypes.FreeLibrary(lib_handle)
 
 
@@ -636,7 +776,9 @@ def test_cpu_unsupported_negative_cache_fast_fails_without_retrying():
                 lib.tiny_cpu_supported = Mock(return_value=1)
 
                 def _fail_rc2(_w, _mw, err_ptr):
-                    ct.cast(err_ptr, ct.POINTER(ct.c_int)).contents.value = tiny.RC_UNSUPPORTED_CPU
+                    ct.cast(
+                        err_ptr, ct.POINTER(ct.c_int)
+                    ).contents.value = tiny.RC_UNSUPPORTED_CPU
                     return None
 
                 lib.tiny_create = Mock(side_effect=_fail_rc2)
@@ -657,7 +799,15 @@ def test_cpu_unsupported_negative_cache_fast_fails_without_retrying():
 
 
 def test_resource_record_rf_roi_fixed_and_tiny_batch_with_fallback():
-    rr_json = ROOT_DIR / "assets" / "resource" / "base" / "pipeline" / "record" / "resource_record.json"
+    rr_json = (
+        ROOT_DIR
+        / "assets"
+        / "resource"
+        / "base"
+        / "pipeline"
+        / "record"
+        / "resource_record.json"
+    )
     cfg = json.loads(rr_json.read_text(encoding="utf-8"))
     assert cfg["ResourceRecord.RF"]["recognition"]["param"]["roi"] == [260, 594, 69, 24]
 
@@ -689,15 +839,29 @@ def test_resource_record_rf_roi_fixed_and_tiny_batch_with_fallback():
 
     t0 = time.perf_counter()
     if tiny.is_available():
-        ok = action.run(ctx, NS(node_name="ResourceRecord.Stone", reco_detail=NS(filtered_results=[])))
+        ok = action.run(
+            ctx,
+            NS(node_name="ResourceRecord.Stone", reco_detail=NS(filtered_results=[])),
+        )
     else:
         fake_eng = NS(
             recognize_batch_bgr=Mock(
-                return_value=[("89", 0.99), ("1,100", 0.99), ("10,841,081", 0.99), ("72/72", 0.99)]
+                return_value=[
+                    ("89", 0.99),
+                    ("1,100", 0.99),
+                    ("10,841,081", 0.99),
+                    ("72/72", 0.99),
+                ]
             )
         )
         with patch.object(tiny, "try_get_engine", return_value=fake_eng):
-            ok = action.run(ctx, NS(node_name="ResourceRecord.Stone", reco_detail=NS(filtered_results=[])))
+            ok = action.run(
+                ctx,
+                NS(
+                    node_name="ResourceRecord.Stone",
+                    reco_detail=NS(filtered_results=[]),
+                ),
+            )
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     assert ok is True
     assert "resources" in saved
@@ -718,7 +882,10 @@ def test_resource_record_rf_roi_fixed_and_tiny_batch_with_fallback():
     )
     ok_fb = mod_fb.ResourceRecord().run(
         ctx,
-        NS(node_name="ResourceRecord.RF", reco_detail=NS(filtered_results=[NS(text="1,100")])),
+        NS(
+            node_name="ResourceRecord.RF",
+            reco_detail=NS(filtered_results=[NS(text="1,100")]),
+        ),
     )
     assert ok_fb is True
     assert saved["resources"]["RF"] == 1100
@@ -728,7 +895,9 @@ def test_formation_read_team_cost_tiny_and_jpg_template_fallback():
     with tempfile.TemporaryDirectory(prefix="haa_form_jpg_") as td:
         img_root = Path(td)
         (img_root / "fight" / "community").mkdir(parents=True, exist_ok=True)
-        (img_root / "fight" / "community" / "community_test.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        (img_root / "fight" / "community" / "community_test.jpg").write_bytes(
+            b"\xff\xd8\xff\xd9"
+        )
 
         mod = load_agent_module(
             "agent/custom/action/formation.py",
@@ -741,20 +910,28 @@ def test_formation_read_team_cost_tiny_and_jpg_template_fallback():
                 IMAGE_DIR=img_root,
                 RESOURCE_DIR=img_root,
             ),
-            act_mgr=NS(normalize_template_path=lambda p: str(p or "").replace("\\", "/")),
+            act_mgr=NS(
+                normalize_template_path=lambda p: str(p or "").replace("\\", "/")
+            ),
             tiny_ocr_ctypes=tiny,
         )
         form = mod.Formation()
         # P2: .png -> .jpg fallback
         assert form._template_path_exists("fight/community/community_test.png") is True
-        assert form._template_path_exists("fight/community/community_missing.png") is False
+        assert (
+            form._template_path_exists("fight/community/community_missing.png") is False
+        )
 
         # Hack-1: TOTAL COST direct read via Tiny DLL (~1.5 ms) with 0 UtilsOCR calls
         canvas = np.full((720, 1280, 3), (35, 42, 58), dtype=np.uint8)
         lbl = _render_bgr("TOTAL COST", size=14)
         val = _render_bgr("24/98", size=24)
-        canvas[500 : 500 + lbl.shape[0], 1130 : 1130 + min(140, lbl.shape[1])] = lbl[:, :140]
-        canvas[532 : 532 + val.shape[0], 1140 : 1140 + min(120, val.shape[1])] = val[:, :120]
+        canvas[500 : 500 + lbl.shape[0], 1130 : 1130 + min(140, lbl.shape[1])] = lbl[
+            :, :140
+        ]
+        canvas[532 : 532 + val.shape[0], 1140 : 1140 + min(120, val.shape[1])] = val[
+            :, :120
+        ]
 
         ctx = Mock()
         ctx.tasker.controller.cached_image = canvas
@@ -838,10 +1015,12 @@ def test_single_thread_vs_multithread_numerical_parity(monkeypatch):
         ("Lv.80", "arialbd.ttf", 96, True),
     ]
     if _find_cjk_font("msyhbd.ttc") is not None:
-        cases.extend([
-            ("助战选择", "msyhbd.ttc", 256, False),
-            ("确定", "msyhbd.ttc", 96, False),
-        ])
+        cases.extend(
+            [
+                ("助战选择", "msyhbd.ttc", 256, False),
+                ("确定", "msyhbd.ttc", 96, False),
+            ]
+        )
 
     crops = [_render_bgr(txt, fnt) for txt, fnt, _, _ in cases]
     widths = [w for _, _, w, _ in cases]
@@ -855,9 +1034,14 @@ def test_single_thread_vs_multithread_numerical_parity(monkeypatch):
         monkeypatch.setenv("HAA_TINY_THREADS", str(n_threads))
         with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, KEYS_PATH, max_w=256) as eng:
             tensor_res = eng.recognize_tensor(tensor0, digit_only=True)
-            singles = [eng.recognize_bgr(c, width=w, digit_only=d) for c, w, d in zip(crops, widths, dflags, strict=False)]
+            singles = [
+                eng.recognize_bgr(c, width=w, digit_only=d)
+                for c, w, d in zip(crops, widths, dflags, strict=False)
+            ]
             batched = eng.recognize_batch_bgr(crops, width=widths, digit_only=dflags)
-            multichunk = eng.recognize_batch_bgr(chunk_crops, width=chunk_widths, digit_only=False)
+            multichunk = eng.recognize_batch_bgr(
+                chunk_crops, width=chunk_widths, digit_only=False
+            )
             raw_steps = []
             for c, w in zip(crops, widths, strict=False):
                 arr, h, ww, st = tiny._prepare_bgr_view(c)
@@ -865,7 +1049,15 @@ def test_single_thread_vs_multithread_numerical_parity(monkeypatch):
                 ids = np.zeros(t, dtype=np.int32)
                 conf = np.zeros(t, dtype=np.float32)
                 rc = eng._lib.tiny_run_bgr(
-                    eng._handle, arr.ctypes.data, h, ww, st, w, 0, ids.ctypes.data, conf.ctypes.data
+                    eng._handle,
+                    arr.ctypes.data,
+                    h,
+                    ww,
+                    st,
+                    w,
+                    0,
+                    ids.ctypes.data,
+                    conf.ctypes.data,
                 )
                 assert rc == tiny.RC_OK
                 raw_steps.append((ids, conf))
@@ -908,7 +1100,9 @@ def test_20x_create_run_destroy_zero_thread_and_handle_leak(monkeypatch):
     _, threads_1t_before = _current_process_handle_and_thread_counts()
     with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, KEYS_PATH, max_w=96) as eng1:
         assert eng1.recognize_bgr(crop1, width=80, digit_only=True)[0] == "10854"
-        assert [t for t, _ in eng1.recognize_batch_bgr(crops3, width=80, digit_only=True)] == ["10854", "9999", "12480"]
+        assert [
+            t for t, _ in eng1.recognize_batch_bgr(crops3, width=80, digit_only=True)
+        ] == ["10854", "9999", "12480"]
         _, threads_1t_during = _current_process_handle_and_thread_counts()
     assert threads_1t_during == threads_1t_before
 
@@ -916,18 +1110,26 @@ def test_20x_create_run_destroy_zero_thread_and_handle_leak(monkeypatch):
     monkeypatch.setenv("HAA_TINY_THREADS", "3")
     with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, KEYS_PATH, max_w=96) as eng_w:
         assert eng_w.recognize_bgr(crop1, width=80, digit_only=True)[0] == "10854"
-        assert [t for t, _ in eng_w.recognize_batch_bgr(crops3, width=80, digit_only=True)] == ["10854", "9999", "12480"]
+        assert [
+            t for t, _ in eng_w.recognize_batch_bgr(crops3, width=80, digit_only=True)
+        ] == ["10854", "9999", "12480"]
 
     handles_before, threads_before = _current_process_handle_and_thread_counts()
     for _ in range(20):
         with tiny.TinyOcrEngine(DLL_PATH, FP16_PATH, KEYS_PATH, max_w=96) as eng:
             t1, c1 = eng.recognize_bgr(crop1, width=80, digit_only=True)
             assert t1 == "10854" and c1 > 0.90
-            bres = eng.recognize_batch_bgr(crops3, width=[80, 80, 80], digit_only=[True, True, True])
+            bres = eng.recognize_batch_bgr(
+                crops3, width=[80, 80, 80], digit_only=[True, True, True]
+            )
             assert [t for t, _ in bres] == ["10854", "9999", "12480"]
             assert all(c > 0.90 for _, c in bres)
     handles_after, threads_after = _current_process_handle_and_thread_counts()
 
     # 20 cycles * 2 workers * 3 handles (thread + 2 events) = 120 handles; any leak would be >= 20
-    assert threads_after <= threads_before, f"Thread leak detected: {threads_before} -> {threads_after}"
-    assert handles_after - handles_before <= 2, f"Handle leak detected: {handles_before} -> {handles_after}"
+    assert threads_after <= threads_before, (
+        f"Thread leak detected: {threads_before} -> {threads_after}"
+    )
+    assert handles_after - handles_before <= 2, (
+        f"Handle leak detected: {handles_before} -> {handles_after}"
+    )

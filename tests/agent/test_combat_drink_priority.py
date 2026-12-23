@@ -14,13 +14,21 @@ def _ocr_box(text, box):
     return NS(text=text, box=box)
 
 
-def _dialog_ocr_results(mini=0, half=7, full=8, stone=89, mini_ap=10, half_ap=36, full_ap=72):
+def _dialog_ocr_results(
+    mini=0, half=7, full=8, stone=89, mini_ap=10, half_ap=36, full_ap=72
+):
     items = [
         _ocr_box("体力不足。是否要使用道具恢复体力？", [420, 165, 440, 34]),
         _ocr_box(f"使用转光石，体力+{full_ap}（剩余{stone}个）", [455, 255, 360, 32]),
-        _ocr_box(f"使用全体力补充液，体力+{full_ap}（剩余{full}个）", [445, 342, 410, 32]),
-        _ocr_box(f"使用半体力补充液，体力+{half_ap}（剩余{half}个）", [445, 428, 410, 32]),
-        _ocr_box(f"使用1个微体力补充液，体力+{mini_ap}（剩余{mini}个）", [440, 514, 430, 32]),
+        _ocr_box(
+            f"使用全体力补充液，体力+{full_ap}（剩余{full}个）", [445, 342, 410, 32]
+        ),
+        _ocr_box(
+            f"使用半体力补充液，体力+{half_ap}（剩余{half}个）", [445, 428, 410, 32]
+        ),
+        _ocr_box(
+            f"使用1个微体力补充液，体力+{mini_ap}（剩余{mini}个）", [440, 514, 430, 32]
+        ),
     ]
     return NS(best_result=items[0], filtered_results=items, all_results=items)
 
@@ -81,19 +89,44 @@ class CombatDrinkTargetApTests(unittest.TestCase):
                 _ocr_box("使用轉光石，體力+72（剩餘50個）", [450, 255, 360, 32]),
                 _ocr_box("使用全體力補充液，體力+72（剩餘3個）", [445, 342, 400, 32]),
                 _ocr_box("使用半體力補充液，體力+36（剩餘4個）", [445, 428, 400, 32]),
-                _ocr_box("使用1個微體力補充液，體力+10（剩餘5個）", [440, 514, 420, 32]),
+                _ocr_box(
+                    "使用1個微體力補充液，體力+10（剩餘5個）", [440, 514, 420, 32]
+                ),
             ],
             "jp": [
-                _ocr_box("転光石を使用してスタミナを+72回復(残り50個)", [450, 255, 400, 32]),
-                _ocr_box("スタミナドリンクを使用してスタミナを+72回復(残り3個)", [445, 342, 420, 32]),
-                _ocr_box("スタミナハーフを使用してスタミナを+36回復(残り4個)", [445, 428, 420, 32]),
-                _ocr_box("スタミナドリンクミニを1個使用してスタミナを+10回復(残り5個)", [440, 514, 440, 32]),
+                _ocr_box(
+                    "転光石を使用してスタミナを+72回復(残り50個)", [450, 255, 400, 32]
+                ),
+                _ocr_box(
+                    "スタミナドリンクを使用してスタミナを+72回復(残り3個)",
+                    [445, 342, 420, 32],
+                ),
+                _ocr_box(
+                    "スタミナハーフを使用してスタミナを+36回復(残り4個)",
+                    [445, 428, 420, 32],
+                ),
+                _ocr_box(
+                    "スタミナドリンクミニを1個使用してスタミナを+10回復(残り5個)",
+                    [440, 514, 440, 32],
+                ),
             ],
             "en": [
-                _ocr_box("Use 1 Transient Stone to recover +72 Stamina (50 left)", [450, 255, 400, 32]),
-                _ocr_box("Use 1 Stamina Drink to recover +72 Stamina (3 left)", [445, 342, 420, 32]),
-                _ocr_box("Use 1 Stamina Major to recover +36 Stamina (4 left)", [445, 428, 420, 32]),
-                _ocr_box("Use 1 Stamina Minor to recover +10 Stamina (5 left)", [440, 514, 420, 32]),
+                _ocr_box(
+                    "Use 1 Transient Stone to recover +72 Stamina (50 left)",
+                    [450, 255, 400, 32],
+                ),
+                _ocr_box(
+                    "Use 1 Stamina Drink to recover +72 Stamina (3 left)",
+                    [445, 342, 420, 32],
+                ),
+                _ocr_box(
+                    "Use 1 Stamina Major to recover +36 Stamina (4 left)",
+                    [445, 428, 420, 32],
+                ),
+                _ocr_box(
+                    "Use 1 Stamina Minor to recover +10 Stamina (5 left)",
+                    [440, 514, 420, 32],
+                ),
             ],
         }
         for lang, rows in samples.items():
@@ -133,7 +166,10 @@ class CombatDrinkTargetApTests(unittest.TestCase):
 
         self.context.run_recognition.side_effect = fake_recognition
         self.context.run_action.side_effect = fake_action
-        argv = NS(node_name="Global.AutoCombat.Drink1", custom_action_param=json.dumps({"target_ap": 110}))
+        argv = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps({"target_ap": 110}),
+        )
 
         # 1st drink: Mini (+10 -> total 10/110)
         self.assertTrue(self.action.run(self.context, argv))
@@ -154,7 +190,9 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         self.context.run_task.reset_mock()
         self.assertFalse(self.action.run(self.context, argv))
         self.assertEqual(self.shared.drink_times["All"], 1)
-        back_param = self.context.run_task.call_args.kwargs["pipeline_override"]["UtilsOCR"]["recognition"]["param"]
+        back_param = self.context.run_task.call_args.kwargs["pipeline_override"][
+            "UtilsOCR"
+        ]["recognition"]["param"]
         self.assertEqual(back_param["expected"], "返回")
 
         # Never clicked Transient Stone row [455, 255, 360, 32]
@@ -172,7 +210,10 @@ class CombatDrinkTargetApTests(unittest.TestCase):
             return NS(best_result=None, filtered_results=[])
 
         self.context.run_recognition.side_effect = fake_recognition
-        argv = NS(node_name="Global.AutoCombat.Drink1", custom_action_param=json.dumps({"target_ap": 100}))
+        argv = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps({"target_ap": 100}),
+        )
 
         self.assertTrue(self.action.run(self.context, argv))
         # Clicked Half row [445, 428, 410, 32], NOT Mini or Stone
@@ -182,23 +223,40 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         self.assertEqual(self.shared.drink_times["Mini"], 0)
         self.assertEqual(self.shared.drink_times["RestoredAP"], 36)
 
-        info_logs = [str(c.args[0]) for c in self.module.logger.info.call_args_list if c.args]
-        self.assertTrue(any("总计可补充 828 体力" in m and "剩余需补充 100 体力" in m for m in info_logs), info_logs)
+        info_logs = [
+            str(c.args[0]) for c in self.module.logger.info.call_args_list if c.args
+        ]
+        self.assertTrue(
+            any(
+                "总计可补充 828 体力" in m and "剩余需补充 100 体力" in m
+                for m in info_logs
+            ),
+            info_logs,
+        )
         self.assertTrue(any("+36" in m and "36/100" in m for m in info_logs), info_logs)
 
     def test_all_potions_exhausted_exits_gracefully_without_clicking_stone(self):
-        self.context.run_recognition.return_value = _dialog_ocr_results(mini=0, half=0, full=0, stone=89)
-        argv = NS(node_name="Global.AutoCombat.Drink1", custom_action_param=json.dumps({"target_ap": 100}))
+        self.context.run_recognition.return_value = _dialog_ocr_results(
+            mini=0, half=0, full=0, stone=89
+        )
+        argv = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps({"target_ap": 100}),
+        )
 
         self.assertFalse(self.action.run(self.context, argv))
         self.context.run_action.assert_not_called()
         self.assertEqual(self.shared.drink_times["Mini"], 0)
         self.assertEqual(self.shared.drink_times["Half"], 0)
         self.assertEqual(self.shared.drink_times["All"], 0)
-        back_param = self.context.run_task.call_args.kwargs["pipeline_override"]["UtilsOCR"]["recognition"]["param"]
+        back_param = self.context.run_task.call_args.kwargs["pipeline_override"][
+            "UtilsOCR"
+        ]["recognition"]["param"]
         self.assertEqual(back_param["expected"], "返回")
 
-    def test_zero_or_invalid_or_legacy_unparseable_params_fallback_to_zero_without_crash(self):
+    def test_zero_or_invalid_or_legacy_unparseable_params_fallback_to_zero_without_crash(
+        self,
+    ):
         for raw in (
             "{}",
             "",
@@ -212,7 +270,10 @@ class CombatDrinkTargetApTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.context.run_action.reset_mock()
                 self.context.run_task.reset_mock()
-                ok = self.action.run(self.context, NS(node_name="Global.AutoCombat.Drink1", custom_action_param=raw))
+                ok = self.action.run(
+                    self.context,
+                    NS(node_name="Global.AutoCombat.Drink1", custom_action_param=raw),
+                )
                 self.assertFalse(ok)
                 self.context.run_action.assert_not_called()
 
@@ -227,10 +288,15 @@ class CombatDrinkTargetApTests(unittest.TestCase):
             NS(best_result=NS(box=Rect(540, 400, 100, 40), text="确定")),
         ]
         self.context.run_task.return_value = NS(status=NS(succeeded=False))
-        self.assertFalse(self.action.run(self.context, NS(
-            node_name="Global.AutoCombat.Drink1",
-            custom_action_param=json.dumps({"target_ap": 100}),
-        )))
+        self.assertFalse(
+            self.action.run(
+                self.context,
+                NS(
+                    node_name="Global.AutoCombat.Drink1",
+                    custom_action_param=json.dumps({"target_ap": 100}),
+                ),
+            )
+        )
         self.assertEqual(self.shared.drink_times["Mini"], 1)
         self.assertEqual(self.shared.drink_times["Half"], 0)
         self.assertEqual(self.context.run_action.call_count, 2)
@@ -238,10 +304,15 @@ class CombatDrinkTargetApTests(unittest.TestCase):
     def test_cancelled_task_does_not_attempt_potion_use(self):
         self.context.tasker.stopping = True
         self.action.drink = Mock(return_value=True)
-        self.assertFalse(self.action.run(self.context, NS(
-            node_name="Global.AutoCombat.Drink1",
-            custom_action_param=json.dumps({"target_ap": 100}),
-        )))
+        self.assertFalse(
+            self.action.run(
+                self.context,
+                NS(
+                    node_name="Global.AutoCombat.Drink1",
+                    custom_action_param=json.dumps({"target_ap": 100}),
+                ),
+            )
+        )
         self.action.drink.assert_not_called()
 
     def test_dp_ranpoil_mode_still_works_for_dungeon(self):
@@ -249,7 +320,10 @@ class CombatDrinkTargetApTests(unittest.TestCase):
             NS(best_result=_ocr_box("DP", [400, 200, 120, 40])),
             NS(best_result=_ocr_box("确定", [540, 400, 100, 40])),
         ]
-        argv = NS(node_name="Global.AutoCombat.Drink1", custom_action_param=json.dumps({"Ranpoil": 2}))
+        argv = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps({"Ranpoil": 2}),
+        )
         self.assertTrue(self.action.run(self.context, argv))
         self.assertEqual(self.shared.drink_times["Ranpoil"], 1)
 
@@ -312,7 +386,9 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         ctx = Mock()
         ctx.tasker.stopping = False
         ctx.tasker.controller.cached_image = np.zeros((720, 1280, 3), dtype=np.uint8)
-        ctx.run_recognition.return_value = _dialog_ocr_results(mini=1, half=2, full=3, stone=89)
+        ctx.run_recognition.return_value = _dialog_ocr_results(
+            mini=1, half=2, full=3, stone=89
+        )
 
         # 1) Non-CN skips Tiny DLL completely and uses UtilsOCR
         inv_jp = action._scan_stamina_dialog(ctx, lang="jp")

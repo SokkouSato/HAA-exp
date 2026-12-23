@@ -19,14 +19,22 @@ except (ImportError, ModuleNotFoundError):
 
 try:
     from utils import perf_telemetry as _pt
+
     _perf_span = getattr(_pt, "safe_span", None) or _pt.span
 except Exception:
-    class _NoopSpan:
-        def set(self, **_kw): return self
-        def __enter__(self): return self
-        def __exit__(self, *_a): return False
 
-    def _perf_span(*_a, **_kw): return _NoopSpan()
+    class _NoopSpan:
+        def set(self, **_kw):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _perf_span(*_a, **_kw):
+        return _NoopSpan()
 
 
 HOMEPAGE_TINY_ROIS = (
@@ -96,8 +104,7 @@ def read_homepage_resources_tiny(
             if engine is None:
                 return {}
         crops = [
-            image[y : y + h, x : x + w]
-            for _field, (x, y, w, h) in HOMEPAGE_TINY_ROIS
+            image[y : y + h, x : x + w] for _field, (x, y, w, h) in HOMEPAGE_TINY_ROIS
         ]
         batch_results = engine.recognize_batch_bgr(
             crops,
@@ -200,16 +207,25 @@ class ResourceRecord(CustomAction):
                         tiny_attempted = True
                         tiny_parsed = read_homepage_resources_tiny(cached_image)
                         if tiny_parsed:
-                            updated = self._apply_tiny_homepage_results(resources, tiny_parsed, now)
+                            updated = self._apply_tiny_homepage_results(
+                                resources, tiny_parsed, now
+                            )
 
-                used_tiny = bool(tiny_parsed) and (metric in ("Batch", "All") or metric in tiny_parsed)
+                used_tiny = bool(tiny_parsed) and (
+                    metric in ("Batch", "All") or metric in tiny_parsed
+                )
                 if used_tiny:
                     sp.set(backend="tiny_dll", fallback=False)
                 elif tiny_attempted:
                     sp.set(backend="utils_ocr", fallback=True)
 
                 if metric not in ("Batch", "All") and metric not in tiny_parsed:
-                    results = getattr(getattr(argv, "reco_detail", None), "filtered_results", None) or []
+                    results = (
+                        getattr(
+                            getattr(argv, "reco_detail", None), "filtered_results", None
+                        )
+                        or []
+                    )
 
                     match metric:
                         case "DP":
@@ -230,7 +246,9 @@ class ResourceRecord(CustomAction):
                                     resources["AP"]["last_updated"] = now
                                     updated = True
                                 else:
-                                    logger.warning(f"AP OCR 文本格式不完整: {raw_text!r}")
+                                    logger.warning(
+                                        f"AP OCR 文本格式不完整: {raw_text!r}"
+                                    )
                         case "Stone":
                             if results:
                                 raw = results[0].text.replace(",", "").strip()

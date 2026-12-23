@@ -26,7 +26,8 @@ except ImportError:
     _re2 = None
 
 _RE_REPEAT_OPS = frozenset(
-    op for op in (
+    op
+    for op in (
         getattr(_re_parser, "MAX_REPEAT", None),
         getattr(_re_parser, "MIN_REPEAT", None),
         getattr(_re_parser, "POSSESSIVE_REPEAT", None),
@@ -35,7 +36,8 @@ _RE_REPEAT_OPS = frozenset(
 )
 
 _RE_UNSAFE_OPS = frozenset(
-    op for op in (
+    op
+    for op in (
         getattr(_re_parser, "GROUPREF", None),
         getattr(_re_parser, "GROUPREF_EXISTS", None),
         getattr(_re_parser, "GROUPREF_IGNORE", None),
@@ -107,6 +109,7 @@ def match_safe_filter_regex(pattern: str, values: str | Iterable[str]) -> bool:
         return bool(values and rx.search(values))
     return any(bool(rx.search(v)) for v in values if v)
 
+
 ALL_SUPPORT_TABS: tuple[str, ...] = (
     "default",
     "fire",
@@ -149,20 +152,24 @@ NUMERIC_FIELDS: tuple[str, ...] = (
 )
 
 INFO1_ONLY_FIELDS: frozenset[str] = frozenset({"AR_Lv"})
-INFO2_FIELDS: frozenset[str] = frozenset({"HP", "ATK", "SHP", "SATK", "SLevel", "SSkill"})
+INFO2_FIELDS: frozenset[str] = frozenset(
+    {"HP", "ATK", "SHP", "SATK", "SLevel", "SSkill"}
+)
 SEED_FIELDS: frozenset[str] = frozenset({"SLevel", "SSkill", "SHP", "SATK"})
 
-AR_DROP_EFFECT_KEYS: frozenset[str] = frozenset({
-    "coin",
-    "flower",
-    "seed",
-    "ar",
-    "point",
-    "character_exp",
-    "user_exp",
-    "community_change",
-    "community_update",
-})
+AR_DROP_EFFECT_KEYS: frozenset[str] = frozenset(
+    {
+        "coin",
+        "flower",
+        "seed",
+        "ar",
+        "point",
+        "character_exp",
+        "user_exp",
+        "community_change",
+        "community_update",
+    }
+)
 
 _VAR_ALIASES: dict[str, str] = {
     "hp": "HP",
@@ -189,6 +196,7 @@ _VAR_ALIASES: dict[str, str] = {
     "isfriend": "is_friend",
     "is_friend": "is_friend",
 }
+
 
 def _safe_div(a: float, b: float) -> float:
     if b == 0.0:
@@ -289,7 +297,9 @@ def _parse_score_ast(expression: str) -> ast.Expression:
         if ch == "(":
             paren_depth += 1
             if 1 + paren_depth > MAX_RECURSION_DEPTH:
-                raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+                raise ValueError(
+                    f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）"
+                )
         elif ch == ")":
             paren_depth = max(0, paren_depth - 1)
     if _SCORE_TRAILING_COMMA_RE.search(normalized):
@@ -301,7 +311,9 @@ def _parse_score_ast(expression: str) -> ast.Expression:
     except SyntaxError as exc:
         raise ValueError(f"公式语法错误: {exc.msg}") from exc
     except RecursionError as exc:
-        raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）") from exc
+        raise ValueError(
+            f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）"
+        ) from exc
 
 
 def extract_expression_variables(expression: str) -> set[str]:
@@ -318,7 +330,10 @@ def extract_expression_variables(expression: str) -> set[str]:
         if isinstance(node, ast.Expression):
             _visit(node.body, depth + 1)
         elif isinstance(node, ast.Constant):
-            if not (isinstance(node.value, (int, float)) and not isinstance(node.value, bool)):
+            if not (
+                isinstance(node.value, (int, float))
+                and not isinstance(node.value, bool)
+            ):
                 raise ValueError(f"公式仅允许数字常量: {node.value!r}")
         elif isinstance(node, ast.Name):
             canonical = _VAR_ALIASES.get(node.id.lower())
@@ -333,7 +348,9 @@ def extract_expression_variables(expression: str) -> set[str]:
                     raise ValueError(f"不支持的一元运算: {type(cur_node.op).__name__}")
                 unary_depth += 1
                 if unary_depth > MAX_RECURSION_DEPTH:
-                    raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+                    raise ValueError(
+                        f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）"
+                    )
                 cur_node = cur_node.operand
             _visit(cur_node, unary_depth)
         elif isinstance(node, ast.BinOp):
@@ -374,7 +391,9 @@ def eval_score_expression(expression: str, candidate: dict[str, Any]) -> float:
         if isinstance(node, ast.Expression):
             return _eval(node.body, depth + 1)
         if isinstance(node, ast.Constant):
-            if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            if isinstance(node.value, (int, float)) and not isinstance(
+                node.value, bool
+            ):
                 return float(node.value)
             raise ValueError(f"公式仅允许数字常量: {node.value!r}")
         if isinstance(node, ast.Name):
@@ -397,7 +416,9 @@ def eval_score_expression(expression: str, candidate: dict[str, Any]) -> float:
                     raise ValueError(f"不支持的一元运算: {op_type.__name__}")
                 unary_depth += 1
                 if unary_depth > MAX_RECURSION_DEPTH:
-                    raise ValueError(f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+                    raise ValueError(
+                        f"公式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）"
+                    )
                 if op_type is ast.USub:
                     negate = not negate
                 cur_node = cur_node.operand
@@ -407,7 +428,9 @@ def eval_score_expression(expression: str, candidate: dict[str, Any]) -> float:
             op_fn = _BIN_OPS.get(type(node.op))
             if op_fn is None:
                 raise ValueError(f"不支持的二元运算: {type(node.op).__name__}")
-            return float(op_fn(_eval(node.left, depth + 1), _eval(node.right, depth + 1)))
+            return float(
+                op_fn(_eval(node.left, depth + 1), _eval(node.right, depth + 1))
+            )
         if isinstance(node, ast.Call):
             fn_name = _validate_call_node(node)
             fn = _SAFE_FUNCS[fn_name]
@@ -433,7 +456,9 @@ _STR_EXPR_VARS: dict[str, str] = {
 
 def _tokenize_filter_expr(expr: str) -> list[tuple[str, str]]:
     if len(expr) > MAX_EXPRESSION_LENGTH:
-        raise ValueError(f"过滤表达式长度超过上限（最多 {MAX_EXPRESSION_LENGTH} 个字符）")
+        raise ValueError(
+            f"过滤表达式长度超过上限（最多 {MAX_EXPRESSION_LENGTH} 个字符）"
+        )
     tokens: list[tuple[str, str]] = []
     i = 0
     n = len(expr)
@@ -477,7 +502,7 @@ def _tokenize_filter_expr(expr: str) -> list[tuple[str, str]]:
             raise ValueError("正则匹配请使用 '~=' 或 '!~'")
         if ch in (">", "<", "="):
             if i + 1 < n and expr[i + 1] == "=":
-                tokens.append(("OP", expr[i:i + 2]))
+                tokens.append(("OP", expr[i : i + 2]))
                 i += 2
             elif ch == "=":
                 tokens.append(("OP", "=="))
@@ -535,7 +560,9 @@ def _tokenize_filter_expr(expr: str) -> list[tuple[str, str]]:
     return tokens
 
 
-def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[str, str, str]]]:
+def parse_filter_expression_meta(
+    expression: str,
+) -> tuple[set[str], list[tuple[str, str, str]]]:
     """Return (referenced_fields, [(field, op, pattern_or_value), ...]) for planning Info1/Info2 & templates."""
     expr = str(expression or "").strip()
     if not expr:
@@ -559,7 +586,9 @@ def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[
         nonlocal depth
         depth += 1
         if depth > MAX_RECURSION_DEPTH:
-            raise ValueError(f"过滤表达式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+            raise ValueError(
+                f"过滤表达式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）"
+            )
 
     def p_or():
         nonlocal depth
@@ -645,7 +674,9 @@ _FilterNot = namedtuple("_FilterNot", ("operand",))
 _FilterStrRegex = namedtuple("_FilterStrRegex", ("field", "regex", "negate"))
 _FilterStrEq = namedtuple("_FilterStrEq", ("field", "value_lower", "negate"))
 _FilterFriendTruthy = namedtuple("_FilterFriendTruthy", ())
-_FilterNumeric = namedtuple("_FilterNumeric", ("field", "op", "target", "is_friend", "seed_field"))
+_FilterNumeric = namedtuple(
+    "_FilterNumeric", ("field", "op", "target", "is_friend", "seed_field")
+)
 
 _FilterNode = (
     _FilterOr
@@ -678,7 +709,9 @@ def _compile_filter_expr(expr: str) -> _FilterNode:
         nonlocal depth
         depth += 1
         if depth > MAX_RECURSION_DEPTH:
-            raise ValueError(f"过滤表达式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）")
+            raise ValueError(
+                f"过滤表达式嵌套层级超过上限（最多 {MAX_RECURSION_DEPTH} 层）"
+            )
 
     def p_or() -> _FilterNode:
         nonlocal depth
@@ -738,7 +771,9 @@ def _compile_filter_expr(expr: str) -> _FilterNode:
             if op in ("~=", "!~"):
                 rx = compile_safe_filter_regex(pattern)
                 return _FilterStrRegex(field=fld, regex=rx, negate=(op == "!~"))
-            return _FilterStrEq(field=fld, value_lower=pattern.lower(), negate=(op == "!="))
+            return _FilterStrEq(
+                field=fld, value_lower=pattern.lower(), negate=(op == "!=")
+            )
 
         if low in _VAR_ALIASES:
             fld = _VAR_ALIASES[low]
@@ -783,7 +818,7 @@ def _candidate_str_values(
         if isinstance(ar_info, dict):
             if ar_info.get("matched") and ar_info.get("name"):
                 names.append(str(ar_info["name"]))
-            for n in (ar_info.get("matched_names") or []):
+            for n in ar_info.get("matched_names") or []:
                 if str(n) not in names:
                     names.append(str(n))
         if candidate.get("ar_name") and str(candidate["ar_name"]) not in names:
@@ -925,15 +960,17 @@ def normalize_support_rule(raw_support: dict[str, Any] | None) -> dict[str, Any]
         if not field:
             # Pure group node (e.g., standalone `非` or `或` block with indented children)
             if is_or or is_not:
-                filters.append({
-                    "indent": indent,
-                    "or": is_or,
-                    "not": is_not,
-                    "logic": "not" if is_not else ("or" if is_or else "and"),
-                    "field": "",
-                    "op": "",
-                    "value": "",
-                })
+                filters.append(
+                    {
+                        "indent": indent,
+                        "or": is_or,
+                        "not": is_not,
+                        "logic": "not" if is_not else ("or" if is_or else "and"),
+                        "field": "",
+                        "op": "",
+                        "value": "",
+                    }
+                )
             continue
 
         op = str(item.get("op") or "gte").strip().lower()
@@ -942,7 +979,9 @@ def normalize_support_rule(raw_support: dict[str, Any] | None) -> dict[str, Any]
             "indent": indent,
             "or": is_or,
             "not": is_not,
-            "logic": "not" if is_not else ("or" if is_or else ("is" if idx == 0 else "and")),
+            "logic": "not"
+            if is_not
+            else ("or" if is_or else ("is" if idx == 0 else "and")),
             "field": field,
             "op": op,
             "value": val,
@@ -976,7 +1015,11 @@ def normalize_support_rule(raw_support: dict[str, Any] | None) -> dict[str, Any]
             if val is None or val == "":
                 entry["value"] = True
             else:
-                entry["value"] = bool(val) if not isinstance(val, str) else val.strip().lower() in ("1", "true", "yes")
+                entry["value"] = (
+                    bool(val)
+                    if not isinstance(val, str)
+                    else val.strip().lower() in ("1", "true", "yes")
+                )
         else:
             if val in (None, ""):
                 continue
@@ -987,14 +1030,24 @@ def normalize_support_rule(raw_support: dict[str, Any] | None) -> dict[str, Any]
     filter_expression = str(raw_rule.get("filter_expression") or "").strip()
 
     # If custom filter expression or OR/NOT branching is used, avoid short-circuiting card enrichment
-    if (custom_filter and filter_expression) or any(f.get("or") or f.get("not") for f in filters):
+    if (custom_filter and filter_expression) or any(
+        f.get("or") or f.get("not") for f in filters
+    ):
         match_logic = "OR"
 
     raw_sort = raw_rule.get("sort") if isinstance(raw_rule.get("sort"), dict) else {}
-    sort_mode = str(raw_sort.get("mode") or raw_sort.get("preset") or "atk").strip().lower()
+    sort_mode = (
+        str(raw_sort.get("mode") or raw_sort.get("preset") or "atk").strip().lower()
+    )
     sort_expr = str(raw_sort.get("expression") or "").strip()
-    raw_weights = raw_sort.get("weights") if isinstance(raw_sort.get("weights"), dict) else {}
-    weights = {normalize_field_name(k): to_number(v) for k, v in raw_weights.items() if normalize_field_name(k)}
+    raw_weights = (
+        raw_sort.get("weights") if isinstance(raw_sort.get("weights"), dict) else {}
+    )
+    weights = {
+        normalize_field_name(k): to_number(v)
+        for k, v in raw_weights.items()
+        if normalize_field_name(k)
+    }
     descending = bool(raw_sort.get("descending", True))
 
     fallback = str(raw_rule.get("fallback") or "highest_atk").strip().lower()
@@ -1088,7 +1141,9 @@ def required_info_views(rule: dict[str, Any]) -> tuple[bool, bool, bool]:
     return needs_info1, needs_info2, needs_seed
 
 
-def extract_target_characters(rule: dict[str, Any], char_data: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def extract_target_characters(
+    rule: dict[str, Any], char_data: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
     """Extract character filter targets from rule (simple filters or custom regex expression)."""
     targets: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, int]] = set()
@@ -1114,11 +1169,13 @@ def extract_target_characters(rule: dict[str, Any], char_data: dict[str, Any] | 
                             ce = str(info["element"]).strip().lower()
                             if ce not in elements:
                                 elements.append(ce)
-        targets.append({
-            "name": name,
-            "variant_id": variant_id,
-            "elements": elements,
-        })
+        targets.append(
+            {
+                "name": name,
+                "variant_id": variant_id,
+                "elements": elements,
+            }
+        )
 
     if rule.get("custom_filter") and rule.get("filter_expression"):
         try:
@@ -1154,7 +1211,9 @@ def extract_target_characters(rule: dict[str, Any], char_data: dict[str, Any] | 
     return targets
 
 
-def resolve_ar_filter_names(rule: dict[str, Any], ar_data: dict[str, Any] | None = None) -> set[str]:
+def resolve_ar_filter_names(
+    rule: dict[str, Any], ar_data: dict[str, Any] | None = None
+) -> set[str]:
     """Resolve all concrete AR template names required by `ar` or `ar_effect` filters (or custom regex)."""
     ar_names: set[str] = set()
     ar_data = ar_data if isinstance(ar_data, dict) else {}
@@ -1192,7 +1251,9 @@ def resolve_ar_filter_names(rule: dict[str, Any], ar_data: dict[str, Any] | None
                         continue
                     for k in eff.keys():
                         sk = str(k).strip().lower()
-                        if (rx and rx.search(sk)) or (not rx and sk == pat.strip().lower()):
+                        if (rx and rx.search(sk)) or (
+                            not rx and sk == pat.strip().lower()
+                        ):
                             ar_names.add(str(ar_id))
                             break
         return ar_names
@@ -1233,7 +1294,11 @@ def plan_search_tabs(
             if tab in ALL_SUPPORT_TABS and tab not in target_elems:
                 target_elems.append(tab)
     for f in rule.get("filters") or []:
-        if f.get("field") == "element" and not f.get("not") and str(f.get("logic") or "and").strip().lower() != "not":
+        if (
+            f.get("field") == "element"
+            and not f.get("not")
+            and str(f.get("logic") or "and").strip().lower() != "not"
+        ):
             e = str(f.get("value") or "").strip().lower()
             tab = "default" if e == "god" else e
             if tab in ALL_SUPPORT_TABS and tab not in target_elems:
@@ -1241,7 +1306,11 @@ def plan_search_tabs(
 
     pref = None
     if preferred_element:
-        pe = "default" if preferred_element == "god" else str(preferred_element).strip().lower()
+        pe = (
+            "default"
+            if preferred_element == "god"
+            else str(preferred_element).strip().lower()
+        )
         if pe in ALL_SUPPORT_TABS:
             pref = pe
 
@@ -1345,7 +1414,7 @@ def evaluate_filter(
         if isinstance(ar_info, dict):
             if ar_info.get("matched") and ar_info.get("name"):
                 matched_names.add(str(ar_info["name"]))
-            for n in (ar_info.get("matched_names") or []):
+            for n in ar_info.get("matched_names") or []:
                 matched_names.add(str(n))
         if candidate.get("ar_name"):
             matched_names.add(str(candidate["ar_name"]))
@@ -1468,7 +1537,9 @@ def _eval_filter_node(
             for ch in children:
                 cv, cp = _eval_filter_node(ch, candidate, ar_data)
                 passed += cp
-                combined = (combined or cv) if ch["item"].get("or") else (combined and cv)
+                combined = (
+                    (combined or cv) if ch["item"].get("or") else (combined and cv)
+                )
             return combined, passed
         child_ok, child_passed = _eval_filter_block(children, candidate, ar_data)
         return (self_val and child_ok), (passed + child_passed)
@@ -1522,7 +1593,9 @@ def select_best_by_rule(
         return None, "无可用助战候选"
 
     filters = list(rule.get("filters") or [])
-    use_custom_expr = bool(rule.get("custom_filter")) and bool(rule.get("filter_expression"))
+    use_custom_expr = bool(rule.get("custom_filter")) and bool(
+        rule.get("filter_expression")
+    )
     custom_expr = str(rule.get("filter_expression") or "").strip()
     friend_mode = rule.get("friend_mode", "prefer_friend")
     fallback = rule.get("fallback", "highest_atk")
@@ -1551,14 +1624,21 @@ def select_best_by_rule(
 
         matched = friend_ok and filters_ok
         sc = score_candidate(cand, rule)
-        friend_tie = 1 if (friend_mode == "prefer_friend" and cand.get("is_friend")) else 0
-        evaluated.append((cand, matched, passed_count + (1 if friend_ok else 0), sc, friend_tie))
+        friend_tie = (
+            1 if (friend_mode == "prefer_friend" and cand.get("is_friend")) else 0
+        )
+        evaluated.append(
+            (cand, matched, passed_count + (1 if friend_ok else 0), sc, friend_tie)
+        )
 
     matched_items = [row for row in evaluated if row[1]]
     if matched_items:
         # Higher score first; tie-break by friend preference, then earlier scan order
         best = max(matched_items, key=lambda r: (r[3], r[4]))
-        return best[0], f"命中规则（评分={best[3]:.1f}，共 {len(matched_items)}/{len(candidates)} 个符合）"
+        return (
+            best[0],
+            f"命中规则（评分={best[3]:.1f}，共 {len(matched_items)}/{len(candidates)} 个符合）",
+        )
 
     if fallback == "fail":
         return None, f"未找到符合助战规则的候选（共扫描 {len(candidates)} 个）"
@@ -1572,7 +1652,9 @@ def select_best_by_rule(
 
     if fallback == "best_partial":
         best = max(evaluated, key=lambda r: (r[2], r[3], r[4]))
-        return best[0], f"无完全匹配，按最接近条件兜底（满足 {best[2]} 项，评分={best[3]:.1f}）"
+        return best[
+            0
+        ], f"无完全匹配，按最接近条件兜底（满足 {best[2]} 项，评分={best[3]:.1f}）"
 
     # fallback == "highest_atk"
     best_cand = max(

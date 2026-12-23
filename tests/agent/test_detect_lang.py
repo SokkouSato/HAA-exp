@@ -15,13 +15,18 @@ class DetectLangTests(unittest.TestCase):
         self.module.info_share.current_lang = previous
         results = [SimpleNamespace(text=text) for text in texts]
         context = Mock()
-        context.run_recognition.return_value = SimpleNamespace(best_result=results[0], filtered_results=results)
+        context.run_recognition.return_value = SimpleNamespace(
+            best_result=results[0], filtered_results=results
+        )
         return self.module.ActUtils.detect_lang(context, [0, 0, 100, 100])
 
     def test_quantity_only_ocr_preserves_known_language(self):
         for language in ("cn", "tw", "jp", "en"):
             with self.subTest(language=language):
-                self.assertEqual(self.detect(["×3", "×3", "X1", "X1", "X1", "×20", "X1"], language), language)
+                self.assertEqual(
+                    self.detect(["×3", "×3", "X1", "X1", "X1", "×20", "X1"], language),
+                    language,
+                )
                 self.assertEqual(self.module.info_share.current_lang, language)
 
     def test_quantity_formats_are_not_english_evidence(self):
@@ -34,7 +39,12 @@ class DetectLangTests(unittest.TestCase):
         self.assertEqual(self.module.info_share.current_lang, "")
 
     def test_meaningful_language_can_replace_previous_value(self):
-        for text, expected in (("Back", "en"), ("戻る", "jp"), ("体力恢复", "cn"), ("體力恢復", "tw")):
+        for text, expected in (
+            ("Back", "en"),
+            ("戻る", "jp"),
+            ("体力恢复", "cn"),
+            ("體力恢復", "tw"),
+        ):
             with self.subTest(text=text):
                 self.assertEqual(self.detect([text, "X1"], previous="jp"), expected)
 
@@ -44,7 +54,9 @@ class DetectLangTests(unittest.TestCase):
     def test_empty_compare_list_does_not_capture_screen(self):
         self.module.info_share.current_lang = "tw"
         context = Mock()
-        result = self.module.ActUtils.detect_lang(context, [0, 0, 100, 100], compare_list=[])
+        result = self.module.ActUtils.detect_lang(
+            context, [0, 0, 100, 100], compare_list=[]
+        )
         self.assertEqual(result, "")
         self.assertEqual(self.module.info_share.current_lang, "tw")
         context.run_recognition.assert_not_called()
@@ -53,8 +65,12 @@ class DetectLangTests(unittest.TestCase):
         self.module.info_share.current_lang = "cn"
         results = [SimpleNamespace(text=t) for t in ["X1", "×3"]]
         context = Mock()
-        context.run_recognition.return_value = SimpleNamespace(best_result=results[0], filtered_results=results)
-        self.assertEqual(self.module.ActUtils.detect_lang(context, [286, 298, 779, 295]), "cn")
+        context.run_recognition.return_value = SimpleNamespace(
+            best_result=results[0], filtered_results=results
+        )
+        self.assertEqual(
+            self.module.ActUtils.detect_lang(context, [286, 298, 779, 295]), "cn"
+        )
 
 
 if __name__ == "__main__":

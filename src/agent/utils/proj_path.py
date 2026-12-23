@@ -35,6 +35,7 @@ def _pick_index_dir(*candidates: Path) -> Path:
         return existing[0]
     return candidates[0]
 
+
 # 数据目录
 DATA_DIR = PROJECT_ROOT / "data"
 AUTO_COMBAT_DIR = _pick_existing_path(

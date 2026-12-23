@@ -12,7 +12,9 @@ AGENT_ROOT = ROOT / "src" / "agent"
 
 
 def _load_action_context():
-    spec = importlib.util.spec_from_file_location("mah_test_action_ctx", AGENT_ROOT / "utils/action_ctx.py")
+    spec = importlib.util.spec_from_file_location(
+        "mah_test_action_ctx", AGENT_ROOT / "utils/action_ctx.py"
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.ActionContext
@@ -23,7 +25,8 @@ _ACTION_CONTEXT = _load_action_context()
 
 def load_agent_module(relative_path, **dependencies):
     utils = SimpleNamespace(
-        logger=Mock(), timeout_mgr=Mock(check_timeout=Mock(return_value=False)),
+        logger=Mock(),
+        timeout_mgr=Mock(check_timeout=Mock(return_value=False)),
         data_io=Mock(read_data=Mock(return_value={})),
         proj_path=SimpleNamespace(UI_FILE="unused"),
         match_mgr=Mock(fuzzy_match=Mock(return_value=False)),
@@ -33,7 +36,11 @@ def load_agent_module(relative_path, **dependencies):
     vars(utils).update(dependencies)
     spec = importlib.util.spec_from_file_location(
         "regression_" + Path(relative_path).stem,
-        (ROOT / "src" / relative_path if str(relative_path).startswith("agent/") else ROOT / relative_path)
+        (
+            ROOT / "src" / relative_path
+            if str(relative_path).startswith("agent/")
+            else ROOT / relative_path
+        ),
     )
     module = importlib.util.module_from_spec(spec)
     # Isolated action tests must not switch Maa's global library to AgentServer

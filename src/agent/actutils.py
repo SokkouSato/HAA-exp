@@ -5,10 +5,14 @@
 """
 
 from utils import (
-    IOUtils, data_io,
-    MatchUtils, match_mgr,
-    TimeoutUtils, timeout_mgr,
-    ActUtils, act_mgr,
+    IOUtils,
+    data_io,
+    MatchUtils,
+    match_mgr,
+    TimeoutUtils,
+    timeout_mgr,
+    ActUtils,
+    act_mgr,
     proj_path,
 )
 
@@ -28,4 +32,3 @@ __all__ = [
     "proj_path",
     "timeout_mgr",
 ]
-

@@ -1,4 +1,5 @@
 """Round 8 R8-1 tests: high-speed scroll stream tracker, deduplication, brake & fail-closed sentinel."""
+
 from __future__ import annotations
 
 import ast
@@ -50,15 +51,17 @@ def _make_card_specs(n: int = 8) -> list[dict]:
     specs = []
     for i in range(n):
         pat = rng.integers(30, 235, size=(16, 16, 3), dtype=np.uint8)
-        specs.append({
-            "id": i,
-            "player": f"Friend{i + 1:02d}",
-            "rank": 70 + i * 9,
-            "Level": 60 + i * 4,
-            "HP": 6500 + i * 913,
-            "ATK": 4200 + i * 1125,
-            "pattern": pat,
-        })
+        specs.append(
+            {
+                "id": i,
+                "player": f"Friend{i + 1:02d}",
+                "rank": 70 + i * 9,
+                "Level": 60 + i * 4,
+                "HP": 6500 + i * 913,
+                "ATK": 4200 + i * 1125,
+                "pattern": pat,
+            }
+        )
     return specs
 
 
@@ -66,22 +69,36 @@ def _render_scrolled_page(specs: list[dict], scroll_y: float) -> np.ndarray:
     """Render a 1280x720 Housamo support list scrolled by scroll_y px (positive = scrolled down)."""
     img = Image.new("RGB", (1280, 720), (19, 27, 40))
     draw = ImageDraw.Draw(img)
-    f_lbl, f_val, f_small, f_rank = _load_font(20), _load_font(23), _load_font(18), _load_font(28)
+    f_lbl, f_val, f_small, f_rank = (
+        _load_font(20),
+        _load_font(23),
+        _load_font(18),
+        _load_font(28),
+    )
 
     for i, sp in enumerate(specs):
         ctop = int(round(176 + i * 166 - scroll_y))
         cbot = ctop + 146
         if cbot <= 165 or ctop >= 715:
             continue
-        draw.rectangle([32, max(165, ctop), 1246, min(715, cbot)], fill=(38, 55, 78), outline=(74, 102, 138), width=2)
+        draw.rectangle(
+            [32, max(165, ctop), 1246, min(715, cbot)],
+            fill=(38, 55, 78),
+            outline=(74, 102, 138),
+            width=2,
+        )
         draw.text((48, ctop + 14), sp["player"], font=f_small, fill=(242, 246, 255))
         draw.text((62, ctop + 64), "RANK", font=f_small, fill=(185, 205, 230))
         draw.text((58, ctop + 86), str(sp["rank"]), font=f_rank, fill=(248, 251, 255))
 
         # Distinct textured 104x104 avatar & AR patch for tracking/NCC
-        av_im = Image.fromarray(sp["pattern"]).resize((104, 104), Image.Resampling.NEAREST)
+        av_im = Image.fromarray(sp["pattern"]).resize(
+            (104, 104), Image.Resampling.NEAREST
+        )
         img.paste(av_im, (488, ctop + 21))
-        ar_im = Image.fromarray(np.rot90(sp["pattern"], 1)).resize((104, 104), Image.Resampling.NEAREST)
+        ar_im = Image.fromarray(np.rot90(sp["pattern"], 1)).resize(
+            (104, 104), Image.Resampling.NEAREST
+        )
         img.paste(ar_im, (611, ctop + 21))
 
         sy0, sy1 = max(165, ctop + 8), min(714, ctop + 136)
@@ -102,8 +119,16 @@ def _render_scrolled_page(specs: list[dict], scroll_y: float) -> np.ndarray:
             if dy < 102 and ly + 28 < 714:
                 draw.rectangle([731, ly + 25, 888, ly + 28], fill=(120, 128, 138))
 
-        draw.rectangle([1030, ctop + 24, 1225, ctop + 66], fill=(54, 78, 110), outline=(110, 145, 185))
-        draw.rectangle([1030, ctop + 78, 1225, ctop + 120], fill=(54, 78, 110), outline=(110, 145, 185))
+        draw.rectangle(
+            [1030, ctop + 24, 1225, ctop + 66],
+            fill=(54, 78, 110),
+            outline=(110, 145, 185),
+        )
+        draw.rectangle(
+            [1030, ctop + 78, 1225, ctop + 120],
+            fill=(54, 78, 110),
+            outline=(110, 145, 185),
+        )
 
     # Re-mask fixed header & bottom viewport borders
     draw.rectangle([0, 0, 1280, 165], fill=(28, 39, 58))
@@ -136,7 +161,9 @@ def _make_oracle_scanner(specs: list[dict], scroll_by_frame: list[float]):
 def test_module_hygiene_pure_numpy_line_budget_and_no_forbidden_chars():
     src = STREAM_PATH.read_text(encoding="utf-8")
     lines = src.splitlines()
-    assert len(lines) < 750, f"support_scroll_stream.py exceeded 750 lines: {len(lines)}"
+    assert len(lines) < 750, (
+        f"support_scroll_stream.py exceeded 750 lines: {len(lines)}"
+    )
     assert "\u00b7" not in src, "Middle dot character is forbidden"
     for ch in src:
         assert ord(ch) < 0x1F300, f"Emoji/symbol forbidden: {ch!r}"
@@ -146,8 +173,12 @@ def test_module_hygiene_pure_numpy_line_budget_and_no_forbidden_chars():
             names = {a.name.split(".")[0] for a in node.names}
             assert not (names & {"PIL", "cv2"}), f"Disallowed import: {names}"
         elif isinstance(node, ast.ImportFrom) and node.module:
-            assert node.module.split(".")[0] not in {"PIL", "cv2"}, f"Disallowed from-import: {node.module}"
-    print(f"[R8-1/Hygiene] support_scroll_stream.py lines={len(lines)} (<260), pure NumPy OK")
+            assert node.module.split(".")[0] not in {"PIL", "cv2"}, (
+                f"Disallowed from-import: {node.module}"
+            )
+    print(
+        f"[R8-1/Hygiene] support_scroll_stream.py lines={len(lines)} (<260), pure NumPy OK"
+    )
 
 
 def test_estimate_scroll_dy_accuracy_static_skip_and_speed():
@@ -177,18 +208,26 @@ def test_estimate_scroll_dy_accuracy_static_skip_and_speed():
         t_mov.append((time.perf_counter() - t0) * 1e3)
     dy_up, c_up = sss.estimate_scroll_dy(f_down, f_up)
 
-    assert abs(dy_dn - 76.0) <= 1.5 and c_dn >= 0.95, f"Downward dy mismatch: {(dy_dn, c_dn)}"
-    assert abs(dy_up - (-54.0)) <= 1.5 and c_up >= 0.95, f"Upward dy mismatch: {(dy_up, c_up)}"
+    assert abs(dy_dn - 76.0) <= 1.5 and c_dn >= 0.95, (
+        f"Downward dy mismatch: {(dy_dn, c_dn)}"
+    )
+    assert abs(dy_up - (-54.0)) <= 1.5 and c_up >= 0.95, (
+        f"Upward dy mismatch: {(dy_up, c_up)}"
+    )
     assert sss.estimate_scroll_dy(f0, f0[:100, :100]) == (0.0, 0.0)
 
     mov_p50, sta_p50 = float(np.median(t_mov)), float(np.median(t_sta))
-    print(f"[R8-1/dy] moving_p50={mov_p50:.3f}ms (<0.3ms) static_p50={sta_p50:.3f}ms | dn={dy_dn:.2f} up={dy_up:.2f}")
+    print(
+        f"[R8-1/dy] moving_p50={mov_p50:.3f}ms (<0.3ms) static_p50={sta_p50:.3f}ms | dn={dy_dn:.2f} up={dy_up:.2f}"
+    )
     assert mov_p50 < 0.35, f"estimate_scroll_dy moving p50 too slow: {mov_p50:.3f}ms"
     assert sta_p50 < 0.10, f"estimate_scroll_dy static p50 too slow: {sta_p50:.3f}ms"
 
 
 @pytest.mark.parametrize("fps,step_px", [(30, 18.0), (10, 54.0)])
-def test_synthetic_smooth_scroll_30fps_and_10fps_100pct_recall_low_dup_and_static_skip(fps: int, step_px: float):
+def test_synthetic_smooth_scroll_30fps_and_10fps_100pct_recall_low_dup_and_static_skip(
+    fps: int, step_px: float
+):
     specs = _make_card_specs(8)
     # 4 static frames at start -> smooth scroll across all 8 cards -> 5 static frames at end
     offsets = [0.0] * 4
@@ -206,7 +245,9 @@ def test_synthetic_smooth_scroll_30fps_and_10fps_100pct_recall_low_dup_and_stati
     for i, bgr in enumerate(frames):
         st["idx"] = i
         res = col.ingest(bgr, i * dt_ms, scan_fn=scan_fn)
-        assert not res["needs_fallback"], f"Unexpected fallback at frame {i}: {res['fallback_reason']}"
+        assert not res["needs_fallback"], (
+            f"Unexpected fallback at frame {i}: {res['fallback_reason']}"
+        )
 
     sm = col.summary()
     found_ids = {c["id"] for c in col.cards}
@@ -214,7 +255,7 @@ def test_synthetic_smooth_scroll_30fps_and_10fps_100pct_recall_low_dup_and_stati
     assert sm["duplicate_rate"] < 0.05, f"Duplicate scan rate >= 5%: {sm}"
     assert sm["static_skipped"] >= 6, f"Expected static frames skipped: {sm}"
     print(
-        f"[R8-1/Synth {fps}fps] recall=8/8 (100%) scans={sm['scan_calls']} dup={sm['duplicate_rate']*100:.1f}% "
+        f"[R8-1/Synth {fps}fps] recall=8/8 (100%) scans={sm['scan_calls']} dup={sm['duplicate_rate'] * 100:.1f}% "
         f"static_skip={sm['static_skipped']} dy_p50={sm['dy_ms_p50']:.3f}ms"
     )
 
@@ -222,7 +263,9 @@ def test_synthetic_smooth_scroll_30fps_and_10fps_100pct_recall_low_dup_and_stati
 def test_duplicate_character_friends_in_adjacent_slots_never_merged():
     """Two different friends sharing the exact same character portrait in adjacent slots must both be recalled."""
     specs = _make_card_specs(5)
-    specs[2]["pattern"] = specs[1]["pattern"].copy()  # identical portrait on friend 2 and friend 3
+    specs[2]["pattern"] = specs[1][
+        "pattern"
+    ].copy()  # identical portrait on friend 2 and friend 3
     offsets = [0.0] + [float(y) for y in range(24, 360, 24)] + [360.0, 360.0]
     frames = [_render_scrolled_page(specs, y) for y in offsets]
     scan_fn, st = _make_oracle_scanner(specs, offsets)
@@ -245,14 +288,18 @@ def test_fail_closed_sentinel_dt_dy_and_tearing_100pct_trigger():
     c_dt.ingest(f0, 0.0, scan_fn=lambda _b, _r: {"ATK": 5000})
     r_dt = c_dt.ingest(f1_small, 220.0, scan_fn=lambda _b, _r: {"ATK": 5000})
     assert r_dt["needs_fallback"] is True
-    assert r_dt["fallback_reason"] is not None and r_dt["fallback_reason"].startswith("dt_exceeded:")
+    assert r_dt["fallback_reason"] is not None and r_dt["fallback_reason"].startswith(
+        "dt_exceeded:"
+    )
 
     # 2. Extreme scroll jump: |dy| > 320 px
     c_dy = sss.ScrollStreamCollector()
     c_dy.ingest(f0, 0.0, scan_fn=lambda _b, _r: {"ATK": 5000})
     r_dy = c_dy.ingest(f1_huge, 50.0, scan_fn=lambda _b, _r: {"ATK": 5000})
     assert r_dy["needs_fallback"] is True
-    assert r_dy["fallback_reason"] is not None and r_dy["fallback_reason"].startswith("dy_exceeded:")
+    assert r_dy["fallback_reason"] is not None and r_dy["fallback_reason"].startswith(
+        "dy_exceeded:"
+    )
 
     # 3. Screen tearing / loading screen / page switch: corr < 0.75
     torn = f0.copy()
@@ -262,7 +309,9 @@ def test_fail_closed_sentinel_dt_dy_and_tearing_100pct_trigger():
     c_tear.ingest(f0, 0.0, scan_fn=lambda _b, _r: {"ATK": 5000})
     r_tear = c_tear.ingest(torn, 33.3, scan_fn=lambda _b, _r: {"ATK": 5000})
     assert r_tear["needs_fallback"] is True
-    assert r_tear["fallback_reason"] is not None and r_tear["fallback_reason"].startswith("low_corr:")
+    assert r_tear["fallback_reason"] is not None and r_tear[
+        "fallback_reason"
+    ].startswith("low_corr:")
     assert r_tear["new_cards"] == []
 
     # Page switch to completely unrelated screen
@@ -271,8 +320,12 @@ def test_fail_closed_sentinel_dt_dy_and_tearing_100pct_trigger():
     c_sw = sss.ScrollStreamCollector()
     c_sw.ingest(f0, 0.0, scan_fn=lambda _b, _r: {"ATK": 5000})
     r_sw = c_sw.ingest(other, 33.3, scan_fn=lambda _b, _r: {"ATK": 5000})
-    assert r_sw["needs_fallback"] is True and r_sw["fallback_reason"].startswith("low_corr:")
-    print(f"[R8-1/Sentinel] dt={r_dt['fallback_reason']} | dy={r_dy['fallback_reason']} | tear={r_tear['fallback_reason']}")
+    assert r_sw["needs_fallback"] is True and r_sw["fallback_reason"].startswith(
+        "low_corr:"
+    )
+    print(
+        f"[R8-1/Sentinel] dt={r_dt['fallback_reason']} | dy={r_dy['fallback_reason']} | tear={r_tear['fallback_reason']}"
+    )
 
 
 def test_flat_black_solid_and_noisy_frames_fail_closed():
@@ -283,19 +336,35 @@ def test_flat_black_solid_and_noisy_frames_fail_closed():
     gray = np.full((720, 1280, 3), 128, dtype=np.uint8)
     f0 = _render_scrolled_page(_make_card_specs(2), 0.0)
 
-    for a, b in ((black, black.copy()), (black, black_noisy), (gray, gray.copy()), (black, white), (white, black), (f0, black)):
+    for a, b in (
+        (black, black.copy()),
+        (black, black_noisy),
+        (gray, gray.copy()),
+        (black, white),
+        (white, black),
+        (f0, black),
+    ):
         dy, corr = sss.estimate_scroll_dy(a, b)
         assert np.isfinite(dy) and np.isfinite(corr)
-        assert (dy, corr) == (0.0, 0.0), f"Expected (0.0, 0.0) for flat/black pair, got {(dy, corr)}"
+        assert (dy, corr) == (0.0, 0.0), (
+            f"Expected (0.0, 0.0) for flat/black pair, got {(dy, corr)}"
+        )
 
-    for seq in ([black, black.copy()], [black, black_noisy], [gray, gray.copy()], [black, white]):
+    for seq in (
+        [black, black.copy()],
+        [black, black_noisy],
+        [gray, gray.copy()],
+        [black, white],
+    ):
         col = sss.ScrollStreamCollector()
         r0 = col.ingest(seq[0], 0.0, scan_fn=lambda _b, _r: {"ATK": 5000})
         r1 = col.ingest(seq[1], 33.3, scan_fn=lambda _b, _r: {"ATK": 5000})
         assert r0["needs_fallback"] is False and r0["static_skipped"] is False
         assert r1["needs_fallback"] is True and r1["static_skipped"] is False
         assert r1["dy_px"] == 0.0 and r1["corr"] == 0.0
-        assert r1["fallback_reason"] is not None and r1["fallback_reason"].startswith("low_corr:")
+        assert r1["fallback_reason"] is not None and r1["fallback_reason"].startswith(
+            "low_corr:"
+        )
 
 
 def test_early_stop_brake_hits_immediately_with_live_click_coords():
@@ -309,7 +378,12 @@ def test_early_stop_brake_hits_immediately_with_live_click_coords():
     braked = None
     for i, bgr in enumerate(frames):
         st["idx"] = i
-        res = col.ingest(bgr, i * 33.33, scan_fn=scan_fn, brake_predicate=lambda c: c["ATK"] >= target_atk)
+        res = col.ingest(
+            bgr,
+            i * 33.33,
+            scan_fn=scan_fn,
+            brake_predicate=lambda c: c["ATK"] >= target_atk,
+        )
         if res["should_brake"]:
             braked = (i, res)
             break
@@ -324,9 +398,13 @@ def test_early_stop_brake_hits_immediately_with_live_click_coords():
     assert bx <= cx <= bx + bw and by <= cy <= by + bh
     # Live coordinates must match the card's actual screen band on the brake frame
     expected_yc = 176 + 5 * 166 + 73 - offsets[bi]
-    assert abs(cy - expected_yc) <= 30.0, f"Brake click Y={cy} does not match live card center {expected_yc}"
+    assert abs(cy - expected_yc) <= 30.0, (
+        f"Brake click Y={cy} does not match live card center {expected_yc}"
+    )
     assert col.summary()["scan_calls"] <= 6, "Brake must stop scanning remaining cards"
-    print(f"[R8-1/Brake] hit at frame={bi}/{len(frames)} ATK={target_atk} center={bres['brake_center']} scans={col.summary()['scan_calls']}")
+    print(
+        f"[R8-1/Brake] hit at frame={bi}/{len(frames)} ATK={target_atk} center={bres['brake_center']} scans={col.summary()['scan_calls']}"
+    )
 
 
 def _load_real_bgr(path: Path) -> np.ndarray:
@@ -339,7 +417,9 @@ def _load_real_bgr(path: Path) -> np.ndarray:
 def test_real_video18_scroll_stream_regression_optional():
     """Optional real video18 scroll stream regression driven by HAA_R8_SCROLL_FRAMES_DIR (skips when unset)."""
     if REAL_SCROLL_DIR is None or not REAL_SCROLL_DIR.is_dir():
-        pytest.skip("Set HAA_R8_SCROLL_FRAMES_DIR to run real video18 scroll stream regression")
+        pytest.skip(
+            "Set HAA_R8_SCROLL_FRAMES_DIR to run real video18 scroll stream regression"
+        )
     if not sfs.is_tiny_ocr_available():
         pytest.skip("Tiny OCR DLL unavailable")
 
@@ -349,8 +429,21 @@ def test_real_video18_scroll_stream_regression_optional():
     files = sorted(seg1_dir.glob("*.png"))
     assert len(files) >= 480, f"Expected >=480 frames in seg1_30fps, got {len(files)}"
 
-    gt_tab_b = {(70, 8499, 5148), (83, 14290, 3123), (90, 12590, 7473), (14, 1903, 913), (70, 5454, 7225), (74, 8876, 5777)}
-    gt_tab_a = {(65, 8369, 3825), (70, 9086, 4001), (70, 7104, 5576), (70, 8775, 4667), (22, 3246, 1232)}
+    gt_tab_b = {
+        (70, 8499, 5148),
+        (83, 14290, 3123),
+        (90, 12590, 7473),
+        (14, 1903, 913),
+        (70, 5454, 7225),
+        (74, 8876, 5777),
+    }
+    gt_tab_a = {
+        (65, 8369, 3825),
+        (70, 9086, 4001),
+        (70, 7104, 5576),
+        (70, 8775, 4667),
+        (22, 3246, 1232),
+    }
 
     with tiny.TinyOcrEngine() as eng:
         for label, s_idx, e_idx, step, dt_ms, gt, expect_fb in (
@@ -373,7 +466,7 @@ def test_real_video18_scroll_stream_regression_optional():
                 assert sm["duplicate_rate"] < 0.05, f"{label} dup rate >= 5%: {sm}"
             print(
                 f"[R8-1/Real {label}] recall={len(got & gt)}/{len(gt)} (100%) scans={sm['scan_calls']} "
-                f"dup={sm['duplicate_rate']*100:.1f}% dy_p50={sm['dy_ms_p50']:.3f}ms fb={sm['needs_fallback']}"
+                f"dup={sm['duplicate_rate'] * 100:.1f}% dy_p50={sm['dy_ms_p50']:.3f}ms fb={sm['needs_fallback']}"
             )
 
         # Tab switch & page exit must trigger low_corr fail-closed sentinel
@@ -381,4 +474,8 @@ def test_real_video18_scroll_stream_regression_optional():
             col = sss.ScrollStreamCollector(engine=eng)
             for i, f in enumerate(files[s_idx:e_idx]):
                 col.ingest(_load_real_bgr(f), i * 33.33)
-            assert col.needs_fallback and col.fallback_reason and col.fallback_reason.startswith("low_corr:")
+            assert (
+                col.needs_fallback
+                and col.fallback_reason
+                and col.fallback_reason.startswith("low_corr:")
+            )

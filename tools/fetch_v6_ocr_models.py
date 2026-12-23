@@ -85,12 +85,19 @@ def download_verified(
         tmp_path: Path | None = None
         try:
             print(f"[DOWNLOAD] ({attempt}/{retries}) {url} -> {dest}")
-            req = urllib.request.Request(url, headers={"User-Agent": "HAA-Model-Fetcher/1.0"})
-            fd, tmp_name = tempfile.mkstemp(dir=str(dest.parent), prefix=f".{dest.name}.", suffix=".tmp")
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "HAA-Model-Fetcher/1.0"}
+            )
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(dest.parent), prefix=f".{dest.name}.", suffix=".tmp"
+            )
             tmp_path = Path(tmp_name)
             digest = hashlib.sha256()
             total = 0
-            with os.fdopen(fd, "wb") as out, urllib.request.urlopen(req, timeout=timeout) as resp:
+            with (
+                os.fdopen(fd, "wb") as out,
+                urllib.request.urlopen(req, timeout=timeout) as resp,
+            ):
                 while True:
                     chunk = resp.read(CHUNK_SIZE)
                     if not chunk:
@@ -109,7 +116,10 @@ def download_verified(
             return actual
         except (OSError, urllib.error.URLError, ValueError) as exc:
             last_err = exc
-            print(f"[WARN] Attempt {attempt}/{retries} failed for {dest.name}: {exc}", file=sys.stderr)
+            print(
+                f"[WARN] Attempt {attempt}/{retries} failed for {dest.name}: {exc}",
+                file=sys.stderr,
+            )
             if tmp_path is not None:
                 tmp_path.unlink(missing_ok=True)
             if attempt < retries:
@@ -179,10 +189,24 @@ def fetch_tiny(tiny_onnx: Path, retries: int = MAX_RETRIES) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Fetch pinned PP-OCRv6 Small/Tiny ONNX models with SHA-256 verification.")
-    parser.add_argument("--small-dir", type=Path, default=None, help="Output directory for v6-small (det.onnx, rec.onnx, keys.txt)")
-    parser.add_argument("--tiny-onnx", type=Path, default=None, help="Output path for v6-tiny rec ONNX")
-    parser.add_argument("--retries", type=int, default=MAX_RETRIES, help="Download retry attempts per file")
+    parser = argparse.ArgumentParser(
+        description="Fetch pinned PP-OCRv6 Small/Tiny ONNX models with SHA-256 verification."
+    )
+    parser.add_argument(
+        "--small-dir",
+        type=Path,
+        default=None,
+        help="Output directory for v6-small (det.onnx, rec.onnx, keys.txt)",
+    )
+    parser.add_argument(
+        "--tiny-onnx", type=Path, default=None, help="Output path for v6-tiny rec ONNX"
+    )
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=MAX_RETRIES,
+        help="Download retry attempts per file",
+    )
     args = parser.parse_args(argv)
 
     if args.small_dir is None and args.tiny_onnx is None:

@@ -12,7 +12,9 @@ act_mgr = getattr(_utils, "act_mgr", None)
 def _task_succeeded(result) -> bool:
     if act_mgr is not None and hasattr(act_mgr, "task_succeeded"):
         return act_mgr.task_succeeded(result)
-    return result is not None and getattr(getattr(result, "status", None), "succeeded", False)
+    return result is not None and getattr(
+        getattr(result, "status", None), "succeeded", False
+    )
 
 
 def _close_team_select(context: Context, argv: CustomAction.RunArg) -> bool:
@@ -92,7 +94,9 @@ class TeamSelect(CustomAction):
     @classmethod
     def _is_team_modal_open(cls, context: Context):
         capture = context.tasker.controller.post_screencap().wait()
-        if hasattr(capture, "status") and not getattr(capture.status, "succeeded", True):
+        if hasattr(capture, "status") and not getattr(
+            capture.status, "succeeded", True
+        ):
             return False, None
         image = context.tasker.controller.cached_image
 
@@ -116,7 +120,9 @@ class TeamSelect(CustomAction):
                 }
             },
         )
-        if x_res is not None and (getattr(x_res, "hit", False) or getattr(x_res, "best_result", None)):
+        if x_res is not None and (
+            getattr(x_res, "hit", False) or getattr(x_res, "best_result", None)
+        ):
             return True, image
 
         row_res = context.run_recognition(
@@ -134,7 +140,10 @@ class TeamSelect(CustomAction):
             },
         )
         rows = getattr(row_res, "filtered_results", None) or []
-        if any(re.search(r"team\s*\d+", str(getattr(r, "text", "") or ""), re.IGNORECASE) for r in rows):
+        if any(
+            re.search(r"team\s*\d+", str(getattr(r, "text", "") or ""), re.IGNORECASE)
+            for r in rows
+        ):
             return True, image
 
         return False, image
@@ -153,11 +162,15 @@ class TeamSelect(CustomAction):
                     image,
                     pipeline_override={
                         "UtilsOCR": {
-                            "recognition": {"param": {"roi": cls.LOADING_ROI, "expected": "LOADING"}}
+                            "recognition": {
+                                "param": {"roi": cls.LOADING_ROI, "expected": "LOADING"}
+                            }
                         }
                     },
                 )
-                if not (load_res is not None and getattr(load_res, "best_result", None)):
+                if not (
+                    load_res is not None and getattr(load_res, "best_result", None)
+                ):
                     break
                 if not ActionContext.sleep_probe(context, wait_idx):
                     return False
@@ -174,10 +187,20 @@ class TeamSelect(CustomAction):
                             "type": "OCR",
                             "param": {
                                 "expected": [
-                                    "选择队伍", "队伍选择", "^选择$", "^队伍$",
-                                    "Select Team", "^Select$", "^Team$",
-                                    "選擇隊伍", "^選擇$", "^隊伍$",
-                                    "チーム選択", "チーム", "^選択$", "^チーム$",
+                                    "选择队伍",
+                                    "队伍选择",
+                                    "^选择$",
+                                    "^队伍$",
+                                    "Select Team",
+                                    "^Select$",
+                                    "^Team$",
+                                    "選擇隊伍",
+                                    "^選擇$",
+                                    "^隊伍$",
+                                    "チーム選択",
+                                    "チーム",
+                                    "^選択$",
+                                    "^チーム$",
                                 ],
                                 # 队伍选择按钮位于解散队伍右侧，避免误点解散按钮。
                                 "roi": cls.TEAM_BTN_ROI,
@@ -192,14 +215,21 @@ class TeamSelect(CustomAction):
                 logger.warning(f"第 {click_try + 1} 次未识别到「选择队伍」按钮")
                 if cls._is_real_image(image):
                     capture = context.tasker.controller.post_screencap().wait()
-                    if not hasattr(capture, "status") or getattr(capture.status, "succeeded", True):
+                    if not hasattr(capture, "status") or getattr(
+                        capture.status, "succeeded", True
+                    ):
                         cur_img = context.tasker.controller.cached_image
                         rank_res = context.run_recognition(
                             "UtilsOCR",
                             cur_img,
                             pipeline_override={
                                 "UtilsOCR": {
-                                    "recognition": {"param": {"roi": cls.SUPPORT_RANK_ROI, "expected": ["RANK", "Rank"]}}
+                                    "recognition": {
+                                        "param": {
+                                            "roi": cls.SUPPORT_RANK_ROI,
+                                            "expected": ["RANK", "Rank"],
+                                        }
+                                    }
                                 }
                             },
                         )
@@ -207,14 +237,18 @@ class TeamSelect(CustomAction):
                             getattr(rank_res, "best_result", None)
                             or getattr(rank_res, "filtered_results", None)
                         ):
-                            logger.error("未能打开队伍选择面板：当前仍停留在助战选择界面")
+                            logger.error(
+                                "未能打开队伍选择面板：当前仍停留在助战选择界面"
+                            )
                             return False
                 if not ActionContext.sleep_probe(context, click_try, schedule=(0.35,)):
                     return False
                 continue
 
             for poll_idx in range(5):
-                if not ActionContext.sleep_probe(context, poll_idx, schedule=(0.35, 0.35, 0.4)):
+                if not ActionContext.sleep_probe(
+                    context, poll_idx, schedule=(0.35, 0.35, 0.4)
+                ):
                     return False
                 opened, _ = cls._is_team_modal_open(context)
                 if opened:
@@ -273,7 +307,7 @@ class TeamSelect(CustomAction):
 
                 visible_nums: list[int] = []
                 target_row = None
-                for team in (getattr(team_list, "filtered_results", None) or []):
+                for team in getattr(team_list, "filtered_results", None) or []:
                     txt = str(getattr(team, "text", "") or "").strip()
                     match_num = re.search(r"team\s*(\d+)", txt, re.IGNORECASE)
                     if not match_num:
@@ -313,14 +347,18 @@ class TeamSelect(CustomAction):
                 window_sig = tuple(sorted(set(visible_nums)))
                 scroll_up = bool(visible_nums and min(visible_nums) > param)
                 if window_sig and window_sig in seen_windows and len(seen_windows) >= 2:
-                    logger.warning(f"队伍列表页未再变化 (可见: {list(window_sig)})，停止重复滑动")
+                    logger.warning(
+                        f"队伍列表页未再变化 (可见: {list(window_sig)})，停止重复滑动"
+                    )
                     break
                 if window_sig:
                     seen_windows.add(window_sig)
 
                 begin = [450, 220, 10, 10] if scroll_up else [450, 560, 10, 10]
                 end = [450, 560, 10, 10] if scroll_up else [450, 220, 10, 10]
-                logger.info(f"第 {attempt} 次{'上滑' if scroll_up else '下滑'}寻找队伍 Team {param}...")
+                logger.info(
+                    f"第 {attempt} 次{'上滑' if scroll_up else '下滑'}寻找队伍 Team {param}..."
+                )
                 context.run_action(
                     "UtilsSwipe",
                     box=self.TEAM_LIST_ROI,
@@ -336,7 +374,9 @@ class TeamSelect(CustomAction):
                 if not ActionContext.sleep_probe(context, 0, schedule=(0.35,)):
                     return False
 
-            logger.error(f"选择队伍失败：未找到队伍 Team {param}（已尝试 {max_attempts} 次）")
+            logger.error(
+                f"选择队伍失败：未找到队伍 Team {param}（已尝试 {max_attempts} 次）"
+            )
             self._safe_go_back_home(context)
             return False
         finally:

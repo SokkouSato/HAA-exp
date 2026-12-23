@@ -20,14 +20,23 @@ except (ImportError, ModuleNotFoundError):
 
 try:
     from utils import perf_telemetry as _pt
+
     _perf_span = getattr(_pt, "safe_span", None) or _pt.span
 except Exception:
-    class _NoopSpan:
-        def set(self, **_kw): return self
-        def __enter__(self): return self
-        def __exit__(self, *_a): return False
 
-    def _perf_span(*_a, **_kw): return _NoopSpan()
+    class _NoopSpan:
+        def set(self, **_kw):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _perf_span(*_a, **_kw):
+        return _NoopSpan()
+
 
 try:
     from utils.resource_repo import CONFIRM_BACK_MARKERS
@@ -106,7 +115,9 @@ _ALL_MARKERS = (
 )
 
 _RESTORE_PLUS_RE = re.compile(r"\+\s*(\d+)")
-_RESTORE_LABEL_RE = re.compile(r"(?:体力|體力|スタミナ|stamina|ap)\s*(?:を|[:：])?\s*\+?\s*(\d+)", re.IGNORECASE)
+_RESTORE_LABEL_RE = re.compile(
+    r"(?:体力|體力|スタミナ|stamina|ap)\s*(?:を|[:：])?\s*\+?\s*(\d+)", re.IGNORECASE
+)
 _RESTORE_RECOVER_RE = re.compile(r"\brecover\s*\+?\s*(\d+)", re.IGNORECASE)
 
 _REMAINING_PATTERNS = (
@@ -153,7 +164,13 @@ def _join_row_texts(parts: list[str]) -> str:
         piece = (part or "").strip()
         if not piece:
             continue
-        if merged and merged[-1].isascii() and merged[-1].isalnum() and piece[0].isascii() and piece[0].isalnum():
+        if (
+            merged
+            and merged[-1].isascii()
+            and merged[-1].isalnum()
+            and piece[0].isascii()
+            and piece[0].isalnum()
+        ):
             merged += " " + piece
         else:
             merged += piece
@@ -200,10 +217,12 @@ def _group_ocr_rows(results) -> list[dict]:
         min_y = min(it[2][1] for it in items)
         max_x = max(it[2][0] + it[2][2] for it in items)
         max_y = max(it[2][1] + it[2][3] for it in items)
-        rows.append({
-            "text": _join_row_texts([it[1] for it in items]),
-            "box": [min_x, min_y, max_x - min_x, max_y - min_y],
-        })
+        rows.append(
+            {
+                "text": _join_row_texts([it[1] for it in items]),
+                "box": [min_x, min_y, max_x - min_x, max_y - min_y],
+            }
+        )
     rows.extend(unboxed)
     return rows
 
@@ -296,7 +315,9 @@ def _is_stone_row_text(text: str) -> bool:
     norm = unicodedata.normalize("NFKC", text or "").strip().lower()
     if not norm:
         return False
-    return any(marker in norm for marker in _STONE_MARKERS) or bool(_STONE_WORD_RE.search(norm))
+    return any(marker in norm for marker in _STONE_MARKERS) or bool(
+        _STONE_WORD_RE.search(norm)
+    )
 
 
 def try_scan_stamina_dialog_tiny(
@@ -346,7 +367,10 @@ def try_scan_stamina_dialog_tiny(
                 kind = classify_potion_row(cleaned)
                 if kind is None or kind in seen_potions:
                     return None
-                if parse_restore_ap(cleaned) is None or parse_remaining_count(cleaned) is None:
+                if (
+                    parse_restore_ap(cleaned) is None
+                    or parse_remaining_count(cleaned) is None
+                ):
                     return None
                 seen_potions.add(kind)
             synthetic_items.append(SimpleNamespace(text=cleaned, box=list(roi)))
@@ -401,7 +425,9 @@ class CombatDrink(CustomAction):
         drinks = self._session(context or self._active_context).drink_times
         drinks[item] = drinks.get(item, 0) + 1
         if restore_ap is not None and restore_ap > 0:
-            drinks[RESTORED_AP_KEY] = _safe_nonneg_int(drinks.get(RESTORED_AP_KEY, 0), 0) + int(restore_ap)
+            drinks[RESTORED_AP_KEY] = _safe_nonneg_int(
+                drinks.get(RESTORED_AP_KEY, 0), 0
+            ) + int(restore_ap)
 
     @staticmethod
     def _parse_action_param(raw_param) -> dict:
@@ -420,7 +446,8 @@ class CombatDrink(CustomAction):
     def _click(context, box):
         box = [box[i] for i in range(4)]
         result = context.run_action(
-            "UtilsClick", box,
+            "UtilsClick",
+            box,
             pipeline_override={"UtilsClick": {"action": {"param": {"target": box}}}},
         )
         return result is not None and result.success
@@ -428,16 +455,23 @@ class CombatDrink(CustomAction):
     @staticmethod
     def _ocr(context, image, roi, expected):
         return context.run_recognition(
-            "UtilsOCR", image,
-            pipeline_override={"UtilsOCR": {"recognition": {"param": {
-                "roi": roi, "expected": expected
-            }}}},
+            "UtilsOCR",
+            image,
+            pipeline_override={
+                "UtilsOCR": {
+                    "recognition": {"param": {"roi": roi, "expected": expected}}
+                }
+            },
         )
 
     def _scan_stamina_dialog(self, context, lang: str | None = None) -> dict[str, dict]:
         context.tasker.controller.post_screencap().wait()
         image = context.tasker.controller.cached_image
-        resolved_lang = lang if lang is not None else getattr(self._session(context), "current_lang", "")
+        resolved_lang = (
+            lang
+            if lang is not None
+            else getattr(self._session(context), "current_lang", "")
+        )
         with _perf_span(
             "combat_drink_parse",
             backend="utils_ocr",
@@ -460,7 +494,11 @@ class CombatDrink(CustomAction):
             ocr_res = self._ocr(context, image, list(DIALOG_OCR_ROI), [""])
             results = []
             if ocr_res is not None:
-                results = getattr(ocr_res, "filtered_results", None) or getattr(ocr_res, "all_results", None) or []
+                results = (
+                    getattr(ocr_res, "filtered_results", None)
+                    or getattr(ocr_res, "all_results", None)
+                    or []
+                )
             return parse_stamina_dialog(results)
 
     def _dp_transition_seen(self, context, image):
@@ -475,10 +513,18 @@ class CombatDrink(CustomAction):
         if battle is not None and battle.best_result:
             return True
         support = context.run_recognition(
-            "UtilsTemplateMatch", image,
-            pipeline_override={"UtilsTemplateMatch": {"recognition": {"param": {
-                "template": "fight/support/support_default.png", "roi": [110, 93, 799, 72]
-            }}}},
+            "UtilsTemplateMatch",
+            image,
+            pipeline_override={
+                "UtilsTemplateMatch": {
+                    "recognition": {
+                        "param": {
+                            "template": "fight/support/support_default.png",
+                            "roi": [110, 93, 799, 72],
+                        }
+                    }
+                }
+            },
         )
         return support is not None and bool(support.best_result)
 
@@ -499,13 +545,23 @@ class CombatDrink(CustomAction):
                 }
             },
         )
-        if is_pre_drink and not getattr(getattr(context, "tasker", None), "stopping", False):
+        if is_pre_drink and not getattr(
+            getattr(context, "tasker", None), "stopping", False
+        ):
             try:
                 context.run_task("Global.GoBackToHomePage")
             except Exception:
                 pass
 
-    def drink(self, context, item, drink_limit, markers, target_box=None, restore_ap: int | None = None):
+    def drink(
+        self,
+        context,
+        item,
+        drink_limit,
+        markers,
+        target_box=None,
+        restore_ap: int | None = None,
+    ):
         if drink_limit is not None:
             limit_val = _safe_nonneg_int(drink_limit.get(item, 0), 0)
             if limit_val <= self.drink_times.get(item, 0):
@@ -520,12 +576,20 @@ class CombatDrink(CustomAction):
                 itemin = self._ocr(context, image, [328, 172, 622, 84], "DP")
             else:
                 itemin = context.run_recognition(
-                    "UtilsTemplateMatch", image,
-                    pipeline_override={"UtilsTemplateMatch": {"recognition": {"param": {
-                        "roi": [282, 125, 789, 465],
-                        "template": f"fight/recovery/{self.DRINK_ITEMS[item]}",
-                        "threshold": 0.8, "order_by": "Score"
-                    }}}},
+                    "UtilsTemplateMatch",
+                    image,
+                    pipeline_override={
+                        "UtilsTemplateMatch": {
+                            "recognition": {
+                                "param": {
+                                    "roi": [282, 125, 789, 465],
+                                    "template": f"fight/recovery/{self.DRINK_ITEMS[item]}",
+                                    "threshold": 0.8,
+                                    "order_by": "Score",
+                                }
+                            }
+                        }
+                    },
                 )
             if itemin is None or not itemin.best_result:
                 return False
@@ -545,25 +609,42 @@ class CombatDrink(CustomAction):
             context.tasker.controller.post_screencap().wait()
             image = context.tasker.controller.cached_image
             confirm = self._ocr(context, image, [282, 348, 716, 354], markers[0])
-            if confirm is not None and confirm.best_result and confirm.best_result.text in markers:
+            if (
+                confirm is not None
+                and confirm.best_result
+                and confirm.best_result.text in markers
+            ):
                 if not self._click(context, confirm.best_result.box):
                     return False
                 if item != "Ranpoil":
                     self._record_use(item, context=context, restore_ap=restore_ap)
                 acknowledgement = context.run_task(
                     "UtilsOCR",
-                    pipeline_override={"UtilsOCR": {
-                        "recognition": {"param": {"roi": [282, 348, 716, 354], "expected": markers[0]}},
-                        "action": {"type": "Click"}
-                    }},
+                    pipeline_override={
+                        "UtilsOCR": {
+                            "recognition": {
+                                "param": {
+                                    "roi": [282, 348, 716, 354],
+                                    "expected": markers[0],
+                                }
+                            },
+                            "action": {"type": "Click"},
+                        }
+                    },
                 )
                 if not act_mgr.task_succeeded(acknowledgement):
-                    logger.error(f"{ITEM_DISPLAY_NAMES.get(item, item)} 已提交使用请求，但恢复结果未确认")
+                    logger.error(
+                        f"{ITEM_DISPLAY_NAMES.get(item, item)} 已提交使用请求，但恢复结果未确认"
+                    )
                     return False
                 logger.info(f"{ITEM_DISPLAY_NAMES.get(item, item)} 使用成功")
                 return True
             if item == "Ranpoil":
-                transition_hits = transition_hits + 1 if self._dp_transition_seen(context, image) else 0
+                transition_hits = (
+                    transition_hits + 1
+                    if self._dp_transition_seen(context, image)
+                    else 0
+                )
                 if transition_hits >= 2:
                     logger.info("DP 补给后已进入后续画面")
                     return True
@@ -572,7 +653,15 @@ class CombatDrink(CustomAction):
         logger.error(f"未能确认 {ITEM_DISPLAY_NAMES.get(item, item)} 恢复成功")
         return False
 
-    def _run_target_ap(self, context, session, target_ap: int, markers, is_pre_drink: bool, lang: str | None = None) -> bool:
+    def _run_target_ap(
+        self,
+        context,
+        session,
+        target_ap: int,
+        markers,
+        is_pre_drink: bool,
+        lang: str | None = None,
+    ) -> bool:
         restored = self._get_restored_ap(context)
         remaining_need = max(0, target_ap - restored)
 
@@ -580,12 +669,16 @@ class CombatDrink(CustomAction):
             if is_pre_drink:
                 logger.error("体力不足且目标补充体力为 0（未启用体力药），停止本次作战")
             else:
-                logger.warning("体力已耗尽且目标补充体力为 0（未启用体力药），结束连刷并返回主页")
+                logger.warning(
+                    "体力已耗尽且目标补充体力为 0（未启用体力药），结束连刷并返回主页"
+                )
             self._close_popup(context, markers, is_pre_drink)
             return False
 
         if remaining_need <= 0:
-            logger.info(f"目标补充体力已达标（累计已补充 {restored}/{target_ap} 体力），停止喝药并结束连刷")
+            logger.info(
+                f"目标补充体力已达标（累计已补充 {restored}/{target_ap} 体力），停止喝药并结束连刷"
+            )
             self._close_popup(context, markers, is_pre_drink)
             return False
 
@@ -649,9 +742,13 @@ class CombatDrink(CustomAction):
                 return False
 
         if is_pre_drink:
-            logger.error(f"未能成功使用可用体力药（累计已补充 {restored}/{target_ap} 体力），停止本次作战")
+            logger.error(
+                f"未能成功使用可用体力药（累计已补充 {restored}/{target_ap} 体力），停止本次作战"
+            )
         else:
-            logger.warning(f"未能成功使用可用体力药（累计已补充 {restored}/{target_ap} 体力），结束连刷并返回主页")
+            logger.warning(
+                f"未能成功使用可用体力药（累计已补充 {restored}/{target_ap} 体力），结束连刷并返回主页"
+            )
         self._close_popup(context, markers, is_pre_drink)
         return False
 
@@ -673,7 +770,9 @@ class CombatDrink(CustomAction):
             # 包含弹窗标题和返回按钮，不能只用道具数量所在的区域判断语言。
             lang = getattr(session, "current_lang", "")
             if lang not in CONFIRM_BACK_MARKERS:
-                lang = act_mgr.detect_lang(context, [0, 0, 1070, 595], ignore=session.IGNORE_LIST)
+                lang = act_mgr.detect_lang(
+                    context, [0, 0, 1070, 595], ignore=session.IGNORE_LIST
+                )
             markers = CONFIRM_BACK_MARKERS.get(lang)
             if markers is None:
                 logger.error("无法确定补给界面语言")
@@ -682,7 +781,9 @@ class CombatDrink(CustomAction):
             # 1) 目标补充体力模式（新版体力药配置，含平滑兼容空参默认 0）
             if "target_ap" in param:
                 target_ap = _safe_nonneg_int(param.get("target_ap"), 0)
-                return self._run_target_ap(context, session, target_ap, markers, is_pre_drink, lang=lang)
+                return self._run_target_ap(
+                    context, session, target_ap, markers, is_pre_drink, lang=lang
+                )
 
             # 2) 地城灯油 (DP) 模式
             if "Ranpoil" in param:
@@ -703,8 +804,7 @@ class CombatDrink(CustomAction):
 
             # 3) 兼容旧配置字段（未配置或无法解析时安全回退为 0；优先按 微 -> 半 -> 全 顺序）
             legacy_limits = {
-                item: _safe_nonneg_int(param.get(item, 0), 0)
-                for item in AP_PRIORITY
+                item: _safe_nonneg_int(param.get(item, 0), 0) for item in AP_PRIORITY
             }
             if any(legacy_limits.values()):
                 priority = param.get("priority")
@@ -722,7 +822,9 @@ class CombatDrink(CustomAction):
                     if session.drink_times.get(item, 0) > used_before:
                         return False
 
-            return self._run_target_ap(context, session, 0, markers, is_pre_drink, lang=lang)
+            return self._run_target_ap(
+                context, session, 0, markers, is_pre_drink, lang=lang
+            )
         finally:
             self._active_context = prev_ctx
             timeout_mgr.stop_monitoring(argv.node_name)

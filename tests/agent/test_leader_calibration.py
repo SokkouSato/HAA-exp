@@ -15,8 +15,10 @@ class OpeningScreen:
         self.cancel_during_wait = cancel_during_wait
         self.screen = "opening"
         self.events = []
-        self.tasker = NS(stopping=False, controller=NS(
-            cached_image="opening", post_screencap=self.capture))
+        self.tasker = NS(
+            stopping=False,
+            controller=NS(cached_image="opening", post_screencap=self.capture),
+        )
 
     def capture(self):
         self.events.append("capture")
@@ -47,13 +49,18 @@ class OpeningScreen:
 
 class LeaderCalibrationTests(unittest.TestCase):
     def setUp(self):
-        self.module = load_agent_module("agent/custom/action/auto_combat.py",
-            proj_path=NS(AUTO_COMBAT_DIR="unused"), act_mgr=Mock())
+        self.module = load_agent_module(
+            "agent/custom/action/auto_combat.py",
+            proj_path=NS(AUTO_COMBAT_DIR="unused"),
+            act_mgr=Mock(),
+        )
         self.action = self.module.AutoCombat()
 
     def calibrate(self, screen):
-        with patch.object(self.module.time, "monotonic", side_effect=lambda: screen.now), \
-             patch.object(self.module.time, "sleep"):
+        with (
+            patch.object(self.module.time, "monotonic", side_effect=lambda: screen.now),
+            patch.object(self.module.time, "sleep"),
+        ):
             return self.action._get_posL(screen)
 
     def test_opening_knockback_uses_fresh_settled_frame(self):

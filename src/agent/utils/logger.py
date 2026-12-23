@@ -187,7 +187,11 @@ class _HaaLogger:
                 pass
 
     def add(self, sink: Any, level: str | int = "DEBUG", **_kwargs: Any) -> int:
-        lvl = getattr(logging, level.upper(), logging.DEBUG) if isinstance(level, str) else int(level)
+        lvl = (
+            getattr(logging, level.upper(), logging.DEBUG)
+            if isinstance(level, str)
+            else int(level)
+        )
         if hasattr(sink, "write"):
             handler: logging.Handler = logging.StreamHandler(sink)
             handler.setFormatter(_ConsoleFormatter())
@@ -199,7 +203,14 @@ class _HaaLogger:
         handler.setLevel(lvl)
         return self._register_handler(handler)
 
-    def _log(self, level: int, message: Any, args: tuple[Any, ...], kwargs: dict[str, Any], exc_info: Any = False) -> None:
+    def _log(
+        self,
+        level: int,
+        message: Any,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        exc_info: Any = False,
+    ) -> None:
         text = _format_message(message, args, kwargs)
         self._inner.log(level, "%s", text, exc_info=exc_info, stacklevel=3)
 

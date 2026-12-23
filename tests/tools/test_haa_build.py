@@ -40,7 +40,12 @@ class HaaBuildTests(unittest.TestCase):
             copied = haa_build.copy_shared_maa_dlls(src, dst)
             self.assertEqual(
                 sorted(copied),
-                ["MaaAdbControlUnit.dll", "MaaAgentClient.dll", "MaaAgentServer.dll", "MaaFramework.dll"],
+                [
+                    "MaaAdbControlUnit.dll",
+                    "MaaAgentClient.dll",
+                    "MaaAgentServer.dll",
+                    "MaaFramework.dll",
+                ],
             )
             self.assertFalse((dst / "MaaWin32ControlUnit.dll").exists())
             self.assertFalse((dst / "ViGEmClient.dll").exists())
@@ -50,16 +55,40 @@ class HaaBuildTests(unittest.TestCase):
             repo_assets = Path(tmp) / "assets"
             dist_assets = Path(tmp) / "dist_assets"
             (repo_assets / "resource" / "base" / "pipeline").mkdir(parents=True)
-            (repo_assets / "MaaCommonAssets" / "OCR" / "ppocr_v5" / "zh_cn").mkdir(parents=True)
-            (repo_assets / "MaaCommonAssets" / "OCR" / "ppocr_v5" / "zh_cn-server").mkdir(parents=True)
-            (repo_assets / "interface.json").write_text('{"interface_version":2}', encoding="utf-8")
+            (repo_assets / "MaaCommonAssets" / "OCR" / "ppocr_v5" / "zh_cn").mkdir(
+                parents=True
+            )
+            (
+                repo_assets / "MaaCommonAssets" / "OCR" / "ppocr_v5" / "zh_cn-server"
+            ).mkdir(parents=True)
+            (repo_assets / "interface.json").write_text(
+                '{"interface_version":2}', encoding="utf-8"
+            )
             (repo_assets / "icon.png").write_bytes(b"png")
-            (repo_assets / "MaaCommonAssets" / "OCR" / "ppocr_v5" / "zh_cn" / "det.onnx").write_bytes(b"v5")
-            (repo_assets / "MaaCommonAssets" / "OCR" / "ppocr_v5" / "zh_cn-server" / "det.onnx").write_bytes(b"huge")
+            (
+                repo_assets
+                / "MaaCommonAssets"
+                / "OCR"
+                / "ppocr_v5"
+                / "zh_cn"
+                / "det.onnx"
+            ).write_bytes(b"v5")
+            (
+                repo_assets
+                / "MaaCommonAssets"
+                / "OCR"
+                / "ppocr_v5"
+                / "zh_cn-server"
+                / "det.onnx"
+            ).write_bytes(b"huge")
 
             haa_build.stage_assets(repo_assets, dist_assets)
             self.assertTrue((dist_assets / "interface.json").is_file())
-            self.assertTrue((dist_assets / "resource" / "base" / "model" / "ocr" / "det.onnx").is_file())
+            self.assertTrue(
+                (
+                    dist_assets / "resource" / "base" / "model" / "ocr" / "det.onnx"
+                ).is_file()
+            )
             self.assertFalse((dist_assets / "MaaCommonAssets").exists())
 
     def test_write_docs_and_filelist_and_zip_prefix(self):
@@ -91,7 +120,9 @@ class HaaBuildTests(unittest.TestCase):
             tpl_dir.mkdir()
             tpl = tpl_dir / "sample.png"
 
-            Image.new("RGBA", (1024, 1024), (240, 160, 32, 255)).save(icon, compress_level=0)
+            Image.new("RGBA", (1024, 1024), (240, 160, 32, 255)).save(
+                icon, compress_level=0
+            )
             Image.new("RGBA", (128, 128), (10, 20, 30, 255)).save(tpl, compress_level=0)
 
             b_icon, a_icon = optimize_pngs.optimize_icon(icon, max_size=256)
@@ -99,7 +130,9 @@ class HaaBuildTests(unittest.TestCase):
             with Image.open(icon) as im:
                 self.assertLessEqual(im.width, 256)
 
-            cnt, changed, b_dir, a_dir = optimize_pngs.optimize_directory(tpl_dir, workers=2)
+            cnt, changed, b_dir, a_dir = optimize_pngs.optimize_directory(
+                tpl_dir, workers=2
+            )
             self.assertEqual(cnt, 1)
             self.assertEqual(changed, 1)
             self.assertLess(a_dir, b_dir)
@@ -116,7 +149,9 @@ class HaaBuildTests(unittest.TestCase):
             assets_dir = Path(tmp) / "assets"
             (assets_dir / "resource" / "base" / "pipeline").mkdir(parents=True)
             (assets_dir / "interface.json").write_text(
-                json.dumps({"interface_version": 2, "name": "HAA", "version": "v1.0.5"}),
+                json.dumps(
+                    {"interface_version": 2, "name": "HAA", "version": "v1.0.5"}
+                ),
                 encoding="utf-8",
             )
             (assets_dir / "resource" / "base" / "pipeline" / "combat.json").write_text(
@@ -131,7 +166,9 @@ class HaaBuildTests(unittest.TestCase):
 
             # Mutating ONLY interface.json's "version" must NOT change the content hash (prevents bump loops)
             (assets_dir / "interface.json").write_text(
-                json.dumps({"interface_version": 2, "name": "HAA", "version": "v1.0.99"}),
+                json.dumps(
+                    {"interface_version": 2, "name": "HAA", "version": "v1.0.99"}
+                ),
                 encoding="utf-8",
             )
             hash_after_ver_only = haa_build.compute_assets_content_hash(assets_dir)
@@ -142,10 +179,14 @@ class HaaBuildTests(unittest.TestCase):
                 '{"Combat.Entry": {"next": ["Attack"]}}',
                 encoding="utf-8",
             )
-            hash_after_content_change = haa_build.compute_assets_content_hash(assets_dir)
+            hash_after_content_change = haa_build.compute_assets_content_hash(
+                assets_dir
+            )
             self.assertNotEqual(hash1, hash_after_content_change)
 
-    def test_resolve_resource_version_no_spurious_bump_and_deterministic_increment(self):
+    def test_resolve_resource_version_no_spurious_bump_and_deterministic_increment(
+        self,
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             assets_dir = Path(tmp) / "assets"
             state_path = Path(tmp) / "resource-version-state.json"
@@ -155,7 +196,9 @@ class HaaBuildTests(unittest.TestCase):
             iface_path = assets_dir / "interface.json"
             combat_path = pipe_dir / "combat.json"
             iface_path.write_text(
-                json.dumps({"interface_version": 2, "name": "HAA", "version": "v1.0.5"}),
+                json.dumps(
+                    {"interface_version": 2, "name": "HAA", "version": "v1.0.5"}
+                ),
                 encoding="utf-8",
             )
             combat_path.write_text('{"Combat": 1}', encoding="utf-8")
@@ -181,24 +224,32 @@ class HaaBuildTests(unittest.TestCase):
             self.assertTrue(d3.bumped)
             self.assertEqual(d3.reason, "content_changed_auto_bump")
             self.assertNotEqual(d3.content_hash, d1.content_hash)
-            self.assertEqual(json.loads(iface_path.read_text(encoding="utf-8"))["version"], "v1.0.6")
+            self.assertEqual(
+                json.loads(iface_path.read_text(encoding="utf-8"))["version"], "v1.0.6"
+            )
 
             # 4. Subsequent build with identical asset content (even if staged interface.json still says v1.0.5) -> NO extra bump, preserves v1.0.6
             iface_path.write_text(
-                json.dumps({"interface_version": 2, "name": "HAA", "version": "v1.0.5"}),
+                json.dumps(
+                    {"interface_version": 2, "name": "HAA", "version": "v1.0.5"}
+                ),
                 encoding="utf-8",
             )
             d4 = haa_build.resolve_resource_version(assets_dir, state_path)
             self.assertEqual(d4.version, "v1.0.6")
             self.assertFalse(d4.bumped)
             self.assertEqual(d4.reason, "unchanged")
-            self.assertEqual(json.loads(iface_path.read_text(encoding="utf-8"))["version"], "v1.0.6")
+            self.assertEqual(
+                json.loads(iface_path.read_text(encoding="utf-8"))["version"], "v1.0.6"
+            )
 
             # 5. Asset added + explicit manual bump to v1.1.0 -> respects manual bump without double-incrementing
             extra_file = pipe_dir / "event.json"
             extra_file.write_text('{"Event": true}', encoding="utf-8")
             iface_path.write_text(
-                json.dumps({"interface_version": 2, "name": "HAA", "version": "v1.1.0"}),
+                json.dumps(
+                    {"interface_version": 2, "name": "HAA", "version": "v1.1.0"}
+                ),
                 encoding="utf-8",
             )
             d5 = haa_build.resolve_resource_version(assets_dir, state_path)
@@ -212,7 +263,9 @@ class HaaBuildTests(unittest.TestCase):
             self.assertEqual(d6.version, "v1.1.1")
             self.assertTrue(d6.bumped)
             self.assertEqual(d6.reason, "content_changed_auto_bump")
-            self.assertEqual(json.loads(iface_path.read_text(encoding="utf-8"))["version"], "v1.1.1")
+            self.assertEqual(
+                json.loads(iface_path.read_text(encoding="utf-8"))["version"], "v1.1.1"
+            )
 
     def test_build_catalog_icon_index_deterministic_and_relative_only(self):
         import hashlib
@@ -229,7 +282,9 @@ class HaaBuildTests(unittest.TestCase):
 
             b1 = out1.read_bytes()
             b2 = out2.read_bytes()
-            self.assertEqual(hashlib.sha256(b1).hexdigest(), hashlib.sha256(b2).hexdigest())
+            self.assertEqual(
+                hashlib.sha256(b1).hexdigest(), hashlib.sha256(b2).hexdigest()
+            )
             self.assertEqual(
                 hashlib.sha256(checked_in.read_bytes()).hexdigest(),
                 hashlib.sha256(b1).hexdigest(),
@@ -260,7 +315,10 @@ class HaaBuildTests(unittest.TestCase):
                 self.assertNotIn(":", rel)
                 self.assertFalse(rel.startswith("/"))
                 self.assertNotIn("..", rel.split("/"))
-                self.assertTrue((image_root / Path(*rel.split("/"))).is_file(), f"Indexed icon missing: {rel}")
+                self.assertTrue(
+                    (image_root / Path(*rel.split("/"))).is_file(),
+                    f"Indexed icon missing: {rel}",
+                )
 
     def test_stage_assets_generates_catalog_icon_index_and_ships_in_resource_zip(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -271,45 +329,90 @@ class HaaBuildTests(unittest.TestCase):
             idx_root = repo_assets / "index"
             idx_root.mkdir(parents=True)
             (repo_assets / "interface.json").write_text(
-                json.dumps({"interface_version": 2, "name": "HAA", "version": "v1.0.0"}),
+                json.dumps(
+                    {"interface_version": 2, "name": "HAA", "version": "v1.0.0"}
+                ),
                 encoding="utf-8",
             )
 
             # High-star char with default/ + high-star char with non-default skin dir + low-star char + AR + community + support element
             (img_root / "character" / "hero" / "01" / "default").mkdir(parents=True)
-            (img_root / "character" / "hero" / "01" / "default" / "icon_hero01.png").write_bytes(b"png")
+            (
+                img_root / "character" / "hero" / "01" / "default" / "icon_hero01.png"
+            ).write_bytes(b"png")
             (img_root / "character" / "hero" / "02" / "skin1").mkdir(parents=True)
-            (img_root / "character" / "hero" / "02" / "skin1" / "icon_hero02_s1.png").write_bytes(b"png")
+            (
+                img_root / "character" / "hero" / "02" / "skin1" / "icon_hero02_s1.png"
+            ).write_bytes(b"png")
             (img_root / "character" / "mob" / "fire" / "default").mkdir(parents=True)
-            (img_root / "character" / "mob" / "fire" / "default" / "icon_mob_fire.png").write_bytes(b"png")
+            (
+                img_root
+                / "character"
+                / "mob"
+                / "fire"
+                / "default"
+                / "icon_mob_fire.png"
+            ).write_bytes(b"png")
             (img_root / "ar").mkdir(parents=True)
             (img_root / "ar" / "ar_demo.png").write_bytes(b"png")
             (img_root / "fight" / "community").mkdir(parents=True)
-            (img_root / "fight" / "community" / "community_agents.png").write_bytes(b"png")
+            (img_root / "fight" / "community" / "community_agents.png").write_bytes(
+                b"png"
+            )
             (img_root / "fight" / "element").mkdir(parents=True)
             (img_root / "fight" / "element" / "element_fire.png").write_bytes(b"png")
             (img_root / "fight" / "support").mkdir(parents=True)
             (img_root / "fight" / "support" / "support_fire.png").write_bytes(b"png")
 
             (idx_root / "characters.json").write_text(
-                json.dumps({
-                    "hero": {
-                        "01": {"rarity": 5, "element": "fire", "weapon": "slash", "path": "character/hero/01"},
-                        "02": {"rarity": 4, "element": "water", "weapon": "magic", "path": "character/hero/02"},
+                json.dumps(
+                    {
+                        "hero": {
+                            "01": {
+                                "rarity": 5,
+                                "element": "fire",
+                                "weapon": "slash",
+                                "path": "character/hero/01",
+                            },
+                            "02": {
+                                "rarity": 4,
+                                "element": "water",
+                                "weapon": "magic",
+                                "path": "character/hero/02",
+                            },
+                        }
                     }
-                }),
+                ),
                 encoding="utf-8",
             )
             (idx_root / "characters_lowstar.json").write_text(
-                json.dumps({"mob": {"rarity": 2, "weapon": "shoot", "fire": {"path": "character/mob/fire"}}}),
+                json.dumps(
+                    {
+                        "mob": {
+                            "rarity": 2,
+                            "weapon": "shoot",
+                            "fire": {"path": "character/mob/fire"},
+                        }
+                    }
+                ),
                 encoding="utf-8",
             )
             (idx_root / "ar.json").write_text(
-                json.dumps({"ar_demo": {"jp_rawname": "Demo", "rarity": 4, "path": "ar/ar_demo.png"}}),
+                json.dumps(
+                    {
+                        "ar_demo": {
+                            "jp_rawname": "Demo",
+                            "rarity": 4,
+                            "path": "ar/ar_demo.png",
+                        }
+                    }
+                ),
                 encoding="utf-8",
             )
             (idx_root / "ui.json").write_text(
-                json.dumps({"community": {"agents": "fight/community/community_agents.png"}}),
+                json.dumps(
+                    {"community": {"agents": "fight/community/community_agents.png"}}
+                ),
                 encoding="utf-8",
             )
 
@@ -317,18 +420,38 @@ class HaaBuildTests(unittest.TestCase):
             staged_idx = dist_assets / "index" / haa_build.CATALOG_ICON_INDEX_FILENAME
             self.assertTrue(staged_idx.is_file())
             parsed = json.loads(staged_idx.read_text(encoding="utf-8"))
-            self.assertEqual(parsed["characters"]["hero:01"], "character/hero/01/default/icon_hero01.png")
-            self.assertEqual(parsed["characters"]["hero:02"], "character/hero/02/skin1/icon_hero02_s1.png")
-            self.assertEqual(parsed["characters"]["mob:fire"], "character/mob/fire/default/icon_mob_fire.png")
+            self.assertEqual(
+                parsed["characters"]["hero:01"],
+                "character/hero/01/default/icon_hero01.png",
+            )
+            self.assertEqual(
+                parsed["characters"]["hero:02"],
+                "character/hero/02/skin1/icon_hero02_s1.png",
+            )
+            self.assertEqual(
+                parsed["characters"]["mob:fire"],
+                "character/mob/fire/default/icon_mob_fire.png",
+            )
             self.assertEqual(parsed["ar"]["ar_demo"], "ar/ar_demo.png")
-            self.assertEqual(parsed["communities"]["agents"], "fight/community/community_agents.png")
-            self.assertEqual(parsed["support_elements"]["fire"]["element"], "fight/element/element_fire.png")
-            self.assertEqual(parsed["support_elements"]["fire"]["support"], "fight/support/support_fire.png")
+            self.assertEqual(
+                parsed["communities"]["agents"], "fight/community/community_agents.png"
+            )
+            self.assertEqual(
+                parsed["support_elements"]["fire"]["element"],
+                "fight/element/element_fire.png",
+            )
+            self.assertEqual(
+                parsed["support_elements"]["fire"]["support"],
+                "fight/support/support_fire.png",
+            )
 
             res_zip = Path(tmp) / "HAA-resource-v1.0.0.zip"
             haa_build.create_resource_zip_archive(dist_root, res_zip)
             with zipfile.ZipFile(res_zip) as zf:
-                self.assertIn(f"assets/index/{haa_build.CATALOG_ICON_INDEX_FILENAME}", set(zf.namelist()))
+                self.assertIn(
+                    f"assets/index/{haa_build.CATALOG_ICON_INDEX_FILENAME}",
+                    set(zf.namelist()),
+                )
 
             # Resource version resolution remains idempotent with generated index included
             state_path = Path(tmp) / "state.json"
@@ -350,23 +473,40 @@ class HaaBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             staged = Path(tmp) / "assets"
             haa_build.stage_assets(REPO_ROOT / "assets", staged)
-            current = json.loads((staged / "interface.json").read_text(encoding="utf-8"))["version"]
+            current = json.loads(
+                (staged / "interface.json").read_text(encoding="utf-8")
+            )["version"]
             digest = haa_build.compute_assets_content_hash(staged)
             changed = digest != baseline.assets_content_hash
             decision = haa_build.resolve_resource_version(
-                staged, state_path=path, update_interface_json=True,
-                write_state=False, require_baseline=True,
+                staged,
+                state_path=path,
+                update_interface_json=True,
+                write_state=False,
+                require_baseline=True,
             )
             previous = baseline.resource_version
-            expected = current if haa_build.compare_versions(current, previous) > 0 else (
-                haa_build.bump_resource_version(previous) if changed else previous
+            expected = (
+                current
+                if haa_build.compare_versions(current, previous) > 0
+                else (
+                    haa_build.bump_resource_version(previous) if changed else previous
+                )
             )
             self.assertEqual(decision.previous_version, previous)
             self.assertEqual(decision.version, expected)
             self.assertEqual(decision.bumped, changed)
             self.assertEqual(decision.content_hash, digest)
-            self.assertEqual(decision.file_count, len(haa_build.build_assets_content_manifest(staged)))
-            self.assertEqual(json.loads((staged / "interface.json").read_text(encoding="utf-8"))["version"], expected)
+            self.assertEqual(
+                decision.file_count,
+                len(haa_build.build_assets_content_manifest(staged)),
+            )
+            self.assertEqual(
+                json.loads((staged / "interface.json").read_text(encoding="utf-8"))[
+                    "version"
+                ],
+                expected,
+            )
             if not changed:
                 self.assertEqual(decision.reason, "unchanged")
                 self.assertEqual(decision.file_count, baseline.file_count)
@@ -376,18 +516,35 @@ class HaaBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             staged = Path(tmp) / "assets"
             staged.mkdir()
-            (staged / "interface.json").write_text('{"version":"v1.0.5"}', encoding="utf-8")
+            (staged / "interface.json").write_text(
+                '{"version":"v1.0.5"}', encoding="utf-8"
+            )
             text = staged / "announcement.md"
             text.write_text("before", encoding="utf-8")
             baseline = Path(tmp) / "v213.json"
-            self.assertEqual(haa_build.main([
-                "record-baseline", "--software-version", "2.1.3", "--dist-assets", str(staged),
-                "--baseline-manifest", str(baseline), "--git-commit", "abc1234",
-            ]), 0)
+            self.assertEqual(
+                haa_build.main(
+                    [
+                        "record-baseline",
+                        "--software-version",
+                        "2.1.3",
+                        "--dist-assets",
+                        str(staged),
+                        "--baseline-manifest",
+                        str(baseline),
+                        "--git-commit",
+                        "abc1234",
+                    ]
+                ),
+                0,
+            )
             text.write_text("after", encoding="utf-8")
             decision = haa_build.resolve_resource_version(
-                staged, state_path=baseline, update_interface_json=True,
-                write_state=False, require_baseline=True,
+                staged,
+                state_path=baseline,
+                update_interface_json=True,
+                write_state=False,
+                require_baseline=True,
             )
             self.assertTrue(decision.bumped)
             self.assertEqual(decision.version, "v1.0.6")
@@ -396,48 +553,70 @@ class HaaBuildTests(unittest.TestCase):
     def test_release_mode_rejects_missing_or_corrupt_baseline(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp) / "missing.json"
-            rc = haa_build.main([
-                "build",
-                "--mode", "release",
-                "--version", "2.1.4",
-                "--baseline-manifest", str(missing),
-                "--allow-dirty",
-            ])
+            rc = haa_build.main(
+                [
+                    "build",
+                    "--mode",
+                    "release",
+                    "--version",
+                    "2.1.4",
+                    "--baseline-manifest",
+                    str(missing),
+                    "--allow-dirty",
+                ]
+            )
             self.assertNotEqual(rc, 0)
 
             corrupt_cases = [
                 ("malformed_json", "{not-json"),
                 ("not_object", "[]"),
                 ("missing_fields", json.dumps({"software_version": "2.1.3"})),
-                ("bad_hash", json.dumps({
-                    "schema_version": 1,
-                    "software_version": "2.1.3",
-                    "resource_version": "v1.0.5",
-                    "assets_content_hash": "deadbeef",
-                })),
-                ("bad_schema", json.dumps({
-                    "schema_version": 99,
-                    "software_version": "2.1.3",
-                    "resource_version": "v1.0.5",
-                    "assets_content_hash": "a" * 64,
-                })),
+                (
+                    "bad_hash",
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "software_version": "2.1.3",
+                            "resource_version": "v1.0.5",
+                            "assets_content_hash": "deadbeef",
+                        }
+                    ),
+                ),
+                (
+                    "bad_schema",
+                    json.dumps(
+                        {
+                            "schema_version": 99,
+                            "software_version": "2.1.3",
+                            "resource_version": "v1.0.5",
+                            "assets_content_hash": "a" * 64,
+                        }
+                    ),
+                ),
             ]
             for name, payload in corrupt_cases:
                 with self.subTest(case=name):
                     bad = Path(tmp) / f"{name}.json"
                     bad.write_text(payload, encoding="utf-8")
-                    rc = haa_build.main([
-                        "build",
-                        "--mode", "release",
-                        "--version", "2.1.4",
-                        "--baseline-manifest", str(bad),
-                        "--allow-dirty",
-                    ])
+                    rc = haa_build.main(
+                        [
+                            "build",
+                            "--mode",
+                            "release",
+                            "--version",
+                            "2.1.4",
+                            "--baseline-manifest",
+                            str(bad),
+                            "--allow-dirty",
+                        ]
+                    )
                     self.assertNotEqual(rc, 0)
 
                     assets_dir = Path(tmp) / f"assets_{name}"
                     assets_dir.mkdir()
-                    (assets_dir / "interface.json").write_text('{"version":"v1.0.5"}', encoding="utf-8")
+                    (assets_dir / "interface.json").write_text(
+                        '{"version":"v1.0.5"}', encoding="utf-8"
+                    )
                     with self.assertRaises((FileNotFoundError, ValueError)):
                         haa_build.resolve_resource_version(
                             assets_dir,
@@ -463,7 +642,9 @@ class HaaBuildTests(unittest.TestCase):
 
         baseline = haa_build.load_release_baseline(haa_build.DEFAULT_BASELINE_MANIFEST)
         version = f"{int(baseline.software_version.split('.')[0]) + 1}.0.0"
-        with patch.object(haa_build, "check_git_clean", return_value=(False, "M tools/haa_build.py")) as check:
+        with patch.object(
+            haa_build, "check_git_clean", return_value=(False, "M tools/haa_build.py")
+        ) as check:
             rc = haa_build.main(["build", "--mode", "release", "--version", version])
             check.assert_called_once()
             self.assertNotEqual(rc, 0)
@@ -509,7 +690,9 @@ class HaaBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             assets_dir = Path(tmp) / "assets"
             assets_dir.mkdir()
-            (assets_dir / "interface.json").write_text('{"version":"v1.0.5"}', encoding="utf-8")
+            (assets_dir / "interface.json").write_text(
+                '{"version":"v1.0.5"}', encoding="utf-8"
+            )
             with self.assertRaises(ValueError):
                 haa_build.resolve_resource_version(
                     assets_dir,
@@ -528,16 +711,24 @@ class HaaBuildTests(unittest.TestCase):
                 json.dumps({"interface_version": 2, "version": "v1.0.6"}),
                 encoding="utf-8",
             )
-            (dist_assets / "data" / "task_capabilities.json").write_text('{"tasks":{}}', encoding="utf-8")
+            (dist_assets / "data" / "task_capabilities.json").write_text(
+                '{"tasks":{}}', encoding="utf-8"
+            )
 
             out_manifest = tmp_path / "release_baseline.json"
-            rc = haa_build.main([
-                "record-baseline",
-                "--software-version", "2.1.4",
-                "--dist-assets", str(dist_assets),
-                "--baseline-manifest", str(out_manifest),
-                "--git-commit", "abc1234",
-            ])
+            rc = haa_build.main(
+                [
+                    "record-baseline",
+                    "--software-version",
+                    "2.1.4",
+                    "--dist-assets",
+                    str(dist_assets),
+                    "--baseline-manifest",
+                    str(out_manifest),
+                    "--git-commit",
+                    "abc1234",
+                ]
+            )
             self.assertEqual(rc, 0)
             recorded = haa_build.load_release_baseline(out_manifest)
             self.assertEqual(recorded.schema_version, 1)
@@ -545,7 +736,10 @@ class HaaBuildTests(unittest.TestCase):
             self.assertEqual(recorded.resource_version, "v1.0.6")
             self.assertEqual(recorded.file_count, 2)
             self.assertEqual(recorded.git_commit, "abc1234")
-            self.assertEqual(recorded.assets_content_hash, haa_build.compute_assets_content_hash(dist_assets))
+            self.assertEqual(
+                recorded.assets_content_hash,
+                haa_build.compute_assets_content_hash(dist_assets),
+            )
 
             # Verify load_release_baseline_from_zip computes identical hash & version
             full_zip = tmp_path / "HAA-2.1.4-win-x64.zip"
@@ -562,7 +756,9 @@ class HaaBuildTests(unittest.TestCase):
         self.assertLess(haa_build.compare_versions("2.0.0", "2.1.3"), 0)
         self.assertGreater(haa_build.compare_versions("2.1.4", "2.1.4-rc.1"), 0)
         self.assertGreater(haa_build.compare_versions("2.1.4-rc.1", "2.1.4-beta.2"), 0)
-        self.assertGreater(haa_build.compare_versions("2.1.4-beta.1", "2.1.4-canary.9"), 0)
+        self.assertGreater(
+            haa_build.compare_versions("2.1.4-beta.1", "2.1.4-canary.9"), 0
+        )
         self.assertEqual(haa_build.compare_versions("2.1.4+abc123", "2.1.4"), 0)
 
     def test_cmd_test_all_invokes_pytest_for_tools_with_pythonpath(self):
@@ -595,7 +791,13 @@ class HaaBuildTests(unittest.TestCase):
             tools_cmd, tools_env = recorded_calls[-1]
             self.assertEqual(
                 tools_cmd,
-                [str(haa_build.VENV_PYTHON), "-m", "pytest", "-q", expected_tools_tests],
+                [
+                    str(haa_build.VENV_PYTHON),
+                    "-m",
+                    "pytest",
+                    "-q",
+                    expected_tools_tests,
+                ],
             )
             self.assertIsNotNone(tools_env)
             assert tools_env is not None
@@ -607,7 +809,9 @@ class HaaBuildTests(unittest.TestCase):
             else:
                 self.assertEqual(tools_env["PYTHONPATH"], expected_tools_dir)
 
-    def test_pytest_collect_only_discovers_all_tools_modules_and_lean_pack_functions(self):
+    def test_pytest_collect_only_discovers_all_tools_modules_and_lean_pack_functions(
+        self,
+    ):
         import os
         import subprocess
 
@@ -615,18 +819,31 @@ class HaaBuildTests(unittest.TestCase):
         existing = os.environ.get("PYTHONPATH", "")
         env = {
             **os.environ,
-            "PYTHONPATH": f"{tools_dir}{os.pathsep}{existing}" if existing else tools_dir,
+            "PYTHONPATH": f"{tools_dir}{os.pathsep}{existing}"
+            if existing
+            else tools_dir,
         }
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "--collect-only", "-q", str(REPO_ROOT / "tests" / "tools")],
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "--collect-only",
+                "-q",
+                str(REPO_ROOT / "tests" / "tools"),
+            ],
             cwd=str(REPO_ROOT),
             env=env,
             capture_output=True,
             text=True,
             check=False,
         )
-        self.assertEqual(proc.returncode, 0, msg=f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
-        collected_lines = [line.strip() for line in proc.stdout.splitlines() if "::" in line]
+        self.assertEqual(
+            proc.returncode, 0, msg=f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        )
+        collected_lines = [
+            line.strip() for line in proc.stdout.splitlines() if "::" in line
+        ]
         expected_modules = [
             "test_exp_lean_pack.py",
             "test_fr_dp_matrix.py",
@@ -641,7 +858,9 @@ class HaaBuildTests(unittest.TestCase):
                 any(mod in line for line in collected_lines),
                 msg=f"Expected module {mod} in collected tests:\n{proc.stdout}",
             )
-        lean_pack_tests = [line for line in collected_lines if "test_exp_lean_pack.py::" in line]
+        lean_pack_tests = [
+            line for line in collected_lines if "test_exp_lean_pack.py::" in line
+        ]
         self.assertEqual(
             len(lean_pack_tests),
             6,
