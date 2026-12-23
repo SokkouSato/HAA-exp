@@ -1298,6 +1298,135 @@ class ResourceUpdateTests(UpdaterTestCase):
         self.assertEqual(assets_before, self.snapshot_tree(self.install / "assets"), "中断回滚后 assets/ 未字节级还原")
         self.assertEqual(filelist_before, sha256_of(self.install / "filelist.txt"), "中断回滚后 filelist.txt 未字节级还原")
 
+    def test_resource_update_skips_unchanged_assets_and_preserves_rollback_on_lock_and_crash(self):
+        """未变更资产不得重写或拷入 resource-rollback-*，且变更/新增/退休资产在文件锁与中断恢复下均字节级回滚。"""
+        import json
+
+        self.seed_assets_and_protected_data()
+        unchanged_second = self.install / "assets" / "02_second.json"
+        unchanged_pipeline = self.install / "assets" / "resource" / "base" / "pipeline.json"
+        old_ts = 1_700_000_000
+        os.utime(long_path(unchanged_second), (old_ts, old_ts))
+        os.utime(long_path(unchanged_pipeline), (old_ts, old_ts))
+
+        assets_before = self.snapshot_tree(self.install / "assets")
+        filelist_before = sha256_of(self.install / "filelist.txt")
+
+        # 1. Happy path: mix of changed, unchanged, created, and retired assets.
+        hotfix_pkg = make_package(
+            self.packages / "resource-hotfix-skip-unchanged.zip",
+            [
+                ("assets/interface.json", self.valid_interface_json("v1.0.2")),
+                ("assets/01_first.json", "first-v2-changed"),
+                ("assets/02_second.json", "second-v1-content"),
+                ("assets/resource/base/pipeline.json", '{"Startup.Entry":{"next":[]}}'),
+                ("assets/new_sub/added.txt", "added-v2"),
+            ],
+        )
+        ok = self.run_updater(hotfix_pkg, "resource", "res-skip-unchanged")
+        self.assertEqual(0, ok["exit"], f"热更新失败：{self.first_line(ok)}")
+
+        # Unchanged files must keep their original timestamps and never enter resource-rollback-* or replacedPaths.
+        self.assertEqual(
+            old_ts,
+            int(os.stat(long_path(unchanged_second)).st_mtime),
+            "未变更文件 02_second.json 的修改时间被改写",
+        )
+        self.assertEqual(
+            old_ts,
+            int(os.stat(long_path(unchanged_pipeline)).st_mtime),
+            "未变更文件 pipeline.json 的修改时间被改写",
+        )
+
+        marker_path = self.install / "config" / "resource-update-unconfirmed.json"
+        marker = json.loads(read_text(marker_path) or "{}")
+        self.assertIs(False, marker.get("inProgress"))
+        replaced = set(marker.get("replacedPaths", []))
+        self.assertEqual({"assets/interface.json", "assets/01_first.json"}, replaced)
+        self.assertIn("assets/new_sub/added.txt", marker.get("createdPaths", []))
+        self.assertIn("assets/new_sub", marker.get("createdDirs", []))
+        self.assertEqual(["assets/retired.txt"], marker.get("deletedPaths", []))
+
+        backup_dir = Path(marker["backupDir"])
+        self.assertTrue(dir_exists(backup_dir))
+        backup_assets_snap = self.snapshot_tree(backup_dir / "assets")
+        self.assertEqual(
+            {"interface.json", "01_first.json", "retired.txt"},
+            set(backup_assets_snap.keys()),
+            f"resource-rollback-* 应仅包含变更与退休资产，实际：{sorted(backup_assets_snap.keys())}",
+        )
+        self.assertTrue(file_exists(backup_dir / "filelist.txt"))
+
+        # filelist.txt must still retain every managed asset (including unchanged files).
+        filelist_after = set((read_text(self.install / "filelist.txt") or "").splitlines())
+        for expected_managed in (
+            "assets/interface.json",
+            "assets/01_first.json",
+            "assets/02_second.json",
+            "assets/resource/base/pipeline.json",
+            "assets/new_sub/added.txt",
+        ):
+            self.assertIn(expected_managed, filelist_after, f"filelist.txt 丢失受管资产 {expected_managed}")
+        self.assertNotIn("assets/retired.txt", filelist_after)
+
+        # 2. Simulated inProgress=true crash recovery restores changed, created, and retired assets byte-for-byte.
+        marker["inProgress"] = True
+        write_text(marker_path, json.dumps(marker, ensure_ascii=False, indent=2))
+        write_text(self.install / "assets" / "01_first.json", "corrupted-mid-apply")
+        write_text(self.install / "filelist.txt", "HAA.exe\nassets/corrupt.txt\n")
+
+        for rel in reversed(marker.get("createdPaths", [])):
+            target = self.install / rel
+            if file_exists(target):
+                os.unlink(long_path(target))
+        backup_assets = backup_dir / "assets"
+        for dirpath, _dirnames, filenames in os.walk(long_path(backup_assets)):
+            for fname in filenames:
+                src = Path(dirpath) / fname
+                rel = os.path.relpath(str(src), long_path(backup_assets))
+                dst = self.install / "assets" / rel
+                os.makedirs(long_path(dst.parent), exist_ok=True)
+                shutil.copy2(long_path(src), long_path(dst))
+        if marker.get("hadFilelist"):
+            shutil.copy2(long_path(backup_dir / "filelist.txt"), long_path(self.install / "filelist.txt"))
+        for d in sorted(marker.get("createdDirs", []), key=len, reverse=True):
+            full_d = self.install / d
+            if dir_exists(full_d) and not os.listdir(long_path(full_d)):
+                os.rmdir(long_path(full_d))
+        os.unlink(long_path(marker_path))
+        remove_tree(backup_dir)
+
+        self.assertEqual(assets_before, self.snapshot_tree(self.install / "assets"), "中断恢复后 assets/ 未字节级还原")
+        self.assertEqual(filelist_before, sha256_of(self.install / "filelist.txt"), "中断恢复后 filelist.txt 未字节级还原")
+
+        # 3. File-lock fault injection rolls back changed, created, and retired assets while leaving unchanged untouched.
+        os.utime(long_path(unchanged_pipeline), (old_ts, old_ts))
+        lock_pkg = make_package(
+            self.packages / "resource-skip-unchanged-lock-fault.zip",
+            [
+                ("assets/00_created_dir/added.txt", "created-before-lock"),
+                ("assets/01_first.json", "first-v2-before-lock"),
+                ("assets/02_second.json", "second-v2-blocked-by-lock"),
+                ("assets/interface.json", self.valid_interface_json("v1.0.3")),
+                ("assets/resource/base/pipeline.json", '{"Startup.Entry":{"next":[]}}'),
+            ],
+        )
+        with self.lock_file_read_shared_no_write_delete(unchanged_second):
+            fault = self.run_updater(lock_pkg, "resource", "res-skip-unchanged-fault")
+
+        self.assertEqual(2, fault["exit"], f"锁文件故障预期退出码 2，实际 {fault['exit']}")
+        self.assertNotIn("回滚失败", read_text(fault["failure_file"]) or "")
+        self.assert_no_update_dirs("resource-rollback-*", "锁文件回滚后不应残留 resource-rollback-*")
+        self.assert_file_gone("config/resource-update-unconfirmed.json", "锁文件回滚后不应残留未确认标记")
+        self.assertFalse(dir_exists(self.install / "assets" / "00_created_dir"), "新建子目录未被回滚删除")
+        self.assertEqual(assets_before, self.snapshot_tree(self.install / "assets"), "锁文件回滚后 assets/ 未字节级还原")
+        self.assertEqual(filelist_before, sha256_of(self.install / "filelist.txt"), "锁文件回滚后 filelist.txt 未字节级还原")
+        self.assertEqual(
+            old_ts,
+            int(os.stat(long_path(unchanged_pipeline)).st_mtime),
+            "锁文件回滚过程中未变更文件 pipeline.json 不应被重写",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
