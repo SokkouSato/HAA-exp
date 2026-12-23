@@ -2493,7 +2493,7 @@ testRunner.Add("P1_1.UnpinnedLogView_EvictsVisibleRowThumbnailsSynchronouslyAndP
     finally { Cleanup(dir); }
 });
 
-testRunner.Add("P1_1.PendingDispatchQueue_BackpressureDropsExcessImagesWhilePreservingAllText", () =>
+testRunner.AddAsync("P1_1.PendingDispatchQueue_BackpressureDropsExcessImagesWhilePreservingAllText", async () =>
 {
     var tempDir = Path.Combine(Path.GetTempPath(), $"haa-p11-backpressure-{Guid.NewGuid():N}");
     Directory.CreateDirectory(tempDir);
@@ -2542,13 +2542,16 @@ testRunner.Add("P1_1.PendingDispatchQueue_BackpressureDropsExcessImagesWhilePres
         }
         Assert.Equal(0, droppedFramesAlive, $"Expected 0 live dropped MaaImageFrame refs while paused, found {droppedFramesAlive}");
 
-        // Flush on UI thread: 100% of text records preserved (0 lost), only budgeted newest frames encoded
+        // Flush on UI thread: 100% of text records preserved (0 lost), only budgeted newest frames encoded off-UI-thread
         dispatcher.FlushAll();
         Assert.Equal(0, vm.TaskQueue.PendingLogCount);
         Assert.Equal(0, vm.TaskQueue.PendingImageFrameCount);
         Assert.Equal(100, vm.TaskQueue.VisibleLogs.Count);
         for (int i = 0; i < 100; i++)
             Assert.Equal($"背压文本 #{i}", vm.TaskQueue.VisibleLogs[i].Message);
+
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        dispatcher.FlushAll();
 
         Assert.Equal(TaskQueueViewModel.CongestedPendingImageFrames, vm.TaskQueue.PreviewCacheCount);
         Assert.Equal(TaskQueueViewModel.CongestedPendingImageFrames, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
@@ -2575,6 +2578,8 @@ testRunner.Add("P1_1.PendingDispatchQueue_BackpressureDropsExcessImagesWhilePres
         Assert.Equal(2, vm.TaskQueue.PendingImageFrameCount);
         dispatcher.FlushAll();
         Assert.Equal(20, vm.TaskQueue.VisibleLogs.Count);
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        dispatcher.FlushAll();
         Assert.Equal(2, vm.TaskQueue.PreviewCacheCount);
         Assert.Equal(2, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
         for (int i = 0; i < 20; i++)
@@ -2590,11 +2595,188 @@ testRunner.Add("P1_1.PendingDispatchQueue_BackpressureDropsExcessImagesWhilePres
         Assert.Equal(10, vm.TaskQueue.PendingLogCount);
         Assert.Equal(0, vm.TaskQueue.PendingImageFrameCount);
         dispatcher.FlushAll();
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        dispatcher.FlushAll();
         Assert.Equal(10, vm.TaskQueue.VisibleLogs.Count);
         Assert.Equal(0, vm.TaskQueue.PreviewCacheCount);
         Assert.Equal(0, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
 
         Console.WriteLine($"    [Metric P1-1/Backpressure] burstTextPreserved=100/100 pendingImagesCapped={TaskQueueViewModel.CongestedPendingImageFrames} droppedFramesAliveWhilePaused={droppedFramesAlive} smallCapPending=2 zeroCapPending=0");
+    }
+    finally { Cleanup(tempDir); }
+});
+
+testRunner.AddAsync("P1_1.FlushPendingLogs_OffloadsDownscaleAndJpegEncodingOffUiThread_With8x1080pBenchmark", async () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"haa-p11-offload-bench-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var session = new FakeSession();
+        var configStore = new ConfigStore(tempDir, interfaceDoc, TimeSpan.FromMilliseconds(20));
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+        var runner = new TaskRunner(tempDir, runtimeFactory, discovery, postActionSystem: new NoopPostActionSystem());
+        var updateSvc = new UpdateService(tempDir, "2.0.0");
+        var dispatcher = new ManualQueueDispatcher();
+
+        using var vm = new MainViewModel(
+            tempDir, configStore, interfaceDoc, discovery, runtimeFactory, runner, updateSvc, dispatcher, dialogs);
+
+        vm.Settings.MaxLogThumbnails = 40;
+        vm.TaskQueue.CompactLogs = false;
+        vm.TaskQueue.ShowDetailedLogs = true;
+
+        var frames1080p = new MaaImageFrame[TaskQueueViewModel.MaxPendingImageFrames];
+        for (int i = 0; i < frames1080p.Length; i++)
+        {
+            frames1080p[i] = CreateModule12PatternFrame(
+                1920,
+                1080,
+                (byte)((i * 23 + 17) & 0xFF),
+                (byte)((i * 41 + 59) & 0xFF),
+                (byte)((230 - i * 19) & 0xFF));
+        }
+
+        // Baseline: synchronous UI-thread encoding of 8 full 1080p frames
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        var baselineSw = Stopwatch.StartNew();
+        for (int i = 0; i < frames1080p.Length; i++)
+        {
+            vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+                DateTime.Now,
+                LogLevel.Success,
+                "HAA",
+                $"基线同步1080p #{i}",
+                Thumbnail: frames1080p[i]));
+        }
+        baselineSw.Stop();
+        Assert.Equal(frames1080p.Length, vm.TaskQueue.PreviewCacheCount);
+
+        // Post-fix: FlushPendingLogs offloads downscaling and JPEG encoding off the UI dispatcher thread
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        var uiThreadId = Environment.CurrentManagedThreadId;
+        var encodeThreadIds = new ConcurrentBag<int>();
+        vm.TaskQueue.PreviewEncodeThreadObserver = threadId => encodeThreadIds.Add(threadId);
+
+        dispatcher.IsPaused = true;
+        for (int i = 0; i < frames1080p.Length; i++)
+        {
+            vm.TaskQueue.OnRunnerLogEmitted(new HaaLogEntry(
+                DateTime.Now,
+                LogLevel.Success,
+                "HAA",
+                $"异步卸载1080p #{i}",
+                Thumbnail: frames1080p[i]));
+        }
+        Assert.Equal(frames1080p.Length, vm.TaskQueue.PendingImageFrameCount);
+
+        var postFixFlushSw = Stopwatch.StartNew();
+        dispatcher.FlushAll();
+        postFixFlushSw.Stop();
+
+        // Text records are appended immediately on the UI thread; encoding MUST NOT run on the UI thread
+        Assert.Equal(frames1080p.Length, vm.TaskQueue.VisibleLogs.Count);
+        Assert.Equal(0, encodeThreadIds.Count(tid => tid == uiThreadId));
+
+        // Preview command before encoding finishes must safely no-op without throwing
+        vm.TaskQueue.PreviewLogScreenshotCommand.Execute(vm.TaskQueue.VisibleLogs[0]);
+
+        // Drain background worker and apply completed previews on the UI dispatcher
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        dispatcher.FlushAll();
+
+        Assert.Equal(frames1080p.Length, encodeThreadIds.Count);
+        Assert.Equal(0, encodeThreadIds.Count(tid => tid == uiThreadId));
+        Assert.Equal(frames1080p.Length, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(frames1080p.Length, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+        for (int i = 0; i < frames1080p.Length; i++)
+        {
+            var row = vm.TaskQueue.VisibleLogs[i];
+            Assert.NotNull(row.Thumbnail);
+            Assert.True(row.Thumbnail!.IsFrozen);
+            Assert.Equal(320, row.Thumbnail.PixelWidth);
+            Assert.Equal(180, row.Thumbnail.PixelHeight);
+            AssertValidJpegSoiEoi(row.GetCompressedPreviewJpeg()!, $"offload-1080p-{i}");
+        }
+
+        Console.WriteLine(
+            $"    [Metric P1-1/OffloadPreview] baselineSync8x1080pMs={baselineSw.Elapsed.TotalMilliseconds:F2} " +
+            $"postFixUiFlush8x1080pMs={postFixFlushSw.Elapsed.TotalMilliseconds:F2} " +
+            $"encodedOffUi={encodeThreadIds.Count}/{frames1080p.Length}");
+    }
+    finally { Cleanup(tempDir); }
+});
+
+testRunner.AddAsync("P1_1.BackgroundPreviewWorker_DiscardsStaleResultsOnClearAndCapShrink", async () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"haa-p11-offload-edges-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var session = new FakeSession();
+        var configStore = new ConfigStore(tempDir, interfaceDoc, TimeSpan.FromMilliseconds(20));
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+        var runner = new TaskRunner(tempDir, runtimeFactory, discovery, postActionSystem: new NoopPostActionSystem());
+        var updateSvc = new UpdateService(tempDir, "2.0.0");
+        var dispatcher = new ManualQueueDispatcher();
+
+        using var vm = new MainViewModel(
+            tempDir, configStore, interfaceDoc, discovery, runtimeFactory, runner, updateSvc, dispatcher, dialogs);
+
+        vm.Settings.MaxLogThumbnails = 10;
+        vm.TaskQueue.CompactLogs = false;
+        vm.TaskQueue.ShowDetailedLogs = true;
+
+        // 1. ClearLogs before background callbacks apply must discard stale results
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        dispatcher.IsPaused = true;
+        _ = EnqueueImageBurstForP11(vm.TaskQueue, 4, "清空丢弃");
+        dispatcher.FlushAll();
+        Assert.Equal(4, vm.TaskQueue.VisibleLogs.Count);
+
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        dispatcher.FlushAll();
+
+        Assert.Equal(0, vm.TaskQueue.VisibleLogs.Count);
+        Assert.Equal(0, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(0, vm.TaskQueue.IndexedVisiblePreviewCount);
+
+        // 2. MaxLogThumbnails dropping to 0 while previews are queued drops all incoming previews cleanly
+        _ = EnqueueImageBurstForP11(vm.TaskQueue, 4, "归零丢弃");
+        dispatcher.FlushAll();
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        vm.Settings.MaxLogThumbnails = 0;
+        dispatcher.FlushAll();
+
+        Assert.Equal(4, vm.TaskQueue.VisibleLogs.Count);
+        Assert.Equal(0, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(0, vm.TaskQueue.IndexedVisiblePreviewCount);
+        Assert.Equal(0, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+
+        // 3. MaxLogThumbnails shrinking to 2 while previews are queued evicts older previews cleanly
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        vm.Settings.MaxLogThumbnails = 10;
+        _ = EnqueueImageBurstForP11(vm.TaskQueue, 6, "缩容驱逐");
+        dispatcher.FlushAll();
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        vm.Settings.MaxLogThumbnails = 2;
+        dispatcher.FlushAll();
+
+        Assert.Equal(6, vm.TaskQueue.VisibleLogs.Count);
+        Assert.Equal(2, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(2, vm.TaskQueue.IndexedVisiblePreviewCount);
+        Assert.Equal(2, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+        for (int i = 0; i < 4; i++)
+            Assert.True(vm.TaskQueue.VisibleLogs[i].Thumbnail is null);
+        for (int i = 4; i < 6; i++)
+            Assert.NotNull(vm.TaskQueue.VisibleLogs[i].Thumbnail);
     }
     finally { Cleanup(tempDir); }
 });
