@@ -3339,6 +3339,7 @@ testRunner.Add("OptionField.SanitizesMiddleDots_CompactNumericGrid_AndCustomStag
 ToolboxArchitectureGuardTests.Register(testRunner, repoRoot, interfaceDoc);
 ToolboxBugRegressionTests.Register(testRunner, interfaceDoc);
 HeartpickViewModelTests.Register(testRunner, repoRoot, interfaceDoc);
+AccessibilityBehaviorTests.Register(testRunner, interfaceDoc);
 
 return await testRunner.RunAsync();
 

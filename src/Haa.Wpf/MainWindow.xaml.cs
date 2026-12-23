@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Haa.Wpf.Infrastructure;
@@ -12,6 +14,7 @@ public partial class MainWindow : HandyControl.Controls.Window
 {
     private readonly MainViewModel? _vm;
     private readonly DispatcherTimer _toastTimer;
+    private readonly ToastTimingController _toastTiming;
     private TrayIconService? _trayService;
     private bool _hiddenToTray;
     private int _previousTabIndex;
@@ -19,10 +22,18 @@ public partial class MainWindow : HandyControl.Controls.Window
     public MainWindow()
     {
         InitializeComponent();
-        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(ToastTimingController.DefaultInfoDurationSeconds) };
+        _toastTiming = new ToastTimingController(
+            startTimer: interval =>
+            {
+                _toastTimer.Stop();
+                _toastTimer.Interval = interval;
+                _toastTimer.Start();
+            },
+            stopTimer: () => _toastTimer.Stop());
         _toastTimer.Tick += (_, _) =>
         {
-            _toastTimer.Stop();
+            _toastTiming.OnTimerTick();
             ToastHost.Visibility = Visibility.Collapsed;
         };
         SourceInitialized += OnSourceInitialized;
@@ -131,6 +142,9 @@ public partial class MainWindow : HandyControl.Controls.Window
                 ? m
                 : $"{t} / {m}");
 
+        LiveRegionBehavior.SetSetting(
+            ToastMessageText,
+            isError ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
         ToastMessageText.Text = text;
         ToastTimeText.Text = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss");
         ToastIconFrame.BorderBrush = TryFindResource(isError ? "HaaDangerBrush" : "HaaAccentBrush") as Brush
@@ -138,19 +152,49 @@ public partial class MainWindow : HandyControl.Controls.Window
         ToastHost.Visibility = Visibility.Visible;
         TransitionHelper.AnimateEntrance(ToastHost, offsetY: 0, offsetX: 16);
 
-        _toastTimer.Stop();
-        var effectiveSeconds = durationSeconds ?? (isError ? 4.5 : 3.0);
-        if (effectiveSeconds > 0)
-        {
-            _toastTimer.Interval = TimeSpan.FromSeconds(effectiveSeconds);
-            _toastTimer.Start();
-        }
+        var disableAutoDismiss = _vm?.DisableToastAutoDismiss ?? false;
+        var configuredInfoDuration = _vm?.InfoToastDurationSeconds ?? ToastTimingController.DefaultInfoDurationSeconds;
+        var effectiveSeconds = ToastTimingController.ResolveDurationSeconds(
+            isError,
+            durationSeconds,
+            disableAutoDismiss,
+            configuredInfoDuration);
+        _toastTiming.Show(effectiveSeconds);
+    }
+
+    private void DismissToast()
+    {
+        _toastTiming.Dismiss();
+        ToastHost.Visibility = Visibility.Collapsed;
     }
 
     private void OnDismissToastClick(object sender, RoutedEventArgs e)
     {
-        _toastTimer.Stop();
-        ToastHost.Visibility = Visibility.Collapsed;
+        DismissToast();
+    }
+
+    private void OnToastMouseEnter(object sender, MouseEventArgs e)
+    {
+        _toastTiming.SetPointerOver(true);
+    }
+
+    private void OnToastMouseLeave(object sender, MouseEventArgs e)
+    {
+        _toastTiming.SetPointerOver(false);
+    }
+
+    private void OnToastKeyboardFocusWithinChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        _toastTiming.SetKeyboardFocusWithin(e.NewValue is true);
+    }
+
+    private void OnToastPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            DismissToast();
+            e.Handled = true;
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
