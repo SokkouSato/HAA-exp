@@ -803,6 +803,19 @@
                                 <TextBlock Text="退出方式" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,6,0,6" />
                                 <RadioButton GroupName="ExitModeGroup" Content="无" HorizontalAlignment="Left" IsChecked="{Binding ExitMode, Converter={StaticResource EnumToBool}, ConverterParameter=None}" Margin="0,0,0,5" />
                                 <RadioButton GroupName="ExitModeGroup" Content="切换配置" HorizontalAlignment="Left" IsChecked="{Binding ExitMode, Converter={StaticResource EnumToBool}, ConverterParameter=RunOther}" Margin="0,0,0,5" />
+                                <StackPanel Visibility="{Binding IsRunOtherSelected, Converter={StaticResource BoolToVis}}" Margin="18,0,0,8">
+                                    <ComboBox ItemsSource="{Binding AvailableOtherProfiles}"
+                                              SelectedValue="{Binding OtherProfileId, Mode=TwoWay}"
+                                              SelectedValuePath="Id"
+                                              DisplayMemberPath="Name"
+                                              IsEnabled="{Binding HasOtherProfiles}" />
+                                    <TextBlock Text="当前没有其他配置方案，请先在「设置 → 配置方案」中新建。"
+                                               Visibility="{Binding HasOtherProfiles, Converter={StaticResource InvBoolToVis}}"
+                                               FontSize="{StaticResource HaaFontCaption}"
+                                               Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
                                 <RadioButton GroupName="ExitModeGroup" Content="关闭软件" HorizontalAlignment="Left" IsChecked="{Binding ExitMode, Converter={StaticResource EnumToBool}, ConverterParameter=CloseSoftware}" Margin="0,0,0,5" />
                                 <RadioButton GroupName="ExitModeGroup" Content="关机" HorizontalAlignment="Left" IsChecked="{Binding ExitMode, Converter={StaticResource EnumToBool}, ConverterParameter=Shutdown}" Margin="0,0,0,10" />
 
