@@ -419,6 +419,8 @@ public sealed class InterfaceLoader
             var isStartupPanel = false;
             var supportsFormation = false;
             var supportsCombatScript = false;
+            string? formationTargetNode = null;
+            string? supportTargetNode = null;
             string? combatScriptTargetNode = null;
             string? teamOption = null;
             var replacedHiddenOptions = new HashSet<string>(StringComparer.Ordinal);
@@ -461,6 +463,70 @@ public sealed class InterfaceLoader
                                 TaskEntry: entryKey,
                                 PropertyName: propName,
                                 Message: $"Capability '{propName}' on task '{entryKey}' must be a boolean."));
+                        }
+                        break;
+
+                    case "formationTargetNode":
+                        if (propVal is null || propVal.GetValueKind() == JsonValueKind.Null)
+                        {
+                            formationTargetNode = null;
+                        }
+                        else if (propVal is JsonValue ftn && ftn.GetValueKind() == JsonValueKind.String && ftn.TryGetValue<string>(out var formationTargetStr))
+                        {
+                            if (string.IsNullOrWhiteSpace(formationTargetStr))
+                            {
+                                diagnostics.Add(new TaskCapabilityDiagnostic(
+                                    Code: "InvalidCapabilityValue",
+                                    Severity: TaskCapabilityDiagnosticSeverity.Error,
+                                    TaskEntry: entryKey,
+                                    PropertyName: propName,
+                                    Message: $"Capability '{propName}' on task '{entryKey}' must not be empty or whitespace."));
+                            }
+                            else
+                            {
+                                formationTargetNode = formationTargetStr.Trim();
+                            }
+                        }
+                        else
+                        {
+                            diagnostics.Add(new TaskCapabilityDiagnostic(
+                                Code: "InvalidCapabilityValueType",
+                                Severity: TaskCapabilityDiagnosticSeverity.Error,
+                                TaskEntry: entryKey,
+                                PropertyName: propName,
+                                Message: $"Capability '{propName}' on task '{entryKey}' must be a string."));
+                        }
+                        break;
+
+                    case "supportTargetNode":
+                        if (propVal is null || propVal.GetValueKind() == JsonValueKind.Null)
+                        {
+                            supportTargetNode = null;
+                        }
+                        else if (propVal is JsonValue stn && stn.GetValueKind() == JsonValueKind.String && stn.TryGetValue<string>(out var supportTargetStr))
+                        {
+                            if (string.IsNullOrWhiteSpace(supportTargetStr))
+                            {
+                                diagnostics.Add(new TaskCapabilityDiagnostic(
+                                    Code: "InvalidCapabilityValue",
+                                    Severity: TaskCapabilityDiagnosticSeverity.Error,
+                                    TaskEntry: entryKey,
+                                    PropertyName: propName,
+                                    Message: $"Capability '{propName}' on task '{entryKey}' must not be empty or whitespace."));
+                            }
+                            else
+                            {
+                                supportTargetNode = supportTargetStr.Trim();
+                            }
+                        }
+                        else
+                        {
+                            diagnostics.Add(new TaskCapabilityDiagnostic(
+                                Code: "InvalidCapabilityValueType",
+                                Severity: TaskCapabilityDiagnosticSeverity.Error,
+                                TaskEntry: entryKey,
+                                PropertyName: propName,
+                                Message: $"Capability '{propName}' on task '{entryKey}' must be a string."));
                         }
                         break;
 
@@ -547,6 +613,26 @@ public sealed class InterfaceLoader
                 }
             }
 
+            if (!supportsFormation && !string.IsNullOrWhiteSpace(formationTargetNode))
+            {
+                diagnostics.Add(new TaskCapabilityDiagnostic(
+                    Code: "UnusedFormationTargetNode",
+                    Severity: TaskCapabilityDiagnosticSeverity.Warning,
+                    TaskEntry: entryKey,
+                    PropertyName: "formationTargetNode",
+                    Message: $"Task '{entryKey}' sets formationTargetNode='{formationTargetNode}' while supportsFormation is false."));
+            }
+
+            if (!supportsFormation && !string.IsNullOrWhiteSpace(supportTargetNode))
+            {
+                diagnostics.Add(new TaskCapabilityDiagnostic(
+                    Code: "UnusedSupportTargetNode",
+                    Severity: TaskCapabilityDiagnosticSeverity.Warning,
+                    TaskEntry: entryKey,
+                    PropertyName: "supportTargetNode",
+                    Message: $"Task '{entryKey}' sets supportTargetNode='{supportTargetNode}' while supportsFormation is false."));
+            }
+
             if (supportsCombatScript && string.IsNullOrWhiteSpace(combatScriptTargetNode))
             {
                 diagnostics.Add(new TaskCapabilityDiagnostic(
@@ -613,7 +699,9 @@ public sealed class InterfaceLoader
                 CombatScriptTargetNode: combatScriptTargetNode,
                 TeamOption: teamOption,
                 ReplacedHiddenOptions: replacedHiddenOptions,
-                AdvancedOptions: advancedOptions);
+                AdvancedOptions: advancedOptions,
+                FormationTargetNode: formationTargetNode,
+                SupportTargetNode: supportTargetNode);
         }
 
         return new TaskCapabilityCatalog(schemaVersion, parsedTasks, diagnostics);

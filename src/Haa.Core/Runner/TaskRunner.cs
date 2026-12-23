@@ -173,6 +173,9 @@ public sealed class TaskRunner : IDisposable
 
     private readonly object _stateLock = new();
     private readonly object _logLock = new();
+    private readonly object _chainLock = new();
+    private readonly HashSet<string> _visitedChainProfileIds = new(StringComparer.OrdinalIgnoreCase);
+    private int _chainDepth;
     private CancellationTokenSource? _runCts;
     private IMaaSession? _activeSession;
     private IAgentProcessHandle? _activeAgentProc;
@@ -288,6 +291,8 @@ public sealed class TaskRunner : IDisposable
         IAgentProcessHandle? agentProc = null;
         IMaaSession? session = null;
         TaskRunOutcome? outcome = null;
+        var shouldExecuteExitAction = false;
+        var exitActionRunSucceeded = false;
 
         try
         {
@@ -370,11 +375,27 @@ public sealed class TaskRunner : IDisposable
             PhaseChanged?.Invoke(RunnerPhase.Idle);
         }
 
-        return (outcome ?? new TaskRunOutcome(false, false, "任务已停止。", states, [])) with
+        var finalOutcome = (outcome ?? new TaskRunOutcome(false, false, "任务已停止。", states, [])) with
         {
             RunId = runId,
             StageTimings = SnapshotTimings()
         };
+
+        if (shouldExecuteExitAction)
+        {
+            var executedExitActions = await ExecutePostIdleExitActionAsync(
+                profile,
+                exitActionRunSucceeded).ConfigureAwait(false);
+            if (executedExitActions.Count > 0)
+            {
+                var combined = new List<string>(finalOutcome.ExecutedPostActions.Count + executedExitActions.Count);
+                combined.AddRange(finalOutcome.ExecutedPostActions);
+                combined.AddRange(executedExitActions);
+                finalOutcome = finalOutcome with { ExecutedPostActions = combined };
+            }
+        }
+
+        return finalOutcome;
 
         async Task<TaskRunOutcome> ExecuteRunBodyAsync()
         {
@@ -832,12 +853,15 @@ public sealed class TaskRunner : IDisposable
                 }
             }
 
-            var postActions = await PostActionPolicy.ExecuteAsync(
+            var runSucceeded = allSucceeded && !ct.IsCancellationRequested;
+            var postActions = await PostActionPolicy.ExecuteNonExitActionsAsync(
                 profile.PostAction,
                 emuPath,
-                runSucceeded: allSucceeded && !ct.IsCancellationRequested,
+                runSucceeded: runSucceeded,
                 _postActionSystem,
                 CancellationToken.None).ConfigureAwait(false);
+            shouldExecuteExitAction = true;
+            exitActionRunSucceeded = runSucceeded;
 
             if (!string.IsNullOrWhiteSpace(profile.Runtime.PostRunScript) &&
                 (!ct.IsCancellationRequested || profile.Runtime.RunScriptsOnManualStop))
@@ -856,6 +880,80 @@ public sealed class TaskRunner : IDisposable
             Emit(allSucceeded && !ct.IsCancellationRequested ? LogLevel.Success : LogLevel.Warning, logSummary);
 
             return new TaskRunOutcome(allSucceeded && !ct.IsCancellationRequested, false, outcomeSummary, states, postActions);
+        }
+    }
+
+    private async Task<IReadOnlyList<string>> ExecutePostIdleExitActionAsync(
+        HaaProfile profile,
+        bool runSucceeded)
+    {
+        var cfg = profile.PostAction;
+        if (PostActionPolicy.IsDoNothing(cfg) || (!runSucceeded && cfg.SkipOnError))
+            return [];
+
+        if (cfg.ExitMode == PostActionExitMode.RunOther)
+        {
+            var targetId = cfg.OtherProfileId?.Trim() ?? "";
+            if (string.IsNullOrWhiteSpace(targetId))
+                return [];
+
+            if (string.Equals(targetId, profile.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                Emit(LogLevel.Warning, $"跳过切换配置：目标配置与当前配置相同（{profile.Id}）。");
+                return [];
+            }
+
+            lock (_chainLock)
+            {
+                if (_visitedChainProfileIds.Contains(targetId))
+                {
+                    Emit(LogLevel.Warning, $"检测到配置切换循环，已停止继续切换（目标：{targetId}）。");
+                    return [];
+                }
+                if (!string.IsNullOrWhiteSpace(profile.Id))
+                    _visitedChainProfileIds.Add(profile.Id);
+                _chainDepth++;
+            }
+
+            try
+            {
+                return await PostActionPolicy.ExecuteExitActionAsync(
+                    cfg,
+                    runSucceeded,
+                    _postActionSystem,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Emit(LogLevel.Warning, $"切换配置执行失败：{ex.Message}");
+                return [];
+            }
+            finally
+            {
+                lock (_chainLock)
+                {
+                    _chainDepth--;
+                    if (_chainDepth <= 0)
+                    {
+                        _chainDepth = 0;
+                        _visitedChainProfileIds.Clear();
+                    }
+                }
+            }
+        }
+
+        try
+        {
+            return await PostActionPolicy.ExecuteExitActionAsync(
+                cfg,
+                runSucceeded,
+                _postActionSystem,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Emit(LogLevel.Warning, $"完成后动作执行失败：{ex.Message}");
+            return [];
         }
     }
 

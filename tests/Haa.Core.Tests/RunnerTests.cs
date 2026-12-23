@@ -24,6 +24,7 @@ public static class RunnerTests
         public Func<string, CancellationToken, Task<MaaTaskRunResult>>? OnRunTask { get; set; }
         public bool StopRequested { get; private set; }
         public bool Disposed { get; private set; }
+        public bool IsDisposed { get; private set; }
         public int DisconnectAgentCallCount { get; private set; }
         public int CachedFrameCallCount { get; private set; }
         public List<int> CachedFrameMaxWidths { get; } = [];
@@ -98,7 +99,7 @@ public static class RunnerTests
             return frame;
         }
         public (int Width, int Height)? GetResolution() => (1280, 720);
-        public void Dispose() => Disposed = true;
+        public void Dispose() { Disposed = true; IsDisposed = true; }
     }
 
     private sealed class FakeRuntimeFactory(FakeMaaSession session) : IMaaRuntimeFactory
@@ -1320,6 +1321,227 @@ public static class RunnerTests
                 Task.WaitAll(t1, t2);
 
                 Assert.Equal(1, Volatile.Read(ref regCount), $"Iteration {iter}: expected exactly 1 controller sink registration, got {regCount}.");
+            }
+        });
+
+        runner.AddAsync("Runner.PostActionPolicy_NullDefaultCallbacks_DoesNotReportUnexecutedExitModes", async () =>
+        {
+            var defaultSys = new DefaultPostActionSystem();
+
+            var closeCfg = new PostActionConfig { ExitMode = PostActionExitMode.CloseSoftware };
+            var closeExecuted = await PostActionPolicy.ExecuteAsync(closeCfg, null, runSucceeded: true, defaultSys);
+            Assert.Equal(0, closeExecuted.Count);
+
+            var runOtherCfg = new PostActionConfig { ExitMode = PostActionExitMode.RunOther, OtherProfileId = "p2" };
+            var switchExecuted = await PostActionPolicy.ExecuteAsync(runOtherCfg, null, runSucceeded: true, defaultSys);
+            Assert.Equal(0, switchExecuted.Count);
+
+            var closed = false;
+            string? switchedTo = null;
+            var wiredSys = new DefaultPostActionSystem
+            {
+                OnCloseSoftware = () => closed = true,
+                OnSwitchProfile = id => { switchedTo = id; return Task.CompletedTask; }
+            };
+
+            var closeOk = await PostActionPolicy.ExecuteAsync(closeCfg, null, runSucceeded: true, wiredSys);
+            Assert.True(closed);
+            Assert.Equal(1, closeOk.Count);
+            Assert.Equal("close_software", closeOk[0]);
+
+            var switchOk = await PostActionPolicy.ExecuteAsync(runOtherCfg, null, runSucceeded: true, wiredSys);
+            Assert.Equal("p2", switchedTo);
+            Assert.Equal(1, switchOk.Count);
+            Assert.Equal("run_other", switchOk[0]);
+
+            var rejectedSys = new DefaultPostActionSystem
+            {
+                OnSwitchProfileWithResult = _ => Task.FromResult(false)
+            };
+            var rejected = await PostActionPolicy.ExecuteAsync(runOtherCfg, null, runSucceeded: true, rejectedSys);
+            Assert.Equal(0, rejected.Count);
+        });
+
+        runner.AddAsync("Runner.PostIdleExitActions_RunAfterTeardownAndIdleReset_AndSupportChaining", async () =>
+        {
+            var docNoAgent = doc with { Agent = null };
+
+            // 1. CloseSoftware runs only after session teardown and RunnerPhase.Idle reset
+            {
+                var session = new FakeMaaSession();
+                TaskRunner? taskRunner = null;
+                RunnerPhase? phaseAtClose = null;
+                bool? disposedAtClose = null;
+                var postSys = new DefaultPostActionSystem
+                {
+                    OnCloseSoftware = () =>
+                    {
+                        phaseAtClose = taskRunner!.Phase;
+                        disposedAtClose = session.IsDisposed;
+                    }
+                };
+                taskRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(session), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), postSys);
+
+                var profile = HaaProfile.CreateDefault("p-close", "Close Profile");
+                profile.Connection.AdbPath = @"C:\adb.exe";
+                profile.Connection.Address = "emulator-5554";
+                profile.PostAction.ExitMode = PostActionExitMode.CloseSoftware;
+                profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var outcome = await taskRunner.RunAsync(profile, docNoAgent);
+                Assert.True(outcome.Succeeded, outcome.Summary);
+                Assert.Equal(RunnerPhase.Idle, phaseAtClose);
+                Assert.Equal(true, disposedAtClose);
+                Assert.True(outcome.ExecutedPostActions.Contains("close_software"));
+            }
+
+            // 2. RunOther chains profile A -> B after RunnerPhase.Idle without re-entrancy preflight failure
+            {
+                var executedOrder = new List<string>();
+                TaskRunner? taskRunner = null;
+
+                var profileA = HaaProfile.CreateDefault("profile-a", "Profile A");
+                profileA.Connection.AdbPath = @"C:\adb.exe";
+                profileA.Connection.Address = "emulator-5554";
+                profileA.PostAction.ExitMode = PostActionExitMode.RunOther;
+                profileA.PostAction.OtherProfileId = "profile-b";
+                profileA.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var profileB = HaaProfile.CreateDefault("profile-b", "Profile B");
+                profileB.Connection.AdbPath = @"C:\adb.exe";
+                profileB.Connection.Address = "emulator-5554";
+                profileB.PostAction.ExitMode = PostActionExitMode.None;
+                profileB.Tasks.Add(new TaskEntryConfig { Name = "领取奖励", Entry = "Reward.Entry", Enabled = true });
+
+                var profilesById = new Dictionary<string, HaaProfile>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [profileA.Id] = profileA,
+                    [profileB.Id] = profileB
+                };
+
+                TaskRunOutcome? outcomeB = null;
+                RunnerPhase? phaseAtSwitch = null;
+                var postSys = new DefaultPostActionSystem
+                {
+                    OnSwitchProfileWithResult = async targetId =>
+                    {
+                        phaseAtSwitch = taskRunner!.Phase;
+                        if (!profilesById.TryGetValue(targetId, out var next))
+                            return false;
+                        outcomeB = await taskRunner.RunAsync(next, docNoAgent);
+                        return true;
+                    }
+                };
+
+                var session = new FakeMaaSession
+                {
+                    OnRunTask = (entry, _) =>
+                    {
+                        executedOrder.Add(entry);
+                        return Task.FromResult(new MaaTaskRunResult(true, MaaStatus.Succeeded));
+                    }
+                };
+
+                taskRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(session), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), postSys);
+
+                var outcomeA = await taskRunner.RunAsync(profileA, docNoAgent);
+                Assert.True(outcomeA.Succeeded, outcomeA.Summary);
+                Assert.NotNull(outcomeB);
+                Assert.True(outcomeB!.Succeeded, outcomeB.Summary);
+                Assert.False(outcomeB.PreflightFailed);
+                Assert.Equal(RunnerPhase.Idle, phaseAtSwitch);
+                Assert.Equal(2, executedOrder.Count);
+                Assert.Equal("Startup.Entry", executedOrder[0]);
+                Assert.Equal("Reward.Entry", executedOrder[1]);
+                Assert.True(outcomeA.ExecutedPostActions.Contains("run_other"));
+            }
+        });
+
+        runner.AddAsync("Runner.PostIdleProfileChaining_PreventsSelfLoopAndCycleWithWarning", async () =>
+        {
+            var docNoAgent = doc with { Agent = null };
+
+            // 1. Self-loop A -> A aborts with warning and does not invoke switch callback
+            {
+                var switchCalls = 0;
+                var logs = new List<HaaLogEntry>();
+                var postSys = new DefaultPostActionSystem
+                {
+                    OnSwitchProfile = _ => { switchCalls++; return Task.CompletedTask; }
+                };
+                var taskRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(new FakeMaaSession()), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), postSys);
+                taskRunner.LogEmitted += logs.Add;
+
+                var profileA = HaaProfile.CreateDefault("profile-a", "Profile A");
+                profileA.Connection.AdbPath = @"C:\adb.exe";
+                profileA.Connection.Address = "emulator-5554";
+                profileA.PostAction.ExitMode = PostActionExitMode.RunOther;
+                profileA.PostAction.OtherProfileId = "profile-a";
+                profileA.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var outcome = await taskRunner.RunAsync(profileA, docNoAgent);
+                Assert.True(outcome.Succeeded, outcome.Summary);
+                Assert.Equal(0, switchCalls);
+                Assert.False(outcome.ExecutedPostActions.Contains("run_other"));
+                Assert.True(logs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("跳过切换配置")));
+            }
+
+            // 2. Two-profile cycle A -> B -> A visits each profile once, emits warning, and resets chain state afterward
+            {
+                var visitedRuns = new List<string>();
+                var logs = new List<HaaLogEntry>();
+                TaskRunner? taskRunner = null;
+
+                var profileA = HaaProfile.CreateDefault("profile-a", "Profile A");
+                profileA.Connection.AdbPath = @"C:\adb.exe";
+                profileA.Connection.Address = "emulator-5554";
+                profileA.PostAction.ExitMode = PostActionExitMode.RunOther;
+                profileA.PostAction.OtherProfileId = "profile-b";
+                profileA.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var profileB = HaaProfile.CreateDefault("profile-b", "Profile B");
+                profileB.Connection.AdbPath = @"C:\adb.exe";
+                profileB.Connection.Address = "emulator-5554";
+                profileB.PostAction.ExitMode = PostActionExitMode.RunOther;
+                profileB.PostAction.OtherProfileId = "profile-a";
+                profileB.Tasks.Add(new TaskEntryConfig { Name = "领取奖励", Entry = "Reward.Entry", Enabled = true });
+
+                var profilesById = new Dictionary<string, HaaProfile>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [profileA.Id] = profileA,
+                    [profileB.Id] = profileB
+                };
+
+                var postSys = new DefaultPostActionSystem
+                {
+                    OnSwitchProfileWithResult = async targetId =>
+                    {
+                        if (!profilesById.TryGetValue(targetId, out var next))
+                            return false;
+                        visitedRuns.Add(next.Id);
+                        await taskRunner!.RunAsync(next, docNoAgent);
+                        return true;
+                    }
+                };
+
+                taskRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(new FakeMaaSession()), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), postSys);
+                taskRunner.LogEmitted += logs.Add;
+
+                visitedRuns.Add(profileA.Id);
+                var outcome = await taskRunner.RunAsync(profileA, docNoAgent);
+                Assert.True(outcome.Succeeded, outcome.Summary);
+                Assert.Equal(2, visitedRuns.Count);
+                Assert.Equal("profile-a", visitedRuns[0]);
+                Assert.Equal("profile-b", visitedRuns[1]);
+                Assert.True(logs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("循环")));
+
+                // After chain unwinds, a fresh run A -> B (with B stopping) works cleanly
+                visitedRuns.Clear();
+                profileB.PostAction.ExitMode = PostActionExitMode.None;
+                visitedRuns.Add(profileA.Id);
+                var freshOutcome = await taskRunner.RunAsync(profileA, docNoAgent);
+                Assert.True(freshOutcome.Succeeded, freshOutcome.Summary);
+                Assert.Equal(2, visitedRuns.Count);
             }
         });
     }

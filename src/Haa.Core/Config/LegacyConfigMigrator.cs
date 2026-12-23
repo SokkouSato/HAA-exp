@@ -94,7 +94,7 @@ public static class LegacyConfigMigrator
             MigrateLegacyMfwProfile(legacyProfilePath, profile, interfaceDoc, entryRenameMap);
         }
 
-        EnsureProfileTasksMatchInterface(profile, interfaceDoc, entryRenameMap);
+        EnsureProfileTasksMatchInterface(profile, interfaceDoc, entryRenameMap, appRoot);
         return cfg;
     }
 
@@ -297,12 +297,27 @@ public static class LegacyConfigMigrator
     public static void EnsureProfileTasksMatchInterface(
         HaaProfile profile,
         InterfaceDocument? doc,
-        IReadOnlyDictionary<string, string>? entryRenameMap = null)
+        IReadOnlyDictionary<string, string>? entryRenameMap = null,
+        string? appRoot = null)
     {
         profile.Tasks ??= [];
 
         var seenInstanceIds = new HashSet<string>(StringComparer.Ordinal);
         var occurrenceByType = new Dictionary<string, int>(StringComparer.Ordinal);
+        IReadOnlyList<PresetSummary>? cachedPresets = null;
+        var presetsLoaded = false;
+
+        IReadOnlyList<PresetSummary> GetPresets()
+        {
+            if (!presetsLoaded)
+            {
+                presetsLoaded = true;
+                cachedPresets = !string.IsNullOrWhiteSpace(appRoot)
+                    ? PresetRepository.ListPresets(appRoot)
+                    : [];
+            }
+            return cachedPresets!;
+        }
 
         string AllocateUniqueInstanceId(string? existingId, string typeKey)
         {
@@ -374,6 +389,8 @@ public static class LegacyConfigMigrator
             existing.InstanceId = AllocateUniqueInstanceId(existing.InstanceId, spec.Entry);
             existing.IsTemplateMissing = false;
 
+            NormalizeCapabilityOptions(existing.Options, doc.GetTaskCapabilities(spec.Entry), GetPresets);
+
             matchedTypeIds.Add(spec.Entry);
             synced.Add(existing);
         }
@@ -402,6 +419,139 @@ public static class LegacyConfigMigrator
         {
             profile.Resource = doc.Resources[0].Name;
         }
+    }
+
+    private static void NormalizeCapabilityOptions(
+        Dictionary<string, OptionValue> options,
+        TaskCapabilitySpec capabilities,
+        Func<IReadOnlyList<PresetSummary>> getPresets)
+    {
+        var replacedHidden = capabilities.EffectiveReplacedHiddenOptions;
+
+        var hasJsonLoad = options.TryGetValue("json_load", out var jsonLoadOpt);
+        var jsonLoadValue = jsonLoadOpt?.Value;
+        var isExplicitCustomMode = hasJsonLoad && string.Equals(jsonLoadValue, "自定义选择组合", StringComparison.Ordinal);
+        var isExplicitUnifiedMode = hasJsonLoad && string.Equals(jsonLoadValue, "统一从选择的json文件中自动获取", StringComparison.Ordinal);
+
+        // Migrate legacy select_json -> haa_combat_preset once (without overwriting an existing decoupled value).
+        if (capabilities.SupportsFormation)
+        {
+            var hasPreset = options.TryGetValue(OptionCompiler.CombatPresetOptionKey, out var existingPreset) &&
+                            !string.IsNullOrWhiteSpace(existingPreset.Value);
+            if (!hasPreset && !isExplicitCustomMode)
+            {
+                var legacyPreset = ExtractLegacyInputValue(options, jsonLoadOpt, "select_json", "全部文件名");
+                if (!string.IsNullOrWhiteSpace(legacyPreset))
+                {
+                    options[OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = legacyPreset };
+                }
+            }
+
+            if (options.TryGetValue(OptionCompiler.CombatPresetOptionKey, out var presetOpt))
+            {
+                if (string.IsNullOrWhiteSpace(presetOpt.Value))
+                {
+                    options.Remove(OptionCompiler.CombatPresetOptionKey);
+                }
+                else
+                {
+                    presetOpt.Value = ResolvePresetRelativePath(presetOpt.Value, getPresets);
+                }
+            }
+        }
+
+        // Migrate legacy select_combat_list -> haa_combat_script once (without overwriting an existing decoupled value).
+        if (capabilities.SupportsCombatScript)
+        {
+            var hasScript = options.TryGetValue(OptionCompiler.CombatScriptOptionKey, out var existingScript) &&
+                            !string.IsNullOrWhiteSpace(existingScript.Value);
+            if (!hasScript && !isExplicitUnifiedMode)
+            {
+                var legacyScript = ExtractLegacyInputValue(options, jsonLoadOpt, "select_combat_list", "战斗列表文件名");
+                if (!string.IsNullOrWhiteSpace(legacyScript))
+                {
+                    options[OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = legacyScript };
+                }
+            }
+
+            if (options.TryGetValue(OptionCompiler.CombatScriptOptionKey, out var scriptOpt))
+            {
+                if (string.IsNullOrWhiteSpace(scriptOpt.Value))
+                {
+                    options.Remove(OptionCompiler.CombatScriptOptionKey);
+                }
+                else
+                {
+                    scriptOpt.Value = ResolvePresetRelativePath(scriptOpt.Value, getPresets);
+                }
+            }
+        }
+
+        // Strip stale replacedHiddenOptions keys so hidden legacy options cannot linger in storage.
+        foreach (var hiddenKey in replacedHidden)
+        {
+            options.Remove(hiddenKey);
+        }
+    }
+
+    private static string? ExtractLegacyInputValue(
+        Dictionary<string, OptionValue> options,
+        OptionValue? jsonLoadOpt,
+        string optionKey,
+        string inputFieldName)
+    {
+        if (options.TryGetValue(optionKey, out var directOpt) &&
+            directOpt.Inputs is not null &&
+            directOpt.Inputs.TryGetValue(inputFieldName, out var directVal) &&
+            !string.IsNullOrWhiteSpace(directVal))
+        {
+            return directVal.Trim();
+        }
+
+        if (jsonLoadOpt?.Children is not null &&
+            jsonLoadOpt.Children.TryGetValue(optionKey, out var childOpt) &&
+            childOpt.Inputs is not null &&
+            childOpt.Inputs.TryGetValue(inputFieldName, out var childVal) &&
+            !string.IsNullOrWhiteSpace(childVal))
+        {
+            return childVal.Trim();
+        }
+
+        return null;
+    }
+
+    private static string ResolvePresetRelativePath(string rawValue, Func<IReadOnlyList<PresetSummary>> getPresets)
+    {
+        var trimmed = rawValue.Trim();
+        if (string.Equals(trimmed, "__official__", StringComparison.Ordinal))
+            return trimmed;
+
+        var normalized = trimmed.Replace('\\', '/').TrimStart('/');
+        var presets = getPresets();
+        if (presets.Count == 0)
+            return normalized;
+
+        var exactRel = presets.FirstOrDefault(p => string.Equals(p.RelativePath, normalized, StringComparison.OrdinalIgnoreCase));
+        if (exactRel is not null)
+            return exactRel.RelativePath;
+
+        if (!normalized.Contains('/'))
+        {
+            PresetSummary? uniqueMatch = null;
+            foreach (var p in presets)
+            {
+                if (!string.Equals(p.FileName, normalized, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (uniqueMatch is not null)
+                    return normalized; // Ambiguous duplicate filename across subfolders; preserve as-is.
+                uniqueMatch = p;
+            }
+
+            if (uniqueMatch is not null)
+                return uniqueMatch.RelativePath;
+        }
+
+        return normalized;
     }
 
     private static bool TryGetString(JsonObject obj, string key, out string value)

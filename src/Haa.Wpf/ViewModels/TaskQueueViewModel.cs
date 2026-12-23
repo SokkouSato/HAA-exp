@@ -589,7 +589,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
     public void RefreshCombatPresetChoices()
     {
         var list = PresetRepository.ListPresets(_appRoot);
-        _presetFileNames = list.Select(p => p.FileName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        _presetFileNames = list.Select(p => p.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         _syncingCombatPreset = true;
         try
@@ -599,7 +599,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             foreach (var p in list)
             {
                 var tag = p.IsUserCustom ? "[自建]" : "[内置]";
-                CombatPresetChoices.Add(new NamedOption(p.FileName, $"{tag} {p.FileName} / {p.SummaryText}"));
+                CombatPresetChoices.Add(new NamedOption(p.RelativePath, $"{tag} [{p.Category}] {p.FileName} / {p.SummaryText}"));
             }
 
             CombatScriptChoices.Clear();
@@ -608,7 +608,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
             foreach (var p in list.Where(p => p.ActionStepCount > 0))
             {
                 var tag = p.IsUserCustom ? "[自建]" : "[内置]";
-                CombatScriptChoices.Add(new NamedOption(p.FileName, $"{tag} {p.FileName} / 动作 {p.ActionStepCount}"));
+                CombatScriptChoices.Add(new NamedOption(p.RelativePath, $"{tag} [{p.Category}] {p.FileName} / 动作 {p.ActionStepCount}"));
             }
 
             foreach (var field in ActiveOptionFields)
@@ -630,30 +630,17 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         if (SelectedTask is not null)
         {
             if (capabilities.SupportsFormation &&
-                SelectedTask.Model.Options.TryGetValue("json_load", out var jl) &&
-                string.Equals(jl.Value, "统一从选择的json文件中自动获取", StringComparison.Ordinal) &&
-                SelectedTask.Model.Options.TryGetValue("select_json", out var sj) &&
-                sj.Inputs is not null &&
-                sj.Inputs.TryGetValue("全部文件名", out var fn) &&
-                !string.IsNullOrWhiteSpace(fn))
+                SelectedTask.Model.Options.TryGetValue(OptionCompiler.CombatPresetOptionKey, out var presetOpt) &&
+                !string.IsNullOrWhiteSpace(presetOpt.Value))
             {
-                file = fn.Trim();
+                file = presetOpt.Value.Trim();
             }
 
-            if (capabilities.SupportsCombatScript)
+            if (capabilities.SupportsCombatScript &&
+                SelectedTask.Model.Options.TryGetValue(OptionCompiler.CombatScriptOptionKey, out var sc) &&
+                !string.IsNullOrWhiteSpace(sc.Value))
             {
-                if (SelectedTask.Model.Options.TryGetValue("haa_combat_script", out var sc) &&
-                    !string.IsNullOrWhiteSpace(sc.Value))
-                {
-                    script = sc.Value.Trim();
-                }
-                else if (SelectedTask.Model.Options.TryGetValue("select_combat_list", out var scl) &&
-                         scl.Inputs is not null &&
-                         scl.Inputs.TryGetValue("战斗列表文件名", out var sclFn) &&
-                         !string.IsNullOrWhiteSpace(sclFn))
-                {
-                    script = sclFn.Trim();
-                }
+                script = sc.Value.Trim();
             }
         }
 
@@ -676,23 +663,25 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         }
     }
 
-    private void ApplySelectedCombatPresetToTask(string fileName)
+    private void ApplySelectedCombatPresetToTask(string presetPath)
     {
-        if (SelectedTask is null || !GetTaskCapabilities(SelectedTask).SupportsFormation)
+        if (SelectedTask is null)
             return;
 
-        if (string.IsNullOrWhiteSpace(fileName))
+        var capabilities = GetTaskCapabilities(SelectedTask);
+        if (!capabilities.SupportsFormation)
+            return;
+
+        foreach (var hiddenKey in capabilities.EffectiveReplacedHiddenOptions)
+            SelectedTask.Model.Options.Remove(hiddenKey);
+
+        if (string.IsNullOrWhiteSpace(presetPath))
         {
-            SelectedTask.Model.Options["json_load"] = new OptionValue { Value = "自定义选择组合" };
-            SelectedTask.Model.Options.Remove("select_json");
+            SelectedTask.Model.Options.Remove(OptionCompiler.CombatPresetOptionKey);
         }
         else
         {
-            SelectedTask.Model.Options["json_load"] = new OptionValue { Value = "统一从选择的json文件中自动获取" };
-            SelectedTask.Model.Options["select_json"] = new OptionValue
-            {
-                Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["全部文件名"] = fileName.Trim() }
-            };
+            SelectedTask.Model.Options[OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = presetPath.Trim() };
         }
 
         _configStore.ScheduleSave();
@@ -700,13 +689,20 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
 
     private void ApplySelectedCombatScriptToTask(string scriptKey)
     {
-        if (SelectedTask is null || !GetTaskCapabilities(SelectedTask).SupportsCombatScript)
+        if (SelectedTask is null)
             return;
 
+        var capabilities = GetTaskCapabilities(SelectedTask);
+        if (!capabilities.SupportsCombatScript)
+            return;
+
+        foreach (var hiddenKey in capabilities.EffectiveReplacedHiddenOptions)
+            SelectedTask.Model.Options.Remove(hiddenKey);
+
         if (string.IsNullOrWhiteSpace(scriptKey))
-            SelectedTask.Model.Options.Remove("haa_combat_script");
+            SelectedTask.Model.Options.Remove(OptionCompiler.CombatScriptOptionKey);
         else
-            SelectedTask.Model.Options["haa_combat_script"] = new OptionValue { Value = scriptKey.Trim() };
+            SelectedTask.Model.Options[OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = scriptKey.Trim() };
 
         _configStore.ScheduleSave();
     }
@@ -912,6 +908,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         IsPostActionSelected = true;
         ActiveOptionFields.Clear();
         CombatTeamField = null;
+        PostAction.RefreshProfiles();
         MiddleMode = MiddlePanelMode.PostAction;
         OnPropertyChanged(nameof(IsSelectedTaskTemplateMissing));
         OnPropertyChanged(nameof(SelectedTaskTemplateMissingNotice));
@@ -1915,7 +1912,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
 
         var cachedPreview = StorePreviewInCache(entry.Thumbnail);
         var maxThumbs = GetMaxPreviewCacheCount();
-        if (_previewCache.Count > maxThumbs)
+        if (_previewCache.Count > maxThumbs || (maxThumbs == 0 && _visibleLogByPreviewId.Count > 0))
             TrimPreviewCacheToCap(maxThumbs);
 
         var record = new StoredLogRecord(
@@ -1942,11 +1939,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         }
 
         if (!ShouldDisplayLog(record))
-        {
-            if (_isLogViewPinnedToBottom && cachedPreview is not null)
-                TrimOldThumbnails();
             return;
-        }
 
         var fmt = _configStore.Current.Ui.LogDateFormat;
         if (CanCompactWithLastVisible(record))
@@ -1959,8 +1952,6 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
                 UnregisterVisiblePreview(prevPreviewId, last);
                 RegisterVisiblePreview(last);
             }
-            if (_isLogViewPinnedToBottom)
-                TrimOldThumbnails();
             return;
         }
 
@@ -1974,8 +1965,6 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget
         var activeCap = _isLogViewPinnedToBottom ? DefaultVisibleLogCap : UnpinnedVisibleLogCeiling;
         while (VisibleLogs.Count > activeCap)
             RemoveOldestVisibleLog();
-        if (_isLogViewPinnedToBottom)
-            TrimOldThumbnails();
     }
 
     private void RebuildVisibleLogs()

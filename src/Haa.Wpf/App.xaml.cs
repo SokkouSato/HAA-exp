@@ -104,7 +104,18 @@ public partial class App : Application
             appRoot,
             AppContext.BaseDirectory,
             Path.Combine(appRoot, ".venv", "Lib", "site-packages", "maa", "bin"));
-        var taskRunner = new TaskRunner(appRoot, runtimeFactory, discovery);
+        var postActionSystem = new DefaultPostActionSystem
+        {
+            OnCloseSoftware = _smokeUiMode
+                ? null
+                : () => dispatcher.BeginInvoke(() => Shutdown()),
+            OnSwitchProfileWithResult = _smokeUiMode
+                ? null
+                : targetProfileId => _mainViewModel is not null
+                    ? _mainViewModel.SwitchAndRunProfileAsync(targetProfileId)
+                    : Task.FromResult(false)
+        };
+        var taskRunner = new TaskRunner(appRoot, runtimeFactory, discovery, postActionSystem: postActionSystem);
         var toolStateStore = new JsonToolStateStore(Path.Combine(appRoot, "config", "tools"));
         var retentionPolicy = DebugRetentionPolicyService.FromAppRoot(configStore, appRoot);
         var characterCatalog = new CharacterCatalogService(appRoot);
@@ -137,27 +148,64 @@ public partial class App : Application
             onActivationRequested: () => Dispatcher.BeginInvoke(() => _mainViewModel?.RequestBringToFront()),
             onScheduleTriggerReceived: payload => Dispatcher.BeginInvoke(() => _mainViewModel?.HandleForwardedScheduleTrigger(payload)));
 
-        window.ContentRendered += async (_, _) =>
-        {
-            swStartup.Stop();
-            var ms = swStartup.ElapsedMilliseconds;
-            Trace.WriteLine($"[HAA] Cold start to interactive: {ms} ms (load={tLoadMs} vm={tVmMs} win={tWinMs})");
-
-            if (_smokeUiMode)
+        StartMainWindowLifecycle(
+            smokeUiMode: _smokeUiMode,
+            startMinimized: configStore.Current.Ui.StartMinimized,
+            autoRun: _launchOptions.AutoRun,
+            setWindowMinimized: () => window.WindowState = WindowState.Minimized,
+            showWindow: () => window.Show(),
+            registerContentRendered: onRendered =>
             {
-                await RunSmokeUiVerificationAsync(window, ms, tLoadMs, tVmMs, tWinMs);
+                window.ContentRendered += async (_, _) =>
+                {
+                    swStartup.Stop();
+                    var ms = swStartup.ElapsedMilliseconds;
+                    Trace.WriteLine($"[HAA] Cold start to interactive: {ms} ms (load={tLoadMs} vm={tVmMs} win={tWinMs})");
+                    await onRendered();
+                };
+            },
+            runSmokeUiVerificationAsync: () => RunSmokeUiVerificationAsync(
+                window,
+                swStartup.ElapsedMilliseconds,
+                tLoadMs,
+                tVmMs,
+                tWinMs),
+            showAnnouncementIfNeeded: () => _mainViewModel.ShowAnnouncementIfNeeded(),
+            schedulePostStartupTasks: () => Dispatcher.BeginInvoke(
+                () => _ = _mainViewModel.RunPostStartupTasksAsync(),
+                DispatcherPriority.Background));
+    }
+
+    internal static void StartMainWindowLifecycle(
+        bool smokeUiMode,
+        bool startMinimized,
+        bool autoRun,
+        Action setWindowMinimized,
+        Action showWindow,
+        Action<Func<Task>> registerContentRendered,
+        Func<Task> runSmokeUiVerificationAsync,
+        Action showAnnouncementIfNeeded,
+        Action schedulePostStartupTasks)
+    {
+        registerContentRendered(async () =>
+        {
+            if (smokeUiMode)
+            {
+                await runSmokeUiVerificationAsync();
                 return;
             }
 
-            if (!_launchOptions.AutoRun)
-                _mainViewModel.ShowAnnouncementIfNeeded();
-            _ = _mainViewModel.RunPostStartupTasksAsync();
-        };
+            if (!autoRun)
+                showAnnouncementIfNeeded();
+        });
 
-        if (!_smokeUiMode && configStore.Current.Ui.StartMinimized)
-            window.WindowState = WindowState.Minimized;
+        if (!smokeUiMode && startMinimized)
+            setWindowMinimized();
 
-        window.Show();
+        showWindow();
+
+        if (!smokeUiMode)
+            schedulePostStartupTasks();
     }
 
     private static void SaveWindowScreenshot(Window window, string? dir, string fileName)

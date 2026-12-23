@@ -619,8 +619,14 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         vm.TaskQueue.SelectTask(combat);
         Assert.True(vm.TaskQueue.IsCombatTaskSelected);
         vm.TaskQueue.SelectedCombatPresetFile = "masakado_farm.json";
-        Assert.Equal("统一从选择的json文件中自动获取", combat.Model.Options["json_load"].Value);
-        Assert.Equal("masakado_farm.json", combat.Model.Options["select_json"].Inputs!["全部文件名"]);
+        Assert.Equal("masakado_farm.json", combat.Model.Options[OptionCompiler.CombatPresetOptionKey].Value);
+        Assert.False(combat.Model.Options.ContainsKey("json_load"));
+        Assert.False(combat.Model.Options.ContainsKey("select_json"));
+
+        var compiledPresetOnly = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
 
         // SwipesPerTab (0..10) maps cleanly to MaxPagesPerTab (1..11)
         vm.Copilot.SwipesPerTab = 0;
@@ -628,14 +634,26 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         vm.Copilot.SwipesPerTab = 4;
         Assert.Equal(5, vm.Copilot.MaxPagesPerTab);
 
-        // Combat script selector overrides Global.AutoCombat cleanly
+        // Combat script selector overrides Global.AutoCombat cleanly while keeping preset formation/support
         vm.TaskQueue.SelectedCombatScript = "__official__";
         var compiledOfficial = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.Equal("masakado_farm.json", compiledOfficial.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
         Assert.Equal("", compiledOfficial.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
 
         vm.TaskQueue.SelectedCombatScript = "masakado_farm.json";
         var compiledScript = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
         Assert.Equal("masakado_farm.json", compiledScript.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+
+        // Clearing both dropdowns removes dedicated keys and emits zero preset/script overrides
+        vm.TaskQueue.SelectedCombatPresetFile = "";
+        vm.TaskQueue.SelectedCombatScript = "";
+        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatPresetOptionKey));
+        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatScriptOptionKey));
+        Assert.False(combat.Model.Options.ContainsKey("json_load"));
+        var compiledCleared = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.True(compiledCleared.PipelineOverride["Global.AutoCombat.SelectSupport"] is null);
+        Assert.True(compiledCleared.PipelineOverride["Global.AutoCombat.Formation"] is null);
+        Assert.True(compiledCleared.PipelineOverride["Global.AutoCombat"] is null);
     }
     finally { Cleanup(dir); }
 });
@@ -1922,6 +1940,8 @@ testRunner.Add("Module33.TaskCapabilities_ExampleEntryDrivesTaskQueueViewModelWi
             },
             "Example.Entry": {
               "supportsFormation": true,
+              "formationTargetNode": "Example.Formation",
+              "supportTargetNode": "Example.SelectSupport",
               "supportsCombatScript": true,
               "combatScriptTargetNode": "Example.AutoCombat",
               "teamOption": "select_team",
@@ -1998,15 +2018,20 @@ testRunner.Add("Module33.TaskCapabilities_ExampleEntryDrivesTaskQueueViewModelWi
         Assert.True(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "example_adv_opt"));
         Assert.False(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "legacy_hidden_opt"));
 
-        // Selecting preset & combat script on Example.Entry writes options and compiles to Example.AutoCombat
+        // Selecting preset & combat script on Example.Entry writes decoupled keys and compiles to Example.* target nodes
         vm.TaskQueue.SelectedCombatPresetFile = "example_team.json";
-        Assert.Equal("统一从选择的json文件中自动获取", exampleTask.Model.Options["json_load"].Value);
-        Assert.Equal("example_team.json", exampleTask.Model.Options["select_json"].Inputs!["全部文件名"]);
+        Assert.Equal("example_team.json", exampleTask.Model.Options[OptionCompiler.CombatPresetOptionKey].Value);
+        Assert.False(exampleTask.Model.Options.ContainsKey("json_load"));
+        Assert.False(exampleTask.Model.Options.ContainsKey("select_json"));
 
         vm.TaskQueue.SelectedCombatScript = "example_team.json";
-        Assert.Equal("example_team.json", exampleTask.Model.Options["haa_combat_script"].Value);
+        Assert.Equal("example_team.json", exampleTask.Model.Options[OptionCompiler.CombatScriptOptionKey].Value);
 
         var compiled = OptionCompiler.CompileTaskOverride(customDoc, "Example.Entry", exampleTask.Model.Options);
+        Assert.Equal("example_team.json",
+            compiled.PipelineOverride["Example.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("example_team.json",
+            compiled.PipelineOverride["Example.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
         Assert.Equal("example_team.json",
             compiled.PipelineOverride["Example.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
 
@@ -2597,6 +2622,159 @@ testRunner.Add("P1_1.PendingDispatchQueue_BackpressureDropsExcessImagesWhilePres
         Console.WriteLine($"    [Metric P1-1/Backpressure] burstTextPreserved=100/100 pendingImagesCapped={TaskQueueViewModel.CongestedPendingImageFrames} droppedFramesAliveWhilePaused={droppedFramesAlive} smallCapPending=2 zeroCapPending=0");
     }
     finally { Cleanup(tempDir); }
+});
+
+testRunner.Add("P1_1.PinnedLogAppend_AvoidsPerAppendThumbnailScansAndPreservesEviction", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        const int thumbCap = 20;
+        const int totalLogs = 2000;
+        const int thumbInterval = 20; // 100 thumbnail logs + 1,900 plain-text logs
+        vm.Settings.MaxLogThumbnails = thumbCap;
+        vm.TaskQueue.ShowDetailedLogs = false;
+        vm.TaskQueue.CompactLogs = false;
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        Assert.True(vm.TaskQueue.IsLogViewPinnedToBottom);
+
+        var thumbFrame = CreateModule12PatternFrame(16, 9, 40, 120, 200);
+        var mixedSw = Stopwatch.StartNew();
+        for (int i = 0; i < totalLogs; i++)
+        {
+            bool withThumb = (i % thumbInterval) == 0;
+            vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+                DateTime.Now,
+                LogLevel.Success,
+                "HAA",
+                $"固定底部日志 #{i}",
+                Thumbnail: withThumb ? thumbFrame : null));
+
+            Assert.True(
+                vm.TaskQueue.PreviewCacheCount <= thumbCap,
+                $"PreviewCacheCount exceeded cap ({thumbCap}) at #{i}: {vm.TaskQueue.PreviewCacheCount}");
+            Assert.True(
+                vm.TaskQueue.IndexedVisiblePreviewCount <= thumbCap,
+                $"IndexedVisiblePreviewCount exceeded cap ({thumbCap}) at #{i}: {vm.TaskQueue.IndexedVisiblePreviewCount}");
+        }
+        mixedSw.Stop();
+
+        Assert.Equal(totalLogs, vm.TaskQueue.VisibleLogs.Count);
+        Assert.Equal(thumbCap, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(thumbCap, vm.TaskQueue.IndexedVisiblePreviewCount);
+        Assert.Equal(thumbCap, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+
+        int evictedCount = 0;
+        int activeCount = 0;
+        for (int i = 0; i < totalLogs; i++)
+        {
+            var row = vm.TaskQueue.VisibleLogs[i];
+            bool hadThumb = (i % thumbInterval) == 0;
+            if (!hadThumb)
+            {
+                Assert.False(row.HasThumbnail);
+                Assert.False(row.HadThumbnail);
+                Assert.False(row.HasEvictedThumbnail);
+                Assert.True(row.PreviewId is null);
+            }
+            else if (i < totalLogs - thumbCap * thumbInterval)
+            {
+                evictedCount++;
+                Assert.False(row.HasThumbnail, $"Expected evicted row #{i} to have HasThumbnail=false");
+                Assert.True(row.HadThumbnail, $"Expected evicted row #{i} to preserve HadThumbnail=true");
+                Assert.True(row.HasEvictedThumbnail, $"Expected evicted row #{i} to report HasEvictedThumbnail=true");
+                Assert.True(row.PreviewId is null, $"Expected evicted row #{i} to clear PreviewId");
+            }
+            else
+            {
+                activeCount++;
+                Assert.True(row.HasThumbnail, $"Expected surviving row #{i} to keep HasThumbnail=true");
+                Assert.True(row.HadThumbnail);
+                Assert.False(row.HasEvictedThumbnail);
+                Assert.NotNull(row.PreviewId);
+            }
+        }
+        Assert.Equal((totalLogs / thumbInterval) - thumbCap, evictedCount);
+        Assert.Equal(thumbCap, activeCount);
+
+        // Edge case 1: Filtered-out Info entry with thumbnail (ShowDetailedLogs == false) still evicts oldest visible thumbnail in O(1)
+        var oldestSurviving = vm.TaskQueue.VisibleLogs[totalLogs - thumbCap * thumbInterval];
+        Assert.True(oldestSurviving.HasThumbnail);
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+            DateTime.Now,
+            LogLevel.Info,
+            "Agent",
+            "隐藏详细截图日志",
+            Thumbnail: thumbFrame));
+        Assert.Equal(totalLogs, vm.TaskQueue.VisibleLogs.Count);
+        Assert.Equal(thumbCap, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(thumbCap - 1, vm.TaskQueue.IndexedVisiblePreviewCount);
+        Assert.Equal(thumbCap - 1, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+        Assert.False(oldestSurviving.HasThumbnail);
+        Assert.True(oldestSurviving.HasEvictedThumbnail);
+        Assert.True(oldestSurviving.PreviewId is null);
+
+        // Edge case 2: Compacted row replacing an older PreviewId with a newer thumbnail keeps _visibleLogByPreviewId synchronized
+        vm.TaskQueue.CompactLogs = true;
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(DateTime.Now, LogLevel.Success, "HAA", "合并缩略图步骤", Thumbnail: thumbFrame));
+        var compactedRow = vm.TaskQueue.VisibleLogs[^1];
+        var firstPreviewId = compactedRow.PreviewId;
+        Assert.NotNull(firstPreviewId);
+        Assert.True(compactedRow.HasThumbnail);
+
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(DateTime.Now, LogLevel.Success, "HAA", "合并缩略图步骤", Thumbnail: thumbFrame));
+        Assert.Equal(2, compactedRow.RepeatCount);
+        Assert.NotNull(compactedRow.PreviewId);
+        Assert.True(compactedRow.PreviewId != firstPreviewId, "Compacted row should update PreviewId to the newer thumbnail");
+        var visibleThumbCount = vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail);
+        Assert.True(visibleThumbCount <= thumbCap);
+        Assert.Equal(visibleThumbCount, vm.TaskQueue.IndexedVisiblePreviewCount);
+
+        // Performance regression check: at full 2,000-row cap with active thumbnails, pinned plain-text appends
+        // must not perform per-append O(N) VisibleLogs scans or List<int> allocations.
+        const int benchCount = 950;
+        var plainRepeatEntry = new HaaLogEntry(DateTime.Now, LogLevel.Success, "HAA", "合并缩略图步骤");
+        vm.TaskQueue.IsLogViewPinnedToBottom = false;
+        vm.TaskQueue.AppendLogOnUiThread(plainRepeatEntry);
+        vm.TaskQueue.IsLogViewPinnedToBottom = true;
+        vm.TaskQueue.AppendLogOnUiThread(plainRepeatEntry);
+
+        vm.TaskQueue.IsLogViewPinnedToBottom = false;
+        long unpinnedAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        var unpinnedSw = Stopwatch.StartNew();
+        for (int i = 0; i < benchCount; i++)
+            vm.TaskQueue.AppendLogOnUiThread(plainRepeatEntry);
+        unpinnedSw.Stop();
+        long unpinnedAlloc = GC.GetAllocatedBytesForCurrentThread() - unpinnedAllocBefore;
+
+        vm.TaskQueue.IsLogViewPinnedToBottom = true;
+        long pinnedAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+        var pinnedSw = Stopwatch.StartNew();
+        for (int i = 0; i < benchCount; i++)
+            vm.TaskQueue.AppendLogOnUiThread(plainRepeatEntry);
+        pinnedSw.Stop();
+        long pinnedAlloc = GC.GetAllocatedBytesForCurrentThread() - pinnedAllocBefore;
+
+        long pinnedExtraAlloc = pinnedAlloc - unpinnedAlloc;
+        Assert.True(
+            pinnedExtraAlloc < 64 * 1024,
+            $"Pinned plain-text appends allocated {pinnedExtraAlloc} more bytes than unpinned (pinned={pinnedAlloc}, unpinned={unpinnedAlloc}); suspected per-append TrimOldThumbnails scan.");
+        Assert.True(
+            pinnedSw.ElapsedMilliseconds < 250,
+            $"Pinned plain-text appends ({benchCount}) took {pinnedSw.ElapsedMilliseconds} ms (unpinned={unpinnedSw.ElapsedMilliseconds} ms); suspected per-append O(N) scan.");
+
+        // Edge case 3: MaxLogThumbnails == 0 clears all cached and visible thumbnails and keeps them at 0
+        vm.Settings.MaxLogThumbnails = 0;
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(DateTime.Now, LogLevel.Success, "HAA", "零上限固定日志", Thumbnail: thumbFrame));
+        Assert.Equal(0, vm.TaskQueue.PreviewCacheCount);
+        Assert.Equal(0, vm.TaskQueue.IndexedVisiblePreviewCount);
+        Assert.Equal(0, vm.TaskQueue.VisibleLogs.Count(l => l.HasThumbnail));
+        var zeroCapCompactedRow = vm.TaskQueue.VisibleLogs.Last(l => l.Message == "合并缩略图步骤");
+        Assert.True(zeroCapCompactedRow.HasEvictedThumbnail);
+
+        Console.WriteLine($"    [Metric P1-1/PinnedAppend] mixed2000Ms={mixedSw.ElapsedMilliseconds}ms pinned{benchCount}Ms={pinnedSw.ElapsedMilliseconds}ms unpinned{benchCount}Ms={unpinnedSw.ElapsedMilliseconds}ms pinnedAlloc={pinnedAlloc}B unpinnedAlloc={unpinnedAlloc}B");
+    }
+    finally { Cleanup(dir); }
 });
 
 testRunner.AddAsync("P1_4.MainViewModel_SaveFailedShowsUnsavedWarning_AndRetrySaveConfigCommandRecovers", async () =>
@@ -3336,9 +3514,223 @@ testRunner.Add("OptionField.SanitizesMiddleDots_CompactNumericGrid_AndCustomStag
     finally { Cleanup(dir); }
 });
 
+testRunner.Add("CombatPreset.DuplicateSubfolderNamesUseRelativePathAndClearingNeverResurrectsLegacy", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var subA = Path.Combine(dir, "data", "auto_combat", "event_a");
+        var subB = Path.Combine(dir, "data", "auto_combat", "event_b");
+        Directory.CreateDirectory(subA);
+        Directory.CreateDirectory(subB);
+        File.WriteAllText(Path.Combine(subA, "boss.json"),
+            """{"team":{"LEADER":{"name":"moritaka","id":4}},"fight":{"action":{"1":[]}}}""");
+        File.WriteAllText(Path.Combine(subB, "boss.json"),
+            """{"team":{"LEADER":{"name":"horkeu","id":10}},"fight":{"action":{"1":[],"2":[]}}}""");
+
+        vm.TaskQueue.RefreshCombatPresetChoices();
+
+        var presetA = vm.TaskQueue.CombatPresetChoices.FirstOrDefault(c => c.Key == "event_a/boss.json");
+        var presetB = vm.TaskQueue.CombatPresetChoices.FirstOrDefault(c => c.Key == "event_b/boss.json");
+        Assert.NotNull(presetA);
+        Assert.NotNull(presetB);
+        Assert.Contains("event_a", presetA!.Label);
+        Assert.Contains("event_b", presetB!.Label);
+
+        var scriptA = vm.TaskQueue.CombatScriptChoices.FirstOrDefault(c => c.Key == "event_a/boss.json");
+        var scriptB = vm.TaskQueue.CombatScriptChoices.FirstOrDefault(c => c.Key == "event_b/boss.json");
+        Assert.NotNull(scriptA);
+        Assert.NotNull(scriptB);
+        Assert.Contains("event_a", scriptA!.Label);
+        Assert.Contains("event_b", scriptB!.Label);
+
+        var combat = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Combat.Entry");
+        var reward = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Reward.Entry");
+        vm.TaskQueue.SelectTask(combat);
+
+        // Inject stale hidden legacy keys before selecting/clearing to verify they are stripped and never resurrected.
+        combat.Model.Options["json_load"] = new OptionValue { Value = "自定义选择组合" };
+        combat.Model.Options["select_combat_list"] = new OptionValue
+        {
+            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["战斗列表文件名"] = "stale_legacy.json" }
+        };
+
+        vm.TaskQueue.SelectedCombatPresetFile = "event_a/boss.json";
+        vm.TaskQueue.SelectedCombatScript = "event_b/boss.json";
+        Assert.Equal("event_a/boss.json", combat.Model.Options[OptionCompiler.CombatPresetOptionKey].Value);
+        Assert.Equal("event_b/boss.json", combat.Model.Options[OptionCompiler.CombatScriptOptionKey].Value);
+        Assert.False(combat.Model.Options.ContainsKey("json_load"));
+        Assert.False(combat.Model.Options.ContainsKey("select_combat_list"));
+
+        // Clearing script and switching tasks back must not resurrect stale select_combat_list.
+        combat.Model.Options["select_combat_list"] = new OptionValue
+        {
+            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["战斗列表文件名"] = "stale_legacy.json" }
+        };
+        vm.TaskQueue.SelectedCombatScript = "";
+        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatScriptOptionKey));
+        Assert.False(combat.Model.Options.ContainsKey("select_combat_list"));
+
+        vm.TaskQueue.SelectTask(reward);
+        vm.TaskQueue.SelectTask(combat);
+        Assert.Equal("event_a/boss.json", vm.TaskQueue.SelectedCombatPresetFile);
+        Assert.Equal("", vm.TaskQueue.SelectedCombatScript);
+    }
+    finally { Cleanup(dir); }
+});
+
 ToolboxArchitectureGuardTests.Register(testRunner, repoRoot, interfaceDoc);
 ToolboxBugRegressionTests.Register(testRunner, interfaceDoc);
 HeartpickViewModelTests.Register(testRunner, repoRoot, interfaceDoc);
+StartupAndTrayFallbackTests.Register(testRunner, repoRoot, interfaceDoc);
+
+testRunner.Add("PostAction.IsDoNothing_FalseClickNotifiesAndStaysTrue", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var pa = vm.TaskQueue.PostAction;
+        Assert.True(pa.IsDoNothing);
+
+        var notified = new List<string>();
+        pa.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null)
+                notified.Add(e.PropertyName);
+        };
+
+        pa.IsDoNothing = false;
+        Assert.True(pa.IsDoNothing);
+        Assert.True(notified.Contains(nameof(PostActionViewModel.IsDoNothing)));
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.Add("PostAction.RunOtherPicker_ExcludesActiveProfilePersistsAndUpdatesSummary", () =>
+{
+    using var vm = CreateMainVm(out var dir, out var dialogs, out _, out _);
+    try
+    {
+        var pa = vm.TaskQueue.PostAction;
+        Assert.False(pa.HasOtherProfiles);
+        Assert.Equal(0, pa.AvailableOtherProfiles.Count);
+
+        pa.ExitMode = PostActionExitMode.RunOther;
+        Assert.True(pa.IsRunOtherSelected);
+        Assert.Contains("未选择目标", pa.SummaryText);
+
+        var defaultProfile = vm.Settings.ActiveProfile;
+        dialogs.NextPromptText = "小号方案";
+        vm.Settings.CreateProfileCommand.Execute(null);
+        var altProfile = vm.Settings.ActiveProfile;
+        Assert.True(pa.HasOtherProfiles);
+        Assert.Equal(1, pa.AvailableOtherProfiles.Count);
+        Assert.Equal(defaultProfile.Id, pa.AvailableOtherProfiles[0].Id);
+
+        // Switch back to default profile and select altProfile as target
+        vm.Settings.ActiveProfile = defaultProfile;
+        Assert.Equal(1, pa.AvailableOtherProfiles.Count);
+        Assert.Equal(altProfile.Id, pa.AvailableOtherProfiles[0].Id);
+        Assert.False(pa.AvailableOtherProfiles.Any(p => string.Equals(p.Id, defaultProfile.Id, StringComparison.OrdinalIgnoreCase)));
+
+        pa.OtherProfileId = altProfile.Id;
+        Assert.Contains("小号方案", pa.SummaryText);
+
+        // Delete altProfile -> AvailableOtherProfiles updates and SummaryText falls back to warning label
+        vm.Settings.ActiveProfile = altProfile;
+        dialogs.NextConfirmResult = true;
+        vm.Settings.DeleteProfileCommand.Execute(null);
+        Assert.Equal(defaultProfile.Id, vm.Settings.ActiveProfile.Id);
+        Assert.Equal(0, pa.AvailableOtherProfiles.Count);
+        Assert.False(pa.HasOtherProfiles);
+        Assert.Contains("未选择目标", pa.SummaryText);
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.AddAsync("PostAction.DesktopChaining_SwitchesProfileAndPreventsCycleAndMissingTarget", async () =>
+{
+    var dir = Path.Combine(Path.GetTempPath(), $"haa-chain-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(dir);
+    try
+    {
+        var docNoAgent = interfaceDoc with { Agent = null };
+
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var ranEntries = new List<string>();
+        var session = new FakeSession
+        {
+            RunTaskHandler = (entry, _) =>
+            {
+                ranEntries.Add(entry);
+                return Task.FromResult(new MaaTaskRunResult(true, MaaStatus.Succeeded));
+            }
+        };
+
+        var configStore = new ConfigStore(dir, docNoAgent, TimeSpan.FromMilliseconds(20));
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+
+        MainViewModel? mainVm = null;
+        var postSys = new DefaultPostActionSystem
+        {
+            OnSwitchProfileWithResult = targetId => mainVm is not null
+                ? mainVm.SwitchAndRunProfileAsync(targetId)
+                : Task.FromResult(false)
+        };
+        var runner = new TaskRunner(
+            repoRoot,
+            runtimeFactory,
+            discovery,
+            agentLauncher: new FakeAgentLauncher(),
+            postActionSystem: postSys);
+        var updateSvc = new UpdateService(dir, "2.0.0");
+
+        using var vm = new MainViewModel(
+            dir, configStore, docNoAgent, discovery, runtimeFactory, runner, updateSvc,
+            new ImmediateDispatcher(), dialogs);
+        mainVm = vm;
+
+        // Create second profile B
+        var profileA = vm.Settings.ActiveProfile;
+        dialogs.NextPromptText = "方案B";
+        vm.Settings.CreateProfileCommand.Execute(null);
+        var profileB = vm.Settings.ActiveProfile;
+
+        foreach (var p in new[] { profileA, profileB })
+        {
+            p.Connection.AdbPath = @"C:\adb.exe";
+            p.Connection.Address = "emulator-5554";
+            foreach (var t in p.Tasks)
+                t.Enabled = false;
+        }
+        profileA.Tasks.First(t => t.Entry == "Startup.Entry").Enabled = true;
+        profileB.Tasks.First(t => t.Entry == "Reward.Entry").Enabled = true;
+
+        // 1. Valid chain A -> B (and B -> A cycle guard!)
+        profileA.PostAction.ExitMode = PostActionExitMode.RunOther;
+        profileA.PostAction.OtherProfileId = profileB.Id;
+        profileB.PostAction.ExitMode = PostActionExitMode.RunOther;
+        profileB.PostAction.OtherProfileId = profileA.Id;
+
+        vm.Settings.ActiveProfile = profileA;
+        await vm.TaskQueue.LinkStartOrStopAsync();
+
+        Assert.Equal(profileB.Id, vm.Settings.ActiveProfile.Id);
+        Assert.Equal(2, ranEntries.Count);
+        Assert.Equal("Startup.Entry", ranEntries[0]);
+        Assert.Equal("Reward.Entry", ranEntries[1]);
+        Assert.True(vm.TaskQueue.VisibleLogs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("循环")));
+
+        // 2. Missing target profile logs warning and does not switch
+        var missingResult = await vm.SwitchAndRunProfileAsync("non-existent-profile");
+        Assert.False(missingResult);
+        Assert.Equal(profileB.Id, vm.Settings.ActiveProfile.Id);
+        Assert.True(vm.TaskQueue.VisibleLogs.Any(l => l.Level == LogLevel.Warning && l.Message.Contains("未找到目标配置方案")));
+    }
+    finally { Cleanup(dir); }
+});
 
 return await testRunner.RunAsync();
 
