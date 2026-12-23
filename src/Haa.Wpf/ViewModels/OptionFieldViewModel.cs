@@ -40,7 +40,7 @@ public sealed class OptionCheckboxItemViewModel : ObservableObject
     }
 }
 
-public sealed class OptionInputItemViewModel : ObservableObject
+public sealed class OptionInputItemViewModel : ValidatableObservableObject
 {
     private string _text;
     private string _validationError = "";
@@ -165,6 +165,7 @@ public sealed class OptionInputItemViewModel : ObservableObject
         ValidationError = OptionCompiler.IsInputValueValid(_spec, _text)
             ? ""
             : $"格式需匹配：{VerifyPattern}";
+        SetError(nameof(Text), ValidationError);
     }
 }
 

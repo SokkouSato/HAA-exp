@@ -224,7 +224,7 @@ public sealed class ConfigStore : IDisposable, IAsyncDisposable
         return fresh;
     }
 
-    private static void NormalizeConfig(HaaConfig config, InterfaceDocument? interfaceDoc)
+    private void NormalizeConfig(HaaConfig config, InterfaceDocument? interfaceDoc)
     {
         config.Ui ??= new UiPreferences();
         config.Update ??= new UpdatePreferences();
@@ -238,7 +238,7 @@ public sealed class ConfigStore : IDisposable, IAsyncDisposable
             p.PostAction ??= new PostActionConfig();
             p.Runtime ??= new RuntimeConfig();
             p.Tasks ??= [];
-            LegacyConfigMigrator.EnsureProfileTasksMatchInterface(p, interfaceDoc);
+            LegacyConfigMigrator.EnsureProfileTasksMatchInterface(p, interfaceDoc, appRoot: _appRoot);
         }
 
         _ = config.GetActiveProfile();
