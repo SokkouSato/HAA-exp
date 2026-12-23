@@ -70,5 +70,37 @@
                 ]
             }
         }
+    },
+    "Dungeon.Gold.Choice": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "洞窟",
+                    "黄金の洞窟",
+                    "バビロン"
+                ]
+            }
+        }
+    },
+    "Dungeon.Gold.Explore": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "探索"
+                ]
+            }
+        }
+    },
+    "Dungeon.Gold.Episode": {
+        "recognition": {
+            "param": {
+                "expected": [
+                    "黄金の洞窟",
+                    "黄金洞窟",
+                    "洞窟",
+                    "黄金"
+                ]
+            }
+        }
     }
 }
