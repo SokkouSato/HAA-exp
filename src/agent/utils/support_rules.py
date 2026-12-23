@@ -453,7 +453,10 @@ def parse_filter_expression_meta(expression: str) -> tuple[set[str], list[tuple[
                 raise ValueError(f"字段 {ident} 缺少匹配值")
             val = adv()[1]
             if op in ("~=", "!~"):
-                re.compile(val, re.IGNORECASE)
+                try:
+                    re.compile(val, re.IGNORECASE)
+                except re.error as exc:
+                    raise ValueError(f"正则表达式无效 {val!r}: {exc}") from exc
             str_preds.append((fld, op, val))
             return
         if low in _VAR_ALIASES:
@@ -572,11 +575,20 @@ def eval_filter_expression(
 
         if low in _STR_EXPR_VARS:
             fld = _STR_EXPR_VARS[low]
+            if cur()[0] != "OP":
+                raise ValueError(f"字段 {ident} 缺少运算符")
             op = adv()[1]
+            if op not in ("~=", "!~", "==", "!="):
+                raise ValueError(f"文本字段 {ident} 不支持运算符 {op!r}")
+            if cur()[0] not in ("STRING", "IDENT"):
+                raise ValueError(f"字段 {ident} 缺少匹配值")
             pattern = adv()[1]
             vals = _candidate_str_values(fld)
             if op in ("~=", "!~"):
-                rx = re.compile(pattern, re.IGNORECASE)
+                try:
+                    rx = re.compile(pattern, re.IGNORECASE)
+                except re.error as exc:
+                    raise ValueError(f"正则表达式无效 {pattern!r}: {exc}") from exc
                 hit = any(bool(rx.search(v)) for v in vals if v)
                 return hit if op == "~=" else (not hit)
             hit = any(v.lower() == pattern.lower() for v in vals if v)
@@ -592,7 +604,13 @@ def eval_filter_expression(
                 actual = to_number(candidate.get(fld))
                 if actual == 0.0 and fld in ("ATK", "HP", "Level", "Skill"):
                     actual = to_number(candidate.get("S" + fld))
+            if cur()[0] != "OP":
+                raise ValueError(f"数值字段 {ident} 缺少比较符")
             op = adv()[1]
+            if op not in (">=", ">", "<=", "<", "==", "!="):
+                raise ValueError(f"数值字段 {ident} 不支持运算符 {op!r}")
+            if cur()[0] != "NUMBER":
+                raise ValueError(f"数值字段 {ident} 缺少数字")
             target = to_number(adv()[1])
             return _compare_numeric(actual, op, target)
 

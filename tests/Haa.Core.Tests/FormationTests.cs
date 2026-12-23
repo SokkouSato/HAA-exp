@@ -16,6 +16,7 @@ internal static class FormationTests
         runner.Add("Formation.IndentedRuleTreeEvaluatorMatchesPythonSemantics", IndentedRuleTreeEvaluatorMatchesPythonSemantics);
         runner.Add("Formation.CustomRegexFilterExpressionEvaluator", CustomRegexFilterExpressionEvaluator);
         runner.Add("Formation.FormulaEvaluatorGoldenSuiteMatchesPythonSemantics", () => FormulaEvaluatorGoldenSuiteMatchesPythonSemantics(repoRoot));
+        runner.Add("Formation.SupportRuleContractGoldenSuiteMatchesPythonSemantics", () => SupportRuleContractGoldenSuiteMatchesPythonSemantics(repoRoot));
         runner.Add("Formation.CatalogIconIndexMatchesOriginalParserItemForItem", () => CatalogIconIndexMatchesOriginalParserItemForItem(repoRoot));
         runner.Add("Formation.CatalogIconIndexFallbackOnMissingOrPartialMiss", CatalogIconIndexFallbackOnMissingOrPartialMiss);
         runner.Add("Formation.CatalogLoadLatencyP95Under30Ms", () => CatalogLoadLatencyP95Under30Ms(repoRoot));
@@ -209,7 +210,8 @@ internal static class FormationTests
         var reloaded = TeamPresetDocument.FromJson(serialized);
         Assert.True(reloaded.Slots[1].IsSupport);
         Assert.Equal(12, reloaded.SupportRule.SearchLevelCount);
-        Assert.Equal("12", reloaded.SupportRule.SearchLevel);
+        Assert.Equal("all", reloaded.SupportRule.SearchLevel);
+        Assert.False(reloaded.SupportRule.IsNumericSearchLevel);
         Assert.Equal(4, reloaded.SupportRule.Filters.Count);
         Assert.Equal(0, reloaded.SupportRule.Filters[0].Indent);
         Assert.Equal(1, reloaded.SupportRule.Filters[1].Indent);
@@ -339,11 +341,13 @@ internal static class FormationTests
         var r3 = SupportFilterExpressionEvaluator.Evaluate("CHAR ~= \"^masakado$\" && ATK >= 8000", cand);
         Assert.True(r3.IsValid && !r3.Matched);
 
-        // Reject invalid regex & special symbols in variable names
+        // Reject invalid regex & dotted variable names; accept underscore aliases matching Python
         var badRx = SupportFilterExpressionEvaluator.Evaluate("CHAR ~= \"[unclosed\"", cand);
         Assert.False(badRx.IsValid);
-        var badVar = SupportFilterExpressionEvaluator.Evaluate("AR_Lv >= 10", cand);
-        Assert.False(badVar.IsValid);
+        var okUnderscore = SupportFilterExpressionEvaluator.Evaluate("AR_Lv >= 10", cand);
+        Assert.True(okUnderscore.IsValid && okUnderscore.Matched, okUnderscore.Error);
+        var badDotted = SupportFilterExpressionEvaluator.Evaluate("S.A.Lv >= 10", cand);
+        Assert.False(badDotted.IsValid);
 
         // Round-trip custom_filter & filter_expression in TeamPresetDocument
         var doc = TeamPresetDocument.CreateDefault("正则测试");
@@ -355,6 +359,242 @@ internal static class FormationTests
         var reloaded = TeamPresetDocument.FromJson(doc.ToJson());
         Assert.True(reloaded.SupportRule.UseCustomFilterExpression);
         Assert.Equal("CHAR ~= \"masakado\" && ARLV >= 10", reloaded.SupportRule.FilterExpression);
+    }
+
+    private static void SupportRuleContractGoldenSuiteMatchesPythonSemantics(string repoRoot)
+    {
+        var goldenPath = Path.Combine(repoRoot, "tests", "shared", "support_rule_contract_golden.json");
+        Assert.True(File.Exists(goldenPath), $"Golden contract missing: {goldenPath}");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(goldenPath));
+        var root = doc.RootElement;
+        var tolerance = root.GetProperty("tolerance").GetDouble();
+
+        // 1. Verify exact numeric & string alias table parity with SupportFormulaEvaluator and Python.
+        var expectedNumericAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in root.GetProperty("expectedNumericAliases").EnumerateObject())
+            expectedNumericAliases[prop.Name] = prop.Value.GetString() ?? "";
+
+        Assert.Equal(expectedNumericAliases.Count, SupportFilterExpressionEvaluator.NumericAliases.Count);
+        foreach (var (alias, canonical) in expectedNumericAliases)
+        {
+            Assert.True(SupportFilterExpressionEvaluator.NumericAliases.TryGetValue(alias, out var actual), $"Missing numeric alias: {alias}");
+            Assert.Equal(canonical, actual);
+        }
+
+        var expectedStringAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in root.GetProperty("expectedStringAliases").EnumerateObject())
+            expectedStringAliases[prop.Name] = prop.Value.GetString() ?? "";
+
+        Assert.Equal(expectedStringAliases.Count, SupportFilterExpressionEvaluator.StringAliases.Count);
+        foreach (var (alias, canonical) in expectedStringAliases)
+        {
+            Assert.True(SupportFilterExpressionEvaluator.StringAliases.TryGetValue(alias, out var actual), $"Missing string alias: {alias}");
+            Assert.Equal(canonical, actual);
+        }
+
+        // 2. Verify CreateDefault emits semantic search_level = "preferred".
+        var defaultDoc = TeamPresetDocument.CreateDefault("默认测试");
+        Assert.Equal("preferred", defaultDoc.SupportRule.SearchLevel);
+        Assert.False(defaultDoc.SupportRule.IsNumericSearchLevel);
+        using (var defaultJson = JsonDocument.Parse(defaultDoc.ToJson()))
+        {
+            var slProp = defaultJson.RootElement.GetProperty("team").GetProperty("SUPPORT").GetProperty("rule").GetProperty("search_level");
+            Assert.Equal(JsonValueKind.String, slProp.ValueKind);
+            Assert.Equal("preferred", slProp.GetString());
+        }
+
+        int total = 0;
+        int passed = 0;
+        var failures = new List<string>();
+
+        // 3. Verify searchLevelCases round-trip parity.
+        foreach (var c in root.GetProperty("searchLevelCases").EnumerateArray())
+        {
+            total++;
+            var id = c.GetProperty("id").GetString() ?? $"sl_{total}";
+            var expectedSl = c.GetProperty("expectedSearchLevel").GetString() ?? "";
+            var expectedIsNum = c.GetProperty("expectedIsNumeric").GetBoolean();
+            var expectedCount = c.GetProperty("expectedSearchLevelCount").GetInt32();
+            var expectedElems = c.GetProperty("expectedSearchElements").EnumerateArray().Select(e => e.GetString() ?? "").ToList();
+
+            var presetJson = $$"""
+            {
+              "team": {
+                "SUPPORT": {
+                  "position": 4,
+                  "rule": {{c.GetProperty("rule").GetRawText()}}
+                }
+              }
+            }
+            """;
+
+            var parsed = TeamPresetDocument.FromJson(presetJson);
+            var roundTrippedJson = parsed.ToJson();
+            var reloaded = TeamPresetDocument.FromJson(roundTrippedJson);
+
+            using var rtDoc = JsonDocument.Parse(roundTrippedJson);
+            var slEl = rtDoc.RootElement.GetProperty("team").GetProperty("SUPPORT").GetProperty("rule").GetProperty("search_level");
+
+            if (reloaded.SupportRule.SearchLevel != expectedSl ||
+                reloaded.SupportRule.IsNumericSearchLevel != expectedIsNum ||
+                reloaded.SupportRule.SearchLevelCount != expectedCount ||
+                !reloaded.SupportRule.SearchElements.SequenceEqual(expectedElems, StringComparer.OrdinalIgnoreCase) ||
+                (expectedIsNum && slEl.ValueKind != JsonValueKind.Number) ||
+                (!expectedIsNum && slEl.ValueKind != JsonValueKind.String))
+            {
+                failures.Add($"{id}: expected sl='{expectedSl}' (num={expectedIsNum}, cnt={expectedCount}, elems=[{string.Join(",", expectedElems)}]), got sl='{reloaded.SupportRule.SearchLevel}' (num={reloaded.SupportRule.IsNumericSearchLevel}, cnt={reloaded.SupportRule.SearchLevelCount}, elems=[{string.Join(",", reloaded.SupportRule.SearchElements)}], jsonKind={slEl.ValueKind})");
+                continue;
+            }
+            passed++;
+        }
+
+        // 4. Verify sortWeightsAndInfoViewCases round-trip & Info1/Info2 detection parity.
+        foreach (var c in root.GetProperty("sortWeightsAndInfoViewCases").EnumerateArray())
+        {
+            total++;
+            var id = c.GetProperty("id").GetString() ?? $"sw_{total}";
+            var expectedMode = c.GetProperty("expectedSortMode").GetString() ?? "atk";
+            var expectedDesc = c.GetProperty("expectedDescending").GetBoolean();
+            var expectedInfo1 = c.GetProperty("expectedNeedsInfo1").GetBoolean();
+            var expectedInfo2 = c.GetProperty("expectedNeedsInfo2").GetBoolean();
+            var expectedWeights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in c.GetProperty("expectedWeights").EnumerateObject())
+                expectedWeights[p.Name] = p.Value.GetDouble();
+
+            var presetJson = $$"""
+            {
+              "team": {
+                "SUPPORT": {
+                  "position": 4,
+                  "rule": {{c.GetProperty("rule").GetRawText()}}
+                }
+              }
+            }
+            """;
+
+            var parsed = TeamPresetDocument.FromJson(presetJson);
+            var reloaded = TeamPresetDocument.FromJson(parsed.ToJson());
+            var (actualInfo1, actualInfo2) = reloaded.SupportRule.GetRequiredInfoViews();
+
+            bool weightsMatch = reloaded.SupportRule.SortWeights.Count == expectedWeights.Count
+                && expectedWeights.All(kv =>
+                    reloaded.SupportRule.SortWeights.TryGetValue(kv.Key, out var av)
+                    && Math.Abs(av - kv.Value) <= tolerance);
+
+            if (!string.Equals(reloaded.SupportRule.SortMode, expectedMode, StringComparison.OrdinalIgnoreCase) ||
+                reloaded.SupportRule.SortDescending != expectedDesc ||
+                !weightsMatch ||
+                actualInfo1 != expectedInfo1 ||
+                actualInfo2 != expectedInfo2)
+            {
+                failures.Add($"{id}: expected mode='{expectedMode}', desc={expectedDesc}, info=({expectedInfo1},{expectedInfo2}), weightsMatch={weightsMatch}; got mode='{reloaded.SupportRule.SortMode}', desc={reloaded.SupportRule.SortDescending}, info=({actualInfo1},{actualInfo2})");
+                continue;
+            }
+            passed++;
+        }
+
+        // 5. Verify TeamShareCodec lossless round-trip for custom search_level + search_elements + sort.weights.
+        {
+            total++;
+            var shareDoc = TeamPresetDocument.CreateDefault("分享契约测试");
+            shareDoc.SupportRule.SearchLevel = "custom";
+            shareDoc.SupportRule.SearchElements = ["dark", "world"];
+            shareDoc.SupportRule.FriendMode = "only_friend";
+            shareDoc.SupportRule.SortMode = "weighted";
+            shareDoc.SupportRule.SortDescending = false;
+            shareDoc.SupportRule.SortWeights["AR_Lv"] = 50.0;
+            shareDoc.SupportRule.SortWeights["ATK"] = 0.6;
+            shareDoc.SupportRule.FallbackMode = "fail";
+
+            var code = TeamShareCodec.Encode(shareDoc);
+            var decoded = TeamShareCodec.Decode(code);
+            var (sInfo1, sInfo2) = decoded.SupportRule.GetRequiredInfoViews();
+            if (!code.StartsWith(TeamShareCodec.Prefix, StringComparison.Ordinal) ||
+                decoded.SupportRule.SearchLevel != "custom" ||
+                decoded.SupportRule.IsNumericSearchLevel ||
+                !decoded.SupportRule.SearchElements.SequenceEqual(["dark", "world"]) ||
+                decoded.SupportRule.FriendMode != "only_friend" ||
+                decoded.SupportRule.SortMode != "weighted" ||
+                decoded.SupportRule.SortDescending ||
+                Math.Abs(decoded.SupportRule.SortWeights["AR_Lv"] - 50.0) > tolerance ||
+                Math.Abs(decoded.SupportRule.SortWeights["ATK"] - 0.6) > tolerance ||
+                !sInfo1 || !sInfo2)
+            {
+                failures.Add("share_codec_contract_roundtrip failed");
+            }
+            else
+            {
+                passed++;
+            }
+        }
+
+        // 6. Verify filterExpressionCases parity.
+        var defaultCand = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in root.GetProperty("defaultFilterCandidate").EnumerateObject())
+        {
+            defaultCand[prop.Name] = prop.Value.ValueKind == JsonValueKind.Number
+                ? prop.Value.GetDouble()
+                : (object)(prop.Value.GetString() ?? "");
+        }
+
+        foreach (var c in root.GetProperty("filterExpressionCases").EnumerateArray())
+        {
+            total++;
+            var id = c.GetProperty("id").GetString() ?? $"fx_{total}";
+            var expr = c.GetProperty("expr").GetString() ?? "";
+            var expectValid = c.GetProperty("valid").GetBoolean();
+
+            var cand = new Dictionary<string, object>(defaultCand, StringComparer.OrdinalIgnoreCase);
+            if (c.TryGetProperty("candidateOverrides", out var ovEl))
+            {
+                foreach (var prop in ovEl.EnumerateObject())
+                {
+                    cand[prop.Name] = prop.Value.ValueKind == JsonValueKind.Number
+                        ? prop.Value.GetDouble()
+                        : (object)(prop.Value.GetString() ?? "");
+                }
+            }
+
+            var res = SupportFilterExpressionEvaluator.Evaluate(expr, cand);
+            if (res.IsValid != expectValid)
+            {
+                failures.Add($"{id}: expr='{expr}' expected valid={expectValid}, got valid={res.IsValid} (err='{res.Error}')");
+                continue;
+            }
+            if (expectValid)
+            {
+                var expectMatched = c.GetProperty("matched").GetBoolean();
+                if (res.Matched != expectMatched)
+                {
+                    failures.Add($"{id}: expr='{expr}' expected matched={expectMatched}, got {res.Matched}");
+                    continue;
+                }
+                if (c.TryGetProperty("usedVariables", out var usedEl))
+                {
+                    var expectedUsed = new HashSet<string>(
+                        usedEl.EnumerateArray().Select(e => e.GetString() ?? ""),
+                        StringComparer.OrdinalIgnoreCase);
+                    if (!expectedUsed.SetEquals(res.UsedVariables))
+                    {
+                        failures.Add($"{id}: expr='{expr}' expected used=[{string.Join(",", expectedUsed)}], got [{string.Join(",", res.UsedVariables)}]");
+                        continue;
+                    }
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(res.Error))
+            {
+                failures.Add($"{id}: expr='{expr}' invalid result missing error message");
+                continue;
+            }
+
+            passed++;
+        }
+
+        int mismatches = total - passed;
+        Console.WriteLine($"[GoldenSupportRuleContract] cases={total} passed={passed} mismatches={mismatches}");
+        Assert.Equal(0, mismatches);
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
     private static void AssertCatalogParity(FormationCatalog expected, FormationCatalog actual)

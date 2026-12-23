@@ -574,10 +574,14 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         Assert.Contains("信息1", vm.Copilot.InfoViewHint);
         Assert.Contains("信息2", vm.Copilot.InfoViewHint);
 
-        // Custom regex filter mode validation
+        // Custom regex filter mode validation (including Python underscore aliases)
         vm.Copilot.UseCustomFilterExpression = true;
         vm.Copilot.FilterExpression = "CHAR ~= \"[bad";
         Assert.False(vm.Copilot.IsFilterExpressionValid);
+        vm.Copilot.FilterExpression = "S.A.Lv >= 20";
+        Assert.False(vm.Copilot.IsFilterExpressionValid);
+        vm.Copilot.FilterExpression = "AR_Lv >= 50 && SA_Lv >= 20 && S_A_Lv >= 20 && is_friend == 1";
+        Assert.True(vm.Copilot.IsFilterExpressionValid);
         vm.Copilot.FilterExpression = "(ATK >= 8000 && !(HP < 7000)) || LV >= 60";
         Assert.True(vm.Copilot.IsFilterExpressionValid);
         vm.Copilot.UseCustomFilterExpression = false;
@@ -718,14 +722,49 @@ testRunner.Add("Stage13.CopilotCollapsibleDefaultsAndSettingsScheduleAndEmulator
     using var vm = CreateMainVm(out var dir, out _, out _, out _);
     try
     {
-        // New preset defaults: SearchLevel=3, SwipesPerTab=4 (MaxPagesPerTab=5), Team expanded, Support/Advanced collapsed
+        // New preset defaults: SearchLevel="preferred" (count=2), SwipesPerTab=4 (MaxPagesPerTab=5), Team expanded, Support/Advanced collapsed
         vm.Copilot.NewPresetCommand.Execute(null);
-        Assert.Equal(3, vm.Copilot.SearchLevelCount);
+        Assert.Equal("preferred", vm.Copilot.SearchLevel);
+        Assert.Equal(2, vm.Copilot.SearchLevelCount);
         Assert.Equal(4, vm.Copilot.SwipesPerTab);
         Assert.Equal(5, vm.Copilot.MaxPagesPerTab);
         Assert.True(vm.Copilot.IsTeamSectionExpanded);
         Assert.False(vm.Copilot.IsSupportRuleExpanded);
         Assert.False(vm.Copilot.IsAdvancedSectionExpanded);
+
+        // Round-trip preservation of custom search_level, search_elements, friend_mode, sort.weights, and sort.descending
+        var weightedCustomJson = """
+        {
+          "meta": { "name": "加权世界队", "schema_version": 2 },
+          "team": {
+            "SUPPORT": {
+              "position": 4,
+              "rule": {
+                "search_level": "custom",
+                "search_elements": ["dark", "world"],
+                "max_pages_per_tab": 5,
+                "friend_mode": "only_friend",
+                "filters": [{ "indent": 0, "or": false, "not": false, "field": "character", "op": "eq", "value": "masakado", "variant_id": 2 }],
+                "sort": { "mode": "weighted", "weights": { "AR_Lv": 100, "ATK": 0.5 }, "descending": false },
+                "fallback": "fail"
+              }
+            }
+          }
+        }
+        """;
+        vm.Copilot.LoadDocument(Haa.Core.Formation.TeamPresetDocument.FromJson(weightedCustomJson), "weighted_world.json");
+        vm.Copilot.PresetName = "加权世界队_已编辑";
+        var rebuilt = vm.Copilot.BuildDocumentFromUi();
+        Assert.Equal("custom", rebuilt.SupportRule.SearchLevel);
+        Assert.False(rebuilt.SupportRule.IsNumericSearchLevel);
+        Assert.True(rebuilt.SupportRule.SearchElements.SequenceEqual(["dark", "world"]));
+        Assert.Equal("only_friend", rebuilt.SupportRule.FriendMode);
+        Assert.Equal("weighted", rebuilt.SupportRule.SortMode);
+        Assert.False(rebuilt.SupportRule.SortDescending);
+        Assert.Equal(100.0, rebuilt.SupportRule.SortWeights["AR_Lv"]);
+        Assert.Equal(0.5, rebuilt.SupportRule.SortWeights["ATK"]);
+        Assert.Contains("信息1", vm.Copilot.InfoViewHint);
+        Assert.Contains("信息2", vm.Copilot.InfoViewHint);
 
         // Settings schedule has 8 slots + expanded emulator presets + touch modes + inference backends
         Assert.Equal(8, vm.Settings.ScheduleSlots.Count);
