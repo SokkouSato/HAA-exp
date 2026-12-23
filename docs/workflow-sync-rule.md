@@ -17,9 +17,8 @@
 ## 必检文件
 
 1. `.github/workflows/ci.yml`
-2. `.github/workflows/release.yml`
-3. `.github/workflows/exp-release.yml`
-4. `tools/check_workflow_coverage.py`
+2. `.github/workflows/exp-release.yml`
+3. `tools/check_workflow_coverage.py`
 
 ## 性能遥测门禁
 
@@ -35,4 +34,4 @@
    ```text
    python tools/check_workflow_coverage.py
    ```
-4. 禁止在本地执行 `.NET` 编译或打包来替代云端验证；所有编译、测试、打包与验收均通过 GitHub Actions 完成。
+4. GitHub Actions 是正式发布验证、打包与发版的权威链路，不得以本地构建替代云端发布验收；开发阶段允许在本地按需运行 `tools/haa_build.py test-all` 或试构建以获取快速反馈（完整本地 CI 对齐命令见根目录 `AGENTS.md`）。

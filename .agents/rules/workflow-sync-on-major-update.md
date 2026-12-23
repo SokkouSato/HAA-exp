@@ -12,8 +12,7 @@
 必检与同步清单：
 
 - `.github/workflows/ci.yml`
-- `.github/workflows/release.yml`
 - `.github/workflows/exp-release.yml`
 - `tools/check_workflow_coverage.py`
 
-提交前必须运行 `tools/check_workflow_coverage.py` 并确认退出码为 0。详细说明见 `docs/workflow-sync-rule.md`。
+提交前请按根目录 `AGENTS.md` 执行完整的本地 CI 对齐检查（包含 `pre-commit` 钩子、`tools/check_fr_dp_matrix.py`、`tools/check_workflow_coverage.py`、Ruff 静态检查、Python 隔离测试及 `.NET` 构建/测试）。工作流同步细节见 `docs/workflow-sync-rule.md`。
