@@ -315,15 +315,37 @@ public static class AccessibilityBehaviorTests
         {
             var taskLabel = new TaskStateToLabelConverter();
             Assert.Equal("运行中", taskLabel.Convert(TaskRunState.Running, typeof(string), null!, CultureInfo.InvariantCulture));
-            Assert.Equal("成功", taskLabel.Convert(TaskRunState.Succeeded, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("已完成", taskLabel.Convert(TaskRunState.Succeeded, typeof(string), null!, CultureInfo.InvariantCulture));
             Assert.Equal("失败", taskLabel.Convert(TaskRunState.Failed, typeof(string), null!, CultureInfo.InvariantCulture));
-            Assert.Equal("", taskLabel.Convert(TaskRunState.Pending, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("已停止", taskLabel.Convert(TaskRunState.Stopped, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("已跳过", taskLabel.Convert(TaskRunState.Skipped, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("等待中", taskLabel.Convert(TaskRunState.Pending, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("等待中", taskLabel.Convert(null, typeof(string), null!, CultureInfo.InvariantCulture));
+
+            var taskGeometry = new TaskStateToGeometryConverter();
+            Assert.True(taskGeometry.Convert(TaskRunState.Running, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(taskGeometry.Convert(TaskRunState.Succeeded, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(taskGeometry.Convert(TaskRunState.Failed, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(taskGeometry.Convert(TaskRunState.Stopped, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(taskGeometry.Convert(TaskRunState.Skipped, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(taskGeometry.Convert(TaskRunState.Pending, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(taskGeometry.Convert(null, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
 
             var logLabel = new LogLevelToLabelConverter();
+            Assert.Equal("调试", logLabel.Convert(LogLevel.Debug, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("成功", logLabel.Convert(LogLevel.Success, typeof(string), null!, CultureInfo.InvariantCulture));
             Assert.Equal("警告", logLabel.Convert(LogLevel.Warning, typeof(string), null!, CultureInfo.InvariantCulture));
             Assert.Equal("错误", logLabel.Convert(LogLevel.Error, typeof(string), null!, CultureInfo.InvariantCulture));
-            Assert.Equal("成功", logLabel.Convert(LogLevel.Success, typeof(string), null!, CultureInfo.InvariantCulture));
-            Assert.Equal("", logLabel.Convert(LogLevel.Info, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("信息", logLabel.Convert(LogLevel.Info, typeof(string), null!, CultureInfo.InvariantCulture));
+            Assert.Equal("信息", logLabel.Convert(null, typeof(string), null!, CultureInfo.InvariantCulture));
+
+            var logGeometry = new LogLevelToGeometryConverter();
+            Assert.True(logGeometry.Convert(LogLevel.Debug, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(logGeometry.Convert(LogLevel.Success, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(logGeometry.Convert(LogLevel.Warning, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(logGeometry.Convert(LogLevel.Error, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(logGeometry.Convert(LogLevel.Info, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
+            Assert.True(logGeometry.Convert(null, typeof(Geometry), null!, CultureInfo.InvariantCulture) is Geometry);
 
             var eq = new EqualsIgnoreCaseConverter();
             Assert.Equal(true, eq.Convert(new object[] { "#0067C0", "#0067c0" }, typeof(bool), null!, CultureInfo.InvariantCulture));
