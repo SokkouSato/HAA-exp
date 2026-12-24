@@ -409,9 +409,7 @@ class FormationFixesTests(unittest.TestCase):
                     else {"matched": False}
                 )
             ),
-            identify_ar_fast=Mock(
-                return_value={"matched": True, "ar_key": "ar_coin"}
-            ),
+            identify_ar_fast=Mock(return_value={"matched": True, "ar_key": "ar_coin"}),
         )
 
         with (
@@ -435,9 +433,7 @@ class FormationFixesTests(unittest.TestCase):
         success_msgs = [
             str(c.args[0]) for c in self.module.logger.success.call_args_list if c.args
         ]
-        self.assertTrue(
-            any("跳过解散与重编" in m for m in success_msgs), success_msgs
-        )
+        self.assertTrue(any("跳过解散与重编" in m for m in success_msgs), success_msgs)
 
     def test_matching_team_skips_disband_via_traversematch_fallback(self):
         ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))

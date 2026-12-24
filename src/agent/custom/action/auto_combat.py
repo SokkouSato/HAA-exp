@@ -284,8 +284,7 @@ class AutoCombat(CustomAction):
             mean_lum = sum(values) / len(values)
             p90_lum = values[min(len(values) - 1, int(0.9 * (len(values) - 1)))]
         return (
-            mean_lum >= cls.MENU_BRIGHT_MEAN_MIN
-            and p90_lum >= cls.MENU_BRIGHT_P90_MIN
+            mean_lum >= cls.MENU_BRIGHT_MEAN_MIN and p90_lum >= cls.MENU_BRIGHT_P90_MIN
         )
 
     def _is_menu_visible(self, context, current_image) -> bool:
@@ -1308,9 +1307,9 @@ class AutoCombat(CustomAction):
             )
             if succeeded and self.if_complete:
                 if hasattr(session, "completed_runs"):
-                    session.completed_runs = int(
-                        getattr(session, "completed_runs", 0) or 0
-                    ) + 1
+                    session.completed_runs = (
+                        int(getattr(session, "completed_runs", 0) or 0) + 1
+                    )
                 stage_cost = int(getattr(session, "stage_ap_cost", 0) or 0)
                 if stage_cost > 0 and hasattr(session, "consumed_ap"):
                     session.consumed_ap = (

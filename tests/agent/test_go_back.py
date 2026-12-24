@@ -356,7 +356,9 @@ class GoBackTests(unittest.TestCase):
                 return SimpleNamespace(best_result=None)
             return SimpleNamespace(best_result=None)
 
-        screen = RealFrameScreen([settlement_frame], recognitions={"UtilsOCR": recognize_ocr})
+        screen = RealFrameScreen(
+            [settlement_frame], recognitions={"UtilsOCR": recognize_ocr}
+        )
 
         def on_click(s):
             box = s.actions[-1][1]
@@ -400,7 +402,9 @@ class GoBackTests(unittest.TestCase):
                 )
             return SimpleNamespace(best_result=None)
 
-        screen = RealFrameScreen([touch_frame], recognitions={"UtilsOCR": recognize_ocr})
+        screen = RealFrameScreen(
+            [touch_frame], recognitions={"UtilsOCR": recognize_ocr}
+        )
 
         def on_click(s):
             box = s.actions[-1][1]
@@ -440,7 +444,9 @@ class GoBackTests(unittest.TestCase):
                     )
             return SimpleNamespace(best_result=None)
 
-        screen = RealFrameScreen([defeat_frame], recognitions={"UtilsOCR": recognize_ocr})
+        screen = RealFrameScreen(
+            [defeat_frame], recognitions={"UtilsOCR": recognize_ocr}
+        )
 
         def on_click(s):
             state["stage"] = "home"

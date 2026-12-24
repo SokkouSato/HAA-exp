@@ -143,7 +143,9 @@ class ActionWaitTests(unittest.TestCase):
                     )
                     controller = WaitController()
                     resource = Resource()
-                    resource.register_custom_action("RunCall", RunCall(call, controller))
+                    resource.register_custom_action(
+                        "RunCall", RunCall(call, controller)
+                    )
                     self.assertTrue(
                         resource.post_bundle(bundle).wait().status.succeeded
                     )

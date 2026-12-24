@@ -894,7 +894,9 @@ class Formation(CustomAction):
         return 6
 
     @staticmethod
-    def _build_target_role_map(team_info: dict, support_pos_hint: int) -> dict[int, str]:
+    def _build_target_role_map(
+        team_info: dict, support_pos_hint: int
+    ) -> dict[int, str]:
         role_map: dict[int, str] = {}
         leader_val = team_info.get("LEADER")
         if isinstance(leader_val, dict) and str(leader_val.get("name", "")).strip():
@@ -1155,7 +1157,9 @@ class Formation(CustomAction):
             return False
 
         ctrl = getattr(getattr(context, "tasker", None), "controller", None)
-        current_image = getattr(ctrl, "cached_image", None) if ctrl is not None else None
+        current_image = (
+            getattr(ctrl, "cached_image", None) if ctrl is not None else None
+        )
         if not self._is_real_nonblank_image(current_image):
             return False
 
@@ -1288,9 +1292,7 @@ class Formation(CustomAction):
                     f"当前队伍{self._format_slot_label(pos)}与目标角色「{char_disp}」不一致，准备重新编队"
                 )
                 return False
-            ar_name = (
-                current_char.get("AR") if isinstance(current_char, dict) else None
-            )
+            ar_name = current_char.get("AR") if isinstance(current_char, dict) else None
             if ar_name and not self._verify_slot_ar(
                 context, current_image, col_x, col_w, ar_name
             ):

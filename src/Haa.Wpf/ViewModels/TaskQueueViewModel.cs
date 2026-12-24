@@ -767,37 +767,10 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         _syncingCombatPreset = true;
         try
         {
-            FormationPresetChoices.Clear();
-            FormationPresetChoices.Add(new NamedOption("", "请选择编队预设"));
-            foreach (var p in formationList)
-            {
-                var tag = p.IsUserCustom ? "[自建]" : "[内置]";
-                FormationPresetChoices.Add(new NamedOption(p.RelativePath, $"{tag} {p.FileName} / {p.SummaryText}"));
-            }
-
-            SupportPresetChoices.Clear();
-            SupportPresetChoices.Add(new NamedOption("", "默认（最高 ATK）"));
-            foreach (var p in supportList)
-            {
-                var tag = p.IsUserCustom ? "[自建]" : "[内置]";
-                SupportPresetChoices.Add(new NamedOption(p.RelativePath, $"{tag} {p.FileName} / {p.SummaryText}"));
-            }
-
-            CombatPresetChoices.Clear();
-            CombatPresetChoices.Add(new NamedOption("", "不使用"));
-            foreach (var p in allList)
-            {
-                var tag = p.IsUserCustom ? "[自建]" : "[内置]";
-                CombatPresetChoices.Add(new NamedOption(p.RelativePath, $"{tag} [{p.Category}] {p.FileName} / {p.SummaryText}"));
-            }
-
-            CombatScriptChoices.Clear();
-            CombatScriptChoices.Add(new NamedOption("", "官方自动作战"));
-            foreach (var p in combatList)
-            {
-                var tag = p.IsUserCustom ? "[自建]" : "[内置]";
-                CombatScriptChoices.Add(new NamedOption(p.RelativePath, $"{tag} {p.FileName} / {p.SummaryText}"));
-            }
+            PopulatePresetChoices(FormationPresetChoices, "请选择编队预设", formationList);
+            PopulatePresetChoices(SupportPresetChoices, "默认（最高 ATK）", supportList);
+            PopulatePresetChoices(CombatPresetChoices, "不使用", allList, includeCategory: true);
+            PopulatePresetChoices(CombatScriptChoices, "官方自动作战", combatList);
 
             foreach (var field in ActiveOptionFields)
                 field.RefreshPresetChoices(_presetFileNames);
@@ -808,6 +781,27 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         }
 
         SyncSelectedCombatPresetFromTask();
+    }
+
+    private static void PopulatePresetChoices(
+        ObservableCollection<NamedOption> target,
+        string emptyLabel,
+        IReadOnlyList<PresetSummary> presets,
+        bool includeCategory = false)
+    {
+        target.Clear();
+        target.Add(new NamedOption("", emptyLabel));
+        foreach (var preset in presets)
+        {
+            var tag = preset.IsUserCustom ? "[自建]" : "[内置]";
+            var displayName = string.IsNullOrWhiteSpace(preset.RelativePath)
+                ? preset.FileName
+                : preset.RelativePath;
+            var label = includeCategory
+                ? $"{tag} [{preset.Category}] {displayName} / {preset.SummaryText}"
+                : $"{tag} {displayName} / {preset.SummaryText}";
+            target.Add(new NamedOption(preset.RelativePath, label));
+        }
     }
 
     private void SyncSelectedCombatPresetFromTask()

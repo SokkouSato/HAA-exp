@@ -1214,32 +1214,83 @@ class SelectSupportTests(unittest.TestCase):
         cases = [
             (
                 "filter_element_fire_all",
-                {"rule": {"search_level": "all", "filters": [{"field": "element", "op": "eq", "value": "fire"}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                {
+                    "rule": {
+                        "search_level": "all",
+                        "filters": [{"field": "element", "op": "eq", "value": "fire"}],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
                 ["default", "fire"],
             ),
             (
                 "filter_zh_world_numeric_12",
-                {"rule": {"search_level": 12, "filters": [{"field": "element", "op": "eq", "value": "世界"}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                {
+                    "rule": {
+                        "search_level": 12,
+                        "filters": [{"field": "element", "op": "eq", "value": "世界"}],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
                 ["default", "world"],
             ),
             (
                 "filter_element_all_major",
-                {"rule": {"search_level": "major", "filters": [{"field": "element", "op": "eq", "value": "全"}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                {
+                    "rule": {
+                        "search_level": "major",
+                        "filters": [{"field": "element", "op": "eq", "value": "全"}],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
                 ["default", "all"],
             ),
             (
                 "custom_expr_hero_all",
-                {"rule": {"search_level": "all", "custom_filter": True, "filter_expression": 'ELEM == "英雄" && ATK >= 7000', "sort": {"mode": "atk"}, "fallback": "fail"}},
+                {
+                    "rule": {
+                        "search_level": "all",
+                        "custom_filter": True,
+                        "filter_expression": 'ELEM == "英雄" && ATK >= 7000',
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
                 ["default", "hero"],
             ),
             (
                 "raw_element_light_all",
-                {"element": "天", "rule": {"search_level": "all", "filters": [{"field": "ATK", "op": "gte", "value": 7000}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                {
+                    "element": "天",
+                    "rule": {
+                        "search_level": "all",
+                        "filters": [{"field": "ATK", "op": "gte", "value": 7000}],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    },
+                },
                 ["default", "light"],
             ),
             (
                 "single_variant_char_world_all",
-                {"rule": {"search_level": "all", "filters": [{"field": "character", "op": "eq", "value": "masakado", "variant_id": 2}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                {
+                    "rule": {
+                        "search_level": "all",
+                        "filters": [
+                            {
+                                "field": "character",
+                                "op": "eq",
+                                "value": "masakado",
+                                "variant_id": 2,
+                            }
+                        ],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
                 ["default", "world"],
             ),
         ]
@@ -1255,7 +1306,9 @@ class SelectSupportTests(unittest.TestCase):
                     return True
 
                 with (
-                    patch.object(self.action, "_click_support_tab", side_effect=fake_click),
+                    patch.object(
+                        self.action, "_click_support_tab", side_effect=fake_click
+                    ),
                     patch.object(self.action, "_swipe_support_list"),
                     patch.object(self.action, "_scroll_support_to_top"),
                     patch.object(
@@ -1278,7 +1331,15 @@ class SelectSupportTests(unittest.TestCase):
         unconstrained_cases = [
             (
                 "no_element_filter",
-                {"rule": {"search_level": "all", "max_pages_per_tab": 1, "filters": [{"field": "ATK", "op": "gte", "value": 99999}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                {
+                    "rule": {
+                        "search_level": "all",
+                        "max_pages_per_tab": 1,
+                        "filters": [{"field": "ATK", "op": "gte", "value": 99999}],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
             ),
             (
                 "or_two_elements",
@@ -1287,8 +1348,18 @@ class SelectSupportTests(unittest.TestCase):
                         "search_level": "all",
                         "max_pages_per_tab": 1,
                         "filters": [
-                            {"logic": "is", "field": "element", "op": "eq", "value": "fire"},
-                            {"logic": "or", "field": "element", "op": "eq", "value": "water"},
+                            {
+                                "logic": "is",
+                                "field": "element",
+                                "op": "eq",
+                                "value": "fire",
+                            },
+                            {
+                                "logic": "or",
+                                "field": "element",
+                                "op": "eq",
+                                "value": "water",
+                            },
                         ],
                         "sort": {"mode": "atk"},
                         "fallback": "fail",
@@ -1302,7 +1373,12 @@ class SelectSupportTests(unittest.TestCase):
                         "search_level": "all",
                         "max_pages_per_tab": 1,
                         "filters": [
-                            {"logic": "not", "field": "element", "op": "eq", "value": "fire"},
+                            {
+                                "logic": "not",
+                                "field": "element",
+                                "op": "eq",
+                                "value": "fire",
+                            },
                         ],
                         "sort": {"mode": "atk"},
                         "fallback": "fail",
@@ -1336,7 +1412,9 @@ class SelectSupportTests(unittest.TestCase):
                     return True
 
                 with (
-                    patch.object(self.action, "_click_support_tab", side_effect=fake_click),
+                    patch.object(
+                        self.action, "_click_support_tab", side_effect=fake_click
+                    ),
                     patch.object(self.action, "_swipe_support_list"),
                     patch.object(self.action, "_scroll_support_to_top"),
                     patch.object(

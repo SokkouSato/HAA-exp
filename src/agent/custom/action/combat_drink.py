@@ -185,9 +185,7 @@ def try_detect_stage_ap_cost_tiny(
             engine = tiny_ocr_ctypes.try_get_engine(max_w=560)
             if engine is None:
                 return None
-        crops = [
-            image[y : y + h, x : x + w] for x, y, w, h in QUEST_AP_TINY_ROW_ROIS
-        ]
+        crops = [image[y : y + h, x : x + w] for x, y, w, h in QUEST_AP_TINY_ROW_ROIS]
         batch_results = engine.recognize_batch_bgr(
             crops,
             width=256,
@@ -1032,9 +1030,7 @@ class CombatDrink(CustomAction):
             # 0) 挑战目标双模式（consume_ap / challenge_count，与前端契约对齐）
             goal_mode = str(param.get("challenge_goal_mode", "") or "").strip().lower()
             if goal_mode == GOAL_MODE_CHALLENGE_COUNT:
-                target_count = _safe_nonneg_int(
-                    param.get("challenge_goal_value"), 0
-                )
+                target_count = _safe_nonneg_int(param.get("challenge_goal_value"), 0)
                 return self._run_challenge_count(
                     context, session, target_count, markers, is_pre_drink, lang=lang
                 )

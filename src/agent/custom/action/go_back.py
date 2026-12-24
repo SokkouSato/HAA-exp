@@ -271,7 +271,9 @@ class GoBack(CustomAction):
                     return "GoBack.DefeatRetreat", self._click_box(
                         context, best_retreat.box
                     )
-            logger.warning("GoBack 检测到复活弹窗但未定位撤退按钮，跳过点击以防误耗转光石")
+            logger.warning(
+                "GoBack 检测到复活弹窗但未定位撤退按钮，跳过点击以防误耗转光石"
+            )
             return None, False
 
         # 2. 战斗结算页右下角「回任务画面 / Return to Quests / クエスト画面」（绝不点再次挑战）

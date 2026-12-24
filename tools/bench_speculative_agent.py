@@ -890,9 +890,7 @@ def bench_agent_lifecycle(
     ws_mb = float(idle_fp.get("working_set_mb", 0.0))
     idle_cpu_frac = float(idle_fp.get("idle_cpu_one_core_pct", 0.0)) / 100.0
     st_priv_mb = float(single_thread_summary["idle_footprint"].get("private_mb", 0.0))
-    st_ws_mb = float(
-        single_thread_summary["idle_footprint"].get("working_set_mb", 0.0)
-    )
+    st_ws_mb = float(single_thread_summary["idle_footprint"].get("working_set_mb", 0.0))
 
     be_1pct_s = round(99.0 * cold_p50_s, 1)
     be_01pct_s = round(999.0 * cold_p50_s, 1)

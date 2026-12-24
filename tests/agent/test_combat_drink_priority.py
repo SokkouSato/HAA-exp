@@ -403,7 +403,9 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         self.assertEqual(inv_cn["Half"]["remaining"], 2)
 
     def test_parse_stage_ap_cost_multilingual_and_excludes_restore_or_ratio(self):
-        self.assertEqual(self.module.parse_stage_ap_cost("消耗体力：45 敌人等级：50"), 45)
+        self.assertEqual(
+            self.module.parse_stage_ap_cost("消耗体力：45 敌人等级：50"), 45
+        )
         self.assertEqual(self.module.parse_stage_ap_cost("消耗體力：25"), 25)
         self.assertEqual(self.module.parse_stage_ap_cost("消費スタミナ:30"), 30)
         self.assertEqual(self.module.parse_stage_ap_cost("Stamina Cost: 40"), 40)
@@ -461,13 +463,11 @@ class CombatDrinkTargetApTests(unittest.TestCase):
             )
             ctx.run_action.return_value = NS(success=True)
             ctx.run_task.return_value = NS(status=NS(succeeded=True))
-            ctx.run_recognition.side_effect = (
-                lambda entry, image, pipeline_override: (
-                    _dialog_ocr_results(mini=0, half=3, full=8, stone=90)
-                    if pipeline_override[entry]["recognition"]["param"].get("expected")
-                    == [""]
-                    else NS(best_result=_ocr_box("确定", [540, 400, 100, 40]))
-                )
+            ctx.run_recognition.side_effect = lambda entry, image, pipeline_override: (
+                _dialog_ocr_results(mini=0, half=3, full=8, stone=90)
+                if pipeline_override[entry]["recognition"]["param"].get("expected")
+                == [""]
+                else NS(best_result=_ocr_box("确定", [540, 400, 100, 40]))
             )
             return ctx
 
