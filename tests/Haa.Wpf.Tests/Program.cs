@@ -4453,6 +4453,7 @@ testRunner.Add("ModalAccessibility.CardPickerDialog_TilesExposeRadioButtonUiaRol
     });
 });
 
+LiveRegionNoticeTests.Register(testRunner, repoRoot);
 testRunner.Add("ModalAccessibility.AnnouncementWindow_KeyboardScrollUnlockAndEscapeDismissal", () =>
 {
     modalStaRunner.Run(() =>

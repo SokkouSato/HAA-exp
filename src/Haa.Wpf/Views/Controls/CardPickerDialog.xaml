@@ -202,6 +202,8 @@
                         Padding="14,5" />
             </StackPanel>
             <TextBlock x:Name="CountLabel"
+                       infra:LiveRegionBehavior.Setting="Polite"
+                       infra:LiveRegionBehavior.DebounceMilliseconds="300"
                        VerticalAlignment="Center"
                        Foreground="{DynamicResource HaaTextSecondaryBrush}"
                        FontSize="{StaticResource HaaFontCaption}" />

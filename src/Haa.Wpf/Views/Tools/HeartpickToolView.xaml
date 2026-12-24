@@ -82,8 +82,28 @@
     </UserControl.Resources>
 
     <Grid Margin="20,16,24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0"
+                Visibility="{Binding StatusNotice, Converter={StaticResource NonEmptyToVis}}"
+                Background="{DynamicResource HaaWarningBannerBgBrush}"
+                BorderBrush="{DynamicResource HaaWarningBannerBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12,8"
+                Margin="0,0,0,12">
+            <TextBlock Text="{Binding StatusNotice}"
+                       infra:LiveRegionBehavior.Setting="Assertive"
+                       FontSize="{StaticResource HaaFontBody}"
+                       Foreground="{DynamicResource HaaWarningBannerTextBrush}"
+                       TextWrapping="Wrap" />
+        </Border>
+
         <!-- ==================== STAGE 1: HOME ==================== -->
-        <ScrollViewer Visibility="{Binding IsHomeStage, Converter={StaticResource BoolToVis}}"
+        <ScrollViewer Grid.Row="1" Visibility="{Binding IsHomeStage, Converter={StaticResource BoolToVis}}"
                       VerticalScrollBarVisibility="Auto">
             <Grid MaxWidth="820" HorizontalAlignment="Center">
                 <Grid.ColumnDefinitions>
@@ -249,19 +269,12 @@
                                        FontWeight="SemiBold" />
                         </Button>
                     </UniformGrid>
-
-                <TextBlock Text="{Binding StatusNotice}"
-                               infra:LiveRegionBehavior.Setting="Polite"
-                               Visibility="{Binding StatusNotice, Converter={StaticResource NonEmptyToVis}}"
-                               FontSize="{StaticResource HaaFontBody}"
-                               Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                               TextWrapping="Wrap" />
                 </StackPanel>
             </Grid>
         </ScrollViewer>
 
         <!-- ==================== STAGE 2: SELECT POOL ==================== -->
-        <Grid Visibility="{Binding IsSelectPoolStage, Converter={StaticResource BoolToVis}}">
+        <Grid Grid.Row="1" Visibility="{Binding IsSelectPoolStage, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -310,6 +323,7 @@
                             <ToggleButton Content="1 星" IsChecked="{Binding QuickStar1}" Style="{StaticResource HaaChipToggleStyle}" Margin="0,0,0,4" />
                         </WrapPanel>
                         <TextBlock Text="{Binding QuickPoolPreviewText}"
+                                   infra:LiveRegionBehavior.Setting="Polite"
                                    FontSize="{StaticResource HaaFontBody}"
                                    Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                    TextWrapping="Wrap"
@@ -415,6 +429,8 @@
                                 FontSize="{StaticResource HaaFontBody}"
                                 Margin="0,0,10,0" />
                         <TextBlock Text="{Binding CustomSelectionSummary}"
+                                   infra:LiveRegionBehavior.Setting="Polite"
+                                   infra:LiveRegionBehavior.DebounceMilliseconds="300"
                                    FontSize="{StaticResource HaaFontBody}"
                                    Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                    VerticalAlignment="Center" />
@@ -514,7 +530,7 @@
         </Grid>
 
         <!-- ==================== STAGE 3: QUESTION LOOP ==================== -->
-        <Grid Visibility="{Binding IsQuestionStage, Converter={StaticResource BoolToVis}}">
+        <Grid Grid.Row="1" Visibility="{Binding IsQuestionStage, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -662,7 +678,7 @@
         </Grid>
 
         <!-- Standings -->
-        <Grid Visibility="{Binding IsBoardStage, Converter={StaticResource BoolToVis}}">
+        <Grid Grid.Row="1" Visibility="{Binding IsBoardStage, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
