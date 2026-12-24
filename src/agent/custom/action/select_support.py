@@ -381,6 +381,8 @@ class SelectSupport(CustomAction):
             },
         )
         items = getattr(res, "all_results", None) or []
+        if not isinstance(items, (list, tuple)):
+            items = []
         return " ".join(str(getattr(r, "text", "") or "").lower() for r in items)
 
     @staticmethod
