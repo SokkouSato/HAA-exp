@@ -68,23 +68,37 @@ Run both strict stdlib gates (also enforced automatically on `git commit` via `.
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path tools).Path
-& .\.venv\Scripts\python.exe -m pytest -v tests/tools
+& .\.venv\Scripts\python.exe -m pytest -n auto --dist worksteal -v tests/tools
 ```
 
 > **Note:** Setting `HAA_V6_OCR_DIR` to a populated PP-OCRv6 Small model directory (see Section 5) enables `test_real_repo_assets_end_to_end_and_zero_residue` in `tests/tools/test_exp_lean_pack.py` and real v6 OCR tests in `tests/tools/test_ocr_unify_exp.py`.
 
 ### Agent Tests (`tests/agent` — Isolated Per File)
 
-MaaFramework registers process-wide global singletons, so every `test_*.py` file under `tests/agent` MUST be executed in its own Python process (matching `.github/workflows/ci.yml`):
+MaaFramework registers process-wide global singletons, so every `test_*.py` file under `tests/agent` MUST be executed in its own Python process (matching `.github/workflows/ci.yml`, using bounded worker parallelism in `pwsh`):
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path tests/agent).Path
 $testFiles = Get-ChildItem -Path tests/agent -Filter 'test_*.py' -File | Sort-Object Name
+$pythonExe = (Resolve-Path -LiteralPath .venv\Scripts\python.exe).Path
+$maxWorkers = [Math]::Min(4, [Math]::Max(1, [Environment]::ProcessorCount))
+$results = $testFiles | ForEach-Object -ThrottleLimit $maxWorkers -Parallel {
+  $file = $_
+  $ErrorActionPreference = 'Continue'
+  $rawOutput = & $using:pythonExe -m pytest -v $file.FullName 2>&1
+  $code = $LASTEXITCODE
+  if ($null -eq $code) { $code = 1 }
+  [pscustomobject]@{
+    Name     = $file.Name
+    ExitCode = $code
+    Output   = ($rawOutput | Out-String)
+  }
+} | Sort-Object Name
 $failed = [System.Collections.Generic.List[string]]::new()
-foreach ($file in $testFiles) {
-  & .\.venv\Scripts\python.exe -m pytest -v $file.FullName
-  if ($LASTEXITCODE -ne 0) {
-    $failed.Add("$($file.Name) (exit $LASTEXITCODE)")
+foreach ($res in $results) {
+  if ($res.Output) { Write-Host ($res.Output.TrimEnd()) }
+  if ($res.ExitCode -ne 0) {
+    $failed.Add("$($res.Name) (exit $($res.ExitCode))")
   }
 }
 if ($failed.Count -gt 0) {
