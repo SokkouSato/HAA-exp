@@ -42,7 +42,7 @@
                  FontSize="{StaticResource HaaFontCaption}"
                  Background="{DynamicResource HaaSubtleSurfaceBrush}"
                  Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                 BorderBrush="{DynamicResource HaaBorderBrush}"
+                 BorderBrush="{DynamicResource HaaControlBorderBrush}"
                  Padding="10"
                  TextChanged="OnPayloadChanged" />
 

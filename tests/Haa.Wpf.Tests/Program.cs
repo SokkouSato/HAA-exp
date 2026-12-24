@@ -4619,6 +4619,7 @@ testRunner.Add("ModalAccessibility.ImagePreviewDialog_CloseButtonFocusAndEscapeE
     });
 });
 
+FormsContrastAndLabelsTests.Register(testRunner, repoRoot, interfaceDoc);
 testRunner.AddAsync("Schedule.ForceStart_InterruptsSlowTeardown_SwitchesProfileAfterIdle_AndStartsQueuedRun", async () =>
 {
     var tempDir = Path.Combine(Path.GetTempPath(), $"haa-wpf-sched-force-{Guid.NewGuid():N}");

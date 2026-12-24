@@ -85,7 +85,7 @@ public sealed class ConnectionViewModel : ObservableObject
         TestConnectionCommand = new AsyncRelayCommand(TestConnectionAsync, () => !IsBusy);
         BenchmarkScreencapCommand = new AsyncRelayCommand(BenchmarkScreencapAsync, () => !IsBusy);
         ApplySelectedDeviceCommand = new RelayCommand(ApplySelectedDevice, () => SelectedDetectedDevice is not null);
-        RemoveRecentAddressCommand = new RelayCommand<string>(RemoveRecentAddress);
+        RemoveRecentAddressCommand = new RelayCommand<string>(RemoveRecentAddress, CanRemoveRecentAddress);
     }
 
     public AsyncRelayCommand DetectDevicesCommand { get; }
@@ -131,6 +131,7 @@ public sealed class ConnectionViewModel : ObservableObject
         OnPropertyChanged(nameof(AutoDetectOnStart));
         OnPropertyChanged(nameof(ResourceName));
         OnPropertyChanged(nameof(DisplayAddress));
+        RemoveRecentAddressCommand?.RaiseCanExecuteChanged();
     }
 
     public string PresetName
@@ -267,6 +268,7 @@ public sealed class ConnectionViewModel : ObservableObject
         {
             RecentAddresses.Insert(0, _profile.Connection.Address);
         }
+        RemoveRecentAddressCommand?.RaiseCanExecuteChanged();
     }
 
     public void RememberAddress(string? addr)
@@ -291,18 +293,29 @@ public sealed class ConnectionViewModel : ObservableObject
             RecentAddresses.RemoveAt(RecentAddresses.Count - 1);
 
         _profile.Connection.RecentAddresses = [.. RecentAddresses];
+        RemoveRecentAddressCommand?.RaiseCanExecuteChanged();
         _configStore.ScheduleSave();
+    }
+
+    private bool CanRemoveRecentAddress(string? addr)
+    {
+        if (string.IsNullOrWhiteSpace(addr))
+            return false;
+        var clean = addr.Trim();
+        return RecentAddresses.Contains(clean, StringComparer.OrdinalIgnoreCase);
     }
 
     private void RemoveRecentAddress(string? addr)
     {
         if (string.IsNullOrWhiteSpace(addr)) return;
+        var clean = addr.Trim();
         for (int i = RecentAddresses.Count - 1; i >= 0; i--)
         {
-            if (string.Equals(RecentAddresses[i], addr, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(RecentAddresses[i], clean, StringComparison.OrdinalIgnoreCase))
                 RecentAddresses.RemoveAt(i);
         }
         _profile.Connection.RecentAddresses = [.. RecentAddresses];
+        RemoveRecentAddressCommand?.RaiseCanExecuteChanged();
         _configStore.ScheduleSave();
     }
 
@@ -329,6 +342,7 @@ public sealed class ConnectionViewModel : ObservableObject
             _profile.Connection.Address = v;
             OnPropertyChanged(nameof(Address));
             OnPropertyChanged(nameof(DisplayAddress));
+            RemoveRecentAddressCommand?.RaiseCanExecuteChanged();
             _configStore.ScheduleSave();
         }
     }

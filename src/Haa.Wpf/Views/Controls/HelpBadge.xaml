@@ -26,7 +26,6 @@
                     Width="15"
                     Height="15"
                     CornerRadius="7.5"
-                    Opacity="0.88"
                     Background="{DynamicResource HaaHelpBadgeBrush}"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">

@@ -374,16 +374,17 @@
                             </Grid.ColumnDefinitions>
 
                             <TextBlock Grid.Column="0" Text="名称" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
-                            <TextBox Grid.Column="1" Text="{Binding PresetName, UpdateSourceTrigger=PropertyChanged}" Padding="7,4" />
+                            <TextBox Grid.Column="1" Text="{Binding PresetName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="配队名称" Padding="7,4" />
 
                             <TextBlock Grid.Column="3" Text="备注" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
-                            <TextBox Grid.Column="4" Text="{Binding PresetDescription, UpdateSourceTrigger=PropertyChanged}" Padding="7,4" />
+                            <TextBox Grid.Column="4" Text="{Binding PresetDescription, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="配队备注" Padding="7,4" />
 
                             <TextBlock Grid.Column="6" Text="工会" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
                             <ComboBox Grid.Column="7"
                                       ItemsSource="{Binding CommunityOptions}"
                                       SelectedValue="{Binding SelectedCommunityId, Mode=TwoWay}"
-                                      SelectedValuePath="Id">
+                                      SelectedValuePath="Id"
+                                      AutomationProperties.Name="工会">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate DataType="{x:Type vm:CommunityOptionViewModel}">
                                         <StackPanel Orientation="Horizontal">
@@ -475,6 +476,7 @@
                                            VerticalAlignment="Center" />
                                 <controls:HelpBadge HelpText="1 级仅检索 FREE；2 级检索 FREE 与第 2 个属性页签，依次类推，最高 12 级（全部 12 个属性页签）。" />
                                 <TextBox Text="{Binding SearchLevelCount, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="检索等级"
                                          Width="46"
                                          HorizontalContentAlignment="Center"
                                          Padding="4,4"
@@ -485,6 +487,7 @@
                                            VerticalAlignment="Center" />
                                 <controls:HelpBadge HelpText="每个属性页签向下滑动的次数；0 表示仅扫描首屏，4 表示下滑 4 次（共扫描 5 屏）。" />
                                 <TextBox Text="{Binding SwipesPerTab, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="每页下滑次数"
                                          Width="46"
                                          HorizontalContentAlignment="Center"
                                          Padding="4,4"
@@ -515,22 +518,13 @@
                                     CornerRadius="5"
                                     Padding="4,3"
                                     Margin="0,0,0,3">
-                                <DockPanel>
-                                    <!-- Hover-Only Remove Button -->
-                                    <Button x:Name="RemoveRowBtn"
-                                            DockPanel.Dock="Right"
-                                            Content="×"
-                                            Command="{Binding RemoveRowCommand}"
-                                            Style="{StaticResource HaaIconActionButtonStyle}"
-                                            Width="24" Height="24"
-                                            FontSize="{StaticResource HaaFontBody}"
-                                            VerticalAlignment="Center"
-                                            Margin="6,0,0,0"
-                                            Visibility="Collapsed"
-                                            ToolTip="删除"
-                                            AutomationProperties.Name="删除筛选条件" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
 
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                         <!-- Field Selector with Embedded Mini Avatar when 角色 / AR is Selected -->
                                         <Grid Margin="0,0,6,0">
                                             <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.FieldOptions}"
@@ -597,10 +591,7 @@
                                                   Visibility="{Binding IsNumericField, Converter={StaticResource BoolToVis}}" />
 
                                         <!-- Merged Single-Box Numeric Input: "数值：【输入的数字】" -->
-                                        <Border Background="{DynamicResource HaaSurfaceBrush}"
-                                                BorderBrush="{DynamicResource HaaBorderBrush}"
-                                                BorderThickness="1"
-                                                CornerRadius="4"
+                                        <Border Style="{StaticResource HaaInputShellBorderStyle}"
                                                 MinHeight="32"
                                                 Padding="8,0"
                                                 VerticalAlignment="Center"
@@ -659,7 +650,21 @@
                                                   MinWidth="84"
                                                   Visibility="{Binding IsElementField, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
-                                </DockPanel>
+
+                                    <!-- Hover/Focus-Revealed Remove Button (placed after inputs for forward Tab order) -->
+                                    <Button x:Name="RemoveRowBtn"
+                                            Grid.Column="1"
+                                            Content="×"
+                                            Command="{Binding RemoveRowCommand}"
+                                            Style="{StaticResource HaaIconActionButtonStyle}"
+                                            Width="24" Height="24"
+                                            FontSize="{StaticResource HaaFontBody}"
+                                            VerticalAlignment="Center"
+                                            Margin="6,0,0,0"
+                                            Visibility="Collapsed"
+                                            ToolTip="删除"
+                                            AutomationProperties.Name="删除筛选条件" />
+                                </Grid>
                             </Border>
                             <DataTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">

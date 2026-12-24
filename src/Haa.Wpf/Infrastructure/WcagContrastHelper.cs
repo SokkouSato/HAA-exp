@@ -88,12 +88,13 @@ public static class WcagContrastHelper
             surface,
             accentSoft);
 
-        // 4. Accent border over Surface (>= 3.0:1)
+        // 4. Accent border over both Surface and SubtleSurface (>= 3.0:1)
         var accentBorder = EnsureContrastAgainstSurfaces(
             rawAccent,
             isDark ? WhiteInk : DarkInk,
             MinNonTextContrast,
-            surface);
+            surface,
+            subtleSurface);
 
         // 5. Focus ring (>= 3.0:1 against Surface, SubtleSurface, and AccentFill)
         var focusRing = DeriveFocusRingColor(rawAccent, accentFill, surface, subtleSurface, isDark);

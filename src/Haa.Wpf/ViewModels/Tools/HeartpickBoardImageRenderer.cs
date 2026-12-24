@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Haa.Wpf.Infrastructure;
 
 namespace Haa.Wpf.ViewModels.Tools;
 
@@ -54,6 +55,9 @@ public static class HeartpickBoardImageRenderer
         return tcs.Task;
     }
 
+    internal static ThemeAccentTokens ResolvePaletteTokens()
+        => WcagContrastHelper.DeriveAccentTokens(Color.FromRgb(0xF0, 0xA0, 0x20), isDark: false);
+
     public static byte[] RenderPng(string title, IReadOnlyList<HeartpickBoardImageRow> rows)
     {
         ArgumentNullException.ThrowIfNull(rows);
@@ -63,11 +67,12 @@ public static class HeartpickBoardImageRenderer
         double width = Margin * 2 + columns * ColumnWidth + (columns - 1) * ColumnGap;
         double height = Margin * 2 + TitleHeight + HeaderHeight + perColumn * RowHeight;
 
+        var accentTokens = ResolvePaletteTokens();
         var surface = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)));
         var primary = Frozen(new SolidColorBrush(Color.FromRgb(0x1F, 0x23, 0x29)));
         var secondary = Frozen(new SolidColorBrush(Color.FromRgb(0x64, 0x6A, 0x73)));
-        var accent = Frozen(new SolidColorBrush(Color.FromRgb(0xF0, 0xA0, 0x20)));
-        var accentSoft = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0xF6, 0xE6)));
+        var accentText = Frozen(new SolidColorBrush(accentTokens.AccentText));
+        var accentSoft = Frozen(new SolidColorBrush(accentTokens.AccentSoft));
         var border = Frozen(new SolidColorBrush(Color.FromRgb(0xE5, 0xE7, 0xEB)));
         var borderPen = Frozen(new Pen(border, 1));
         var typeface = new Typeface(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
@@ -102,12 +107,12 @@ public static class HeartpickBoardImageRenderer
                     double y = top + HeaderHeight + i * RowHeight;
                     double centerY = y + RowHeight / 2;
 
-                    var rankBrush = row.Rank <= 3 ? accent : secondary;
+                    var rankBrush = row.Rank <= 3 ? accentText : secondary;
                     var rank = Text($"#{row.Rank}", boldFace, 15, rankBrush);
                     dc.DrawText(rank, new Point(left + 4, centerY - rank.Height / 2));
 
                     var iconRect = new Rect(left + 60, centerY - IconSize / 2, IconSize, IconSize);
-                    DrawIcon(dc, row, iconRect, accentSoft, accent, boldFace, borderPen);
+                    DrawIcon(dc, row, iconRect, accentSoft, accentText, boldFace, borderPen);
 
                     var name = Text(row.Name, typeface, 15, primary, ColumnWidth - 112 - 190);
                     dc.DrawText(name, new Point(left + 112, centerY - name.Height / 2));
