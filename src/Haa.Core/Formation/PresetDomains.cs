@@ -578,8 +578,8 @@ public sealed class FormationPresetDocument
     public static FormationPresetDocument FromJsonStrict(string json, string? fallbackName = null)
     {
         var root = PresetSchemaValidator.ParseRootObject(json);
-        PresetSchemaValidator.ValidateAllowedTopLevelKeys(root, "meta", "team");
         var (name, description, version) = PresetSchemaValidator.ValidateMeta(root, PresetDomainKind.Formation, fallbackName);
+        PresetSchemaValidator.ValidateAllowedTopLevelKeys(root, "meta", "team");
 
         if (root["team"] is not JsonObject team)
             throw new FormatException("缺少必填字段 team（需为 JSON 对象）");
@@ -759,8 +759,8 @@ public sealed class SupportStrategyDocument
     public static SupportStrategyDocument FromJsonStrict(string json, string? fallbackName = null)
     {
         var root = PresetSchemaValidator.ParseRootObject(json);
-        PresetSchemaValidator.ValidateAllowedTopLevelKeys(root, "meta", "team");
         var (name, description, version) = PresetSchemaValidator.ValidateMeta(root, PresetDomainKind.Support, fallbackName);
+        PresetSchemaValidator.ValidateAllowedTopLevelKeys(root, "meta", "team");
 
         if (root["team"] is not JsonObject team || team["SUPPORT"] is not JsonObject supportObj)
             throw new FormatException("缺少必填字段 team.SUPPORT（需包含助战 rule 配置）");
@@ -876,8 +876,8 @@ public sealed class CombatStrategyDocument
     public static CombatStrategyDocument FromJsonStrict(string json, string? fallbackName = null)
     {
         var root = PresetSchemaValidator.ParseRootObject(json);
-        PresetSchemaValidator.ValidateAllowedTopLevelKeys(root, "meta", "combat", "fight");
         var (name, description, version) = PresetSchemaValidator.ValidateMeta(root, PresetDomainKind.Combat, fallbackName);
+        PresetSchemaValidator.ValidateAllowedTopLevelKeys(root, "meta", "combat", "fight");
         var (mode, autoSkill, speed4x) = PresetSchemaValidator.ValidateCombatSection(root);
 
         return new CombatStrategyDocument

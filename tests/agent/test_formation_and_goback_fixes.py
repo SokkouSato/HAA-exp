@@ -555,22 +555,25 @@ class FormationFixesTests(unittest.TestCase):
                         return _ocr(*_bottom)
                     return _ocr()
 
+                def _fake_identify(
+                    crop,
+                    _name=detected_name,
+                    _id=detected_id,
+                ):
+                    if float(crop.mean()) > 10.0:
+                        return {
+                            "matched": True,
+                            "character_name": _name,
+                            "character_id": _id,
+                            "element": "hero",
+                            "element_unknown": False,
+                        }
+                    return {"matched": False}
+
                 ctx.run_recognition.side_effect = recognize
                 fake_ai = NS(
                     load_v2_index=Mock(return_value={"ready": True}),
-                    identify_avatar_fast=Mock(
-                        side_effect=lambda crop: (
-                            {
-                                "matched": True,
-                                "character_name": detected_name,
-                                "character_id": detected_id,
-                                "element": "hero",
-                                "element_unknown": False,
-                            }
-                            if float(crop.mean()) > 10.0
-                            else {"matched": False}
-                        )
-                    ),
+                    identify_avatar_fast=Mock(side_effect=_fake_identify),
                 )
 
                 with (
