@@ -27,6 +27,34 @@ public static class PresetSchemaValidator
     public const int MinSupportedSchemaVersion = 1;
     public const int MaxSupportedSchemaVersion = 3;
 
+    internal static string WriteUserPresetFile(
+        string appRoot,
+        string subdirectory,
+        string fileNameOrRelativeSubPath,
+        string json)
+    {
+        var normalized = (fileNameOrRelativeSubPath ?? "").Replace('\\', '/').TrimStart('/');
+        var domainPrefix = subdirectory + "/";
+        if (normalized.StartsWith(domainPrefix, StringComparison.OrdinalIgnoreCase))
+            normalized = normalized[domainPrefix.Length..];
+
+        var subDirPart = Path.GetDirectoryName(normalized)?.Replace('\\', '/').Trim('/') ?? "";
+        var safeName = TeamPresetDocument.SanitizePresetFileName(Path.GetFileName(normalized));
+        var baseDir = Path.GetFullPath(Path.Combine(Path.GetFullPath(appRoot), "data", "auto_combat", subdirectory));
+        var targetDir = string.IsNullOrWhiteSpace(subDirPart)
+            ? baseDir
+            : Path.GetFullPath(Path.Combine(baseDir, subDirPart));
+        if (!targetDir.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase))
+            targetDir = baseDir;
+
+        Directory.CreateDirectory(targetDir);
+        var fullPath = Path.Combine(targetDir, safeName);
+        var tmp = fullPath + ".tmp";
+        File.WriteAllText(tmp, json);
+        File.Move(tmp, fullPath, overwrite: true);
+        return fullPath;
+    }
+
     public static readonly JsonSerializerOptions PrettyJsonOptions = new()
     {
         WriteIndented = true,
@@ -707,16 +735,7 @@ public sealed class FormationPresetDocument
     }
 
     public static string SaveUserPreset(string appRoot, string fileName, FormationPresetDocument doc)
-    {
-        var safe = TeamPresetDocument.SanitizePresetFileName(fileName);
-        var dir = Path.Combine(Path.GetFullPath(appRoot), "data", "auto_combat", Subdirectory);
-        Directory.CreateDirectory(dir);
-        var fullPath = Path.Combine(dir, safe);
-        var tmp = fullPath + ".tmp";
-        File.WriteAllText(tmp, doc.ToJson(indented: true));
-        File.Move(tmp, fullPath, overwrite: true);
-        return fullPath;
-    }
+        => PresetSchemaValidator.WriteUserPresetFile(appRoot, Subdirectory, fileName, doc.ToJson(indented: true));
 }
 
 /// <summary>
@@ -821,16 +840,7 @@ public sealed class SupportStrategyDocument
     }
 
     public static string SaveUserPreset(string appRoot, string fileName, SupportStrategyDocument doc)
-    {
-        var safe = TeamPresetDocument.SanitizePresetFileName(fileName);
-        var dir = Path.Combine(Path.GetFullPath(appRoot), "data", "auto_combat", Subdirectory);
-        Directory.CreateDirectory(dir);
-        var fullPath = Path.Combine(dir, safe);
-        var tmp = fullPath + ".tmp";
-        File.WriteAllText(tmp, doc.ToJson(indented: true));
-        File.Move(tmp, fullPath, overwrite: true);
-        return fullPath;
-    }
+        => PresetSchemaValidator.WriteUserPresetFile(appRoot, Subdirectory, fileName, doc.ToJson(indented: true));
 }
 
 /// <summary>
@@ -937,16 +947,7 @@ public sealed class CombatStrategyDocument
     }
 
     public static string SaveUserPreset(string appRoot, string fileName, CombatStrategyDocument doc)
-    {
-        var safe = TeamPresetDocument.SanitizePresetFileName(fileName);
-        var dir = Path.Combine(Path.GetFullPath(appRoot), "data", "auto_combat", Subdirectory);
-        Directory.CreateDirectory(dir);
-        var fullPath = Path.Combine(dir, safe);
-        var tmp = fullPath + ".tmp";
-        File.WriteAllText(tmp, doc.ToJson(indented: true));
-        File.Move(tmp, fullPath, overwrite: true);
-        return fullPath;
-    }
+        => PresetSchemaValidator.WriteUserPresetFile(appRoot, Subdirectory, fileName, doc.ToJson(indented: true));
 }
 
 /// <summary>

@@ -47,7 +47,7 @@ public static class OptionCompiler
         var capability = document.GetTaskCapabilities(task.Entry);
         var replacedHidden = capability.EffectiveReplacedHiddenOptions;
 
-        var rootValues = ApplyLegacyChallengeGoalFallback(task, savedOptions);
+        var rootValues = ApplyLegacyOptionFallbacks(task, savedOptions);
         var visited = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var optName in task.Options)
@@ -142,65 +142,111 @@ public static class OptionCompiler
         return new OptionCompileResult(merged, errors);
     }
 
-    private static IReadOnlyDictionary<string, OptionValue> ApplyLegacyChallengeGoalFallback(
+    private static IReadOnlyDictionary<string, OptionValue> ApplyLegacyOptionFallbacks(
         InterfaceTaskConfig task,
         IReadOnlyDictionary<string, OptionValue>? savedOptions)
     {
         var baseMap = savedOptions ?? new Dictionary<string, OptionValue>(StringComparer.Ordinal);
-        if (!task.Options.Contains("challenge_goal") || baseMap.ContainsKey("challenge_goal"))
-            return baseMap;
+        Dictionary<string, OptionValue>? augmented = null;
 
-        var hasLegacyPotion = baseMap.TryGetValue("use_AP_potion", out var potionOpt) && potionOpt.Inputs is not null;
-        var hasLegacyPlayTimes = baseMap.TryGetValue("play_times", out var timesOpt) && timesOpt.Inputs is not null;
-        if (!hasLegacyPotion && !hasLegacyPlayTimes)
-            return baseMap;
-
-        var augmented = new Dictionary<string, OptionValue>(baseMap, StringComparer.Ordinal);
-        if (hasLegacyPotion &&
-            potionOpt!.Inputs!.TryGetValue("目标补充体力", out var rawTargetAp) &&
-            int.TryParse((rawTargetAp ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAp) &&
-            parsedAp > 0)
+        if (task.Options.Contains("challenge_goal") && !baseMap.ContainsKey("challenge_goal"))
         {
-            augmented["challenge_goal"] = new OptionValue { Value = "consume_ap" };
-            augmented["challenge_goal_ap_value"] = new OptionValue
+            var hasLegacyPotion = baseMap.TryGetValue("use_AP_potion", out var potionOpt) && potionOpt.Inputs is not null;
+            var hasLegacyPlayTimes = baseMap.TryGetValue("play_times", out var timesOpt) && timesOpt.Inputs is not null;
+            if (hasLegacyPotion || hasLegacyPlayTimes)
             {
-                Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                augmented = new Dictionary<string, OptionValue>(baseMap, StringComparer.Ordinal);
+                if (hasLegacyPotion &&
+                    potionOpt!.Inputs!.TryGetValue("目标补充体力", out var rawTargetAp) &&
+                    int.TryParse((rawTargetAp ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAp) &&
+                    parsedAp > 0)
                 {
-                    ["challenge_goal_value"] = parsedAp.ToString(CultureInfo.InvariantCulture)
+                    augmented["challenge_goal"] = new OptionValue { Value = "consume_ap" };
+                    augmented["challenge_goal_ap_value"] = new OptionValue
+                    {
+                        Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["challenge_goal_value"] = parsedAp.ToString(CultureInfo.InvariantCulture)
+                        }
+                    };
                 }
-            };
-            return augmented;
+                else if (hasLegacyPlayTimes &&
+                         timesOpt!.Inputs!.TryGetValue("挑战次数", out var rawTimes) &&
+                         int.TryParse((rawTimes ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTimes) &&
+                         parsedTimes > 0)
+                {
+                    augmented["challenge_goal"] = new OptionValue { Value = "challenge_count" };
+                    augmented["challenge_goal_count_value"] = new OptionValue
+                    {
+                        Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["challenge_goal_value"] = parsedTimes.ToString(CultureInfo.InvariantCulture)
+                        }
+                    };
+                }
+                else if (hasLegacyPotion)
+                {
+                    augmented["challenge_goal"] = new OptionValue { Value = "consume_ap" };
+                    augmented["challenge_goal_ap_value"] = new OptionValue
+                    {
+                        Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["challenge_goal_value"] = "0"
+                        }
+                    };
+                }
+            }
         }
 
-        if (hasLegacyPlayTimes &&
-            timesOpt!.Inputs!.TryGetValue("挑战次数", out var rawTimes) &&
-            int.TryParse((rawTimes ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTimes) &&
-            parsedTimes > 0)
+        if (task.Options.Contains("use_DP_potion"))
         {
-            augmented["challenge_goal"] = new OptionValue { Value = "challenge_count" };
-            augmented["challenge_goal_count_value"] = new OptionValue
+            var currentMap = augmented ?? baseMap;
+            var hasResolvedSwitch = currentMap.TryGetValue("use_DP_potion", out var dpOpt) &&
+                                    !string.IsNullOrWhiteSpace(dpOpt.Value);
+            if (!hasResolvedSwitch)
             {
-                Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                if (TryExtractLegacyPositiveInt(dpOpt, "use_ranpoil", "DP", out var useOil) ||
+                    (currentMap.TryGetValue("use_ranpoil", out var rawOilOpt) &&
+                     TryExtractLegacyPositiveInt(rawOilOpt, "use_ranpoil", "DP", out useOil)))
                 {
-                    ["challenge_goal_value"] = parsedTimes.ToString(CultureInfo.InvariantCulture)
+                    augmented ??= new Dictionary<string, OptionValue>(baseMap, StringComparer.Ordinal);
+                    augmented["use_DP_potion"] = new OptionValue { Value = useOil ? "Yes" : "No" };
                 }
-            };
-            return augmented;
+            }
         }
 
-        if (hasLegacyPotion)
+        return augmented ?? baseMap;
+    }
+
+    private static bool TryExtractLegacyPositiveInt(
+        OptionValue? opt,
+        string primaryKey,
+        string secondaryKey,
+        out bool isPositive)
+    {
+        isPositive = false;
+        if (opt is null)
+            return false;
+
+        string? raw = null;
+        if (opt.Inputs is not null)
         {
-            augmented["challenge_goal"] = new OptionValue { Value = "consume_ap" };
-            augmented["challenge_goal_ap_value"] = new OptionValue
+            if (!opt.Inputs.TryGetValue(primaryKey, out raw) &&
+                !opt.Inputs.TryGetValue(secondaryKey, out raw))
             {
-                Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["challenge_goal_value"] = "0"
-                }
-            };
+                raw = opt.Inputs.Values.FirstOrDefault();
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(opt.Value))
+        {
+            raw = opt.Value;
         }
 
-        return augmented;
+        if (raw is null || !int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            return false;
+
+        isPositive = parsed > 0;
+        return true;
     }
 
     /// <summary>

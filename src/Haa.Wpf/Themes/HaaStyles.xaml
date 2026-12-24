@@ -389,6 +389,47 @@
         </Setter>
     </Style>
 
+    <!-- Clean Underline RadioButton Tab (centered domain tabs without outer accent frame) -->
+    <Style x:Key="HaaUnderlineTabRadioStyle" TargetType="RadioButton">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource HaaTextSecondaryBrush}" />
+        <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Padding" Value="14,6" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="TabBg"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="4,4,0,0">
+                        <Border x:Name="Underline"
+                                Background="Transparent"
+                                BorderThickness="0,0,0,2.5"
+                                BorderBrush="Transparent"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="TabBg" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaTextPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="TabBg" Property="Background" Value="{DynamicResource HaaSubtleSurfaceBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter TargetName="Underline" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Primary Accent Action Button (flat hover color change, no scale/zoom animation) -->
     <Style x:Key="HaaPrimaryButtonStyle" TargetType="Button">
         <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />

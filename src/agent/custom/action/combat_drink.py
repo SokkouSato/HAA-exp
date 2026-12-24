@@ -200,6 +200,20 @@ def try_detect_stage_ap_cost_tiny(
 _safe_nonneg_int = ap_goal.safe_nonneg_int
 
 
+def _parse_bool(value, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("true", "1", "yes", "on"):
+            return True
+        if lowered in ("false", "0", "no", "off", ""):
+            return False
+    return default
+
+
 def _normalize_box(box) -> list[int] | None:
     if box is None:
         return None
@@ -676,6 +690,19 @@ class CombatDrink(CustomAction):
             except Exception:
                 pass
 
+    @staticmethod
+    def _is_ranpoil_empty_ocr(ocr_res) -> bool:
+        """仅当弹窗 OCR 明确显示剩余数量为 0 时判定灯油耗尽，避免误伤 'DP: 0'。"""
+        items = list(getattr(ocr_res, "all_results", None) or [])
+        best = getattr(ocr_res, "best_result", None)
+        if best is not None and best not in items:
+            items.insert(0, best)
+        for item in items:
+            text = getattr(item, "text", "") or ""
+            if text and parse_remaining_count(text) == 0:
+                return True
+        return False
+
     def drink(
         self,
         context,
@@ -697,6 +724,10 @@ class CombatDrink(CustomAction):
             image = context.tasker.controller.cached_image
             if item == "Ranpoil":
                 itemin = self._ocr(context, image, [328, 172, 622, 84], "DP")
+                if itemin is not None and itemin.best_result:
+                    if self._is_ranpoil_empty_ocr(itemin):
+                        logger.warning("检测到灯油(DP) 库存为 0，无法使用")
+                        return False
             else:
                 itemin = context.run_recognition(
                     "UtilsTemplateMatch",
@@ -978,6 +1009,59 @@ class CombatDrink(CustomAction):
         self._close_popup(context, markers, is_pre_drink)
         return False
 
+    def _run_auto_ranpoil(
+        self,
+        context,
+        session,
+        param: dict,
+        markers,
+        is_pre_drink: bool,
+    ) -> bool:
+        """地城自动使用灯油(DP)：支持无限瓶自动补给，耗尽且 fail_on_ranpoil_empty=True 时失败退出。"""
+        auto_use = _parse_bool(param.get("auto_use_ranpoil"), default=False)
+        fail_on_empty = _parse_bool(param.get("fail_on_ranpoil_empty"), default=True)
+
+        goal_mode = str(param.get("challenge_goal_mode", "") or "").strip().lower()
+        if goal_mode == GOAL_MODE_CHALLENGE_COUNT:
+            target_count = _safe_nonneg_int(param.get("challenge_goal_value"), 0)
+            completed = self._get_completed_runs(context)
+            if target_count > 0 and completed >= target_count:
+                logger.info(
+                    f"地城挑战次数已达标（已完成 {completed}/{target_count} 次），停止使用灯油"
+                )
+                self._close_popup(context, markers, is_pre_drink)
+                return False
+
+        if not auto_use:
+            if is_pre_drink:
+                logger.info("地城未开启自动使用灯油，当前 DP 不足，停止本次地城作战")
+            else:
+                logger.info("地城未开启自动使用灯油，DP 已耗尽，结束连刷并返回主页")
+            self._close_popup(context, markers, is_pre_drink)
+            return False
+
+        if context.tasker.stopping:
+            return False
+
+        used_before = session.drink_times.get("Ranpoil", 0)
+        if self.drink(context, "Ranpoil", None, markers):
+            used_now = session.drink_times.get("Ranpoil", 0)
+            logger.info(f"地城自动使用灯油成功（本轮累计使用 {used_now} 瓶）")
+            return True
+
+        if fail_on_empty:
+            logger.error(
+                f"地城灯油库存不足或已耗尽（累计已使用 {used_before} 瓶），任务失败退出"
+            )
+        else:
+            logger.warning(
+                f"地城灯油库存不足或已耗尽（累计已使用 {used_before} 瓶），结束连刷并返回主页"
+            )
+
+        if session.drink_times.get("Ranpoil", 0) == used_before:
+            self._close_popup(context, markers, is_pre_drink)
+        return False
+
     def run(
         self,
         context: Context,
@@ -1003,6 +1087,12 @@ class CombatDrink(CustomAction):
             if markers is None:
                 logger.error("无法确定补给界面语言")
                 return False
+
+            # -1) 地城自动使用灯油 (DP) 契约（优先于挑战目标 AP 模式）
+            if "auto_use_ranpoil" in param:
+                return self._run_auto_ranpoil(
+                    context, session, param, markers, is_pre_drink
+                )
 
             # 0) 挑战目标双模式（consume_ap / challenge_count，与前端契约对齐）
             goal_mode = str(param.get("challenge_goal_mode", "") or "").strip().lower()

@@ -342,12 +342,73 @@ testRunner.Add("Copilot.CleanEmptyBuiltInPresetsAndDefaultDraft", () =>
         var copilot = vm.Copilot;
         Assert.Equal(0, copilot.Presets.Count);
         Assert.True(copilot.SelectedPreset is null);
-        Assert.Equal(6, copilot.FrontSlots.Count + copilot.SubSlots.Count);
+        Assert.Equal(3, copilot.FrontSlots.Count);
+        Assert.Equal(2, copilot.SubSlots.Count);
+        var builtDoc = copilot.BuildFormationDocumentFromUi();
+        Assert.True(builtDoc.Slots.Any(s => s.IsSupport && s.Position == 4), "Backend formation serialization must keep SUPPORT.position.");
         copilot.CopyDiagnosticsCommand.Execute(null);
         Assert.Contains("预设：", dialogs.LastClipboardText);
 
         Assert.True(vm.Settings.ChannelOptions.Contains("canary"));
         Assert.Equal(3, vm.Settings.ChannelChoices.Count);
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.Add("Copilot.RenameOnSave_UpdatesFileNameDisplayNameAndTaskRefs", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var supportsDir = Path.Combine(dir, "data", "auto_combat", "supports");
+        Directory.CreateDirectory(supportsDir);
+        var oldPath = Path.Combine(supportsDir, "my_support.json");
+        var initialDoc = Haa.Core.Formation.SupportStrategyDocument.CreateDefault("我的助战");
+        File.WriteAllText(oldPath, initialDoc.ToJson(indented: true));
+
+        var combatTask = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Combat.Entry");
+        vm.TaskQueue.SelectTask(combatTask);
+        vm.TaskQueue.RefreshCombatPresetChoices();
+        vm.TaskQueue.SelectedSupportPresetFile = "supports/my_support.json";
+
+        vm.Copilot.ActiveDomain = Haa.Core.Formation.PresetDomainKind.Support;
+        vm.Copilot.Refresh();
+        var loaded = vm.Copilot.Presets.First(p => p.RelativePath == "supports/my_support.json");
+        vm.Copilot.SelectedPreset = loaded;
+
+        vm.Copilot.SupportName = "杰克frost";
+        vm.Copilot.SupportDescription = "无限池";
+        vm.Copilot.SavePresetCommand.Execute(null);
+
+        var newPath = Path.Combine(supportsDir, "杰克frost.json");
+        Assert.False(File.Exists(oldPath), "Old file my_support.json should be removed after clean rename.");
+        Assert.True(File.Exists(newPath), "New file 杰克frost.json should exist.");
+        Assert.Equal("supports/杰克frost.json", vm.Copilot.SelectedPreset?.RelativePath);
+        Assert.Equal("杰克frost - 无限池", vm.Copilot.SelectedPreset?.DisplayName);
+        Assert.Equal("supports/杰克frost.json", combatTask.Model.Options[OptionCompiler.CombatSupportPresetOptionKey].Value);
+
+        var supportChoice = vm.TaskQueue.SupportPresetChoices.FirstOrDefault(c => c.Key == "supports/杰克frost.json");
+        Assert.NotNull(supportChoice);
+        Assert.Equal("杰克frost - 无限池", supportChoice!.Label);
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.Add("Dungeon.PlayTimesInlineAutoRanpoilSwitch_BindsToSingleRow", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var dungeon = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Dungeon.Entry");
+        vm.TaskQueue.SelectTask(dungeon);
+        var playTimes = vm.TaskQueue.ActiveOptionFields.FirstOrDefault(f => f.OptionName == "play_times");
+        var dpSwitch = vm.TaskQueue.ActiveOptionFields.FirstOrDefault(f => f.OptionName == "use_DP_potion");
+        Assert.NotNull(playTimes);
+        Assert.NotNull(dpSwitch);
+        Assert.True(playTimes!.HasInlineSwitch);
+        Assert.True(ReferenceEquals(playTimes.InlineSwitchField, dpSwitch));
+        Assert.False(dpSwitch!.IsVisibleInForm);
+        Assert.Equal("自动使用灯油", dpSwitch.Label);
     }
     finally { Cleanup(dir); }
 });

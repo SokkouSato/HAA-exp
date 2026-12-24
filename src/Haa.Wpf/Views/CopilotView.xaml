@@ -21,13 +21,7 @@
                             Background="Transparent"
                             BorderThickness="0"
                             ToolTip="{Binding CharacterTooltip}"
-                            infra:AccessibilityHelper.AutoNameFromToolTip="True"
-                            ContextMenuService.IsEnabled="{Binding CanSetSupport}">
-                        <Button.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="设为助战位" Command="{Binding SetAsSupportCommand}" />
-                            </ContextMenu>
-                        </Button.ContextMenu>
+                            infra:AccessibilityHelper.AutoNameFromToolTip="True">
                         <Button.Style>
                             <Style TargetType="Button">
                                 <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
@@ -38,12 +32,8 @@
                                             <Border x:Name="CharSquare"
                                                     Width="84" Height="84"
                                                     CornerRadius="6"
-                                                    ClipToBounds="True">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="Background" Value="Transparent" />
-                                                    </Style>
-                                                </Border.Style>
+                                                    ClipToBounds="True"
+                                                    Background="Transparent">
                                                 <ContentPresenter />
                                             </Border>
                                             <ControlTemplate.Triggers>
@@ -58,11 +48,6 @@
                                         </ControlTemplate>
                                     </Setter.Value>
                                 </Setter>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsSupport}" Value="True">
-                                        <Setter Property="Cursor" Value="Arrow" />
-                                    </DataTrigger>
-                                </Style.Triggers>
                             </Style>
                         </Button.Style>
                         <Grid>
@@ -73,21 +58,9 @@
                                    Visibility="{Binding HasDisplayIcon, Converter={StaticResource BoolToVis}}" />
 
                             <!-- Empty Character -->
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <StackPanel.Style>
-                                    <Style TargetType="StackPanel">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                        <Style.Triggers>
-                                            <MultiDataTrigger>
-                                                <MultiDataTrigger.Conditions>
-                                                    <Condition Binding="{Binding HasDisplayIcon}" Value="False" />
-                                                    <Condition Binding="{Binding IsSupport}" Value="False" />
-                                                </MultiDataTrigger.Conditions>
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </MultiDataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </StackPanel.Style>
+                            <StackPanel VerticalAlignment="Center"
+                                        HorizontalAlignment="Center"
+                                        Visibility="{Binding HasDisplayIcon, Converter={StaticResource InvBoolToVis}}">
                                 <TextBlock Text="+"
                                            FontSize="{StaticResource HaaFontTitle}"
                                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
@@ -97,29 +70,6 @@
                                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
-
-                            <!-- Support Slot -->
-                            <TextBlock Text="助战"
-                                       FontSize="{StaticResource HaaFontBody}"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource HaaAccentTextBrush}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                        <Style.Triggers>
-                                            <MultiDataTrigger>
-                                                <MultiDataTrigger.Conditions>
-                                                    <Condition Binding="{Binding HasDisplayIcon}" Value="False" />
-                                                    <Condition Binding="{Binding IsSupport}" Value="True" />
-                                                </MultiDataTrigger.Conditions>
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </MultiDataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
                         </Grid>
                     </Button>
 
@@ -167,17 +117,8 @@
                                             <Border x:Name="ArSquare"
                                                     Width="84" Height="84"
                                                     CornerRadius="6"
-                                                    ClipToBounds="True">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="Background" Value="Transparent" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsSupport}" Value="True">
-                                                                <Setter Property="Opacity" Value="0.52" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
+                                                    ClipToBounds="True"
+                                                    Background="Transparent">
                                                 <ContentPresenter />
                                             </Border>
                                             <ControlTemplate.Triggers>
@@ -192,11 +133,6 @@
                                         </ControlTemplate>
                                     </Setter.Value>
                                 </Setter>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsSupport}" Value="True">
-                                        <Setter Property="Cursor" Value="Arrow" />
-                                    </DataTrigger>
-                                </Style.Triggers>
                             </Style>
                         </Button.Style>
                         <Grid>
@@ -207,21 +143,9 @@
                                    Visibility="{Binding HasAr, Converter={StaticResource BoolToVis}}" />
 
                             <!-- Empty AR -->
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <StackPanel.Style>
-                                    <Style TargetType="StackPanel">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                        <Style.Triggers>
-                                            <MultiDataTrigger>
-                                                <MultiDataTrigger.Conditions>
-                                                    <Condition Binding="{Binding HasAr}" Value="False" />
-                                                    <Condition Binding="{Binding IsSupport}" Value="False" />
-                                                </MultiDataTrigger.Conditions>
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </MultiDataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </StackPanel.Style>
+                            <StackPanel VerticalAlignment="Center"
+                                        HorizontalAlignment="Center"
+                                        Visibility="{Binding HasAr, Converter={StaticResource InvBoolToVis}}">
                                 <TextBlock Text="+"
                                            FontSize="{StaticResource HaaFontTitle}"
                                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
@@ -231,14 +155,6 @@
                                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
-
-                            <!-- Support Slot AR placeholder -->
-                            <TextBlock Text="AR"
-                                       FontSize="{StaticResource HaaFontBody}"
-                                       Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       Visibility="{Binding IsSupport, Converter={StaticResource BoolToVis}}" />
                         </Grid>
                     </Button>
 
@@ -305,13 +221,38 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Top Toolbar: 3 Independent Domain Switcher + Active Domain Preset Picker & Actions -->
+        <!-- Top Toolbar: Centered Domain Tabs + Second Row Preset Picker & Actions -->
         <Border Grid.Row="0"
                 BorderBrush="{DynamicResource HaaBorderBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="16,10">
             <StackPanel>
-                <DockPanel Margin="0,0,0,8">
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            Margin="0,0,0,10">
+                    <RadioButton GroupName="CopilotDomainGroup"
+                                 Content="自定义编队"
+                                 IsChecked="{Binding IsFormationDomain, Mode=TwoWay}"
+                                 Style="{StaticResource HaaUnderlineTabRadioStyle}"
+                                 Height="32"
+                                 MinWidth="96"
+                                 Margin="0,0,4,0" />
+                    <RadioButton GroupName="CopilotDomainGroup"
+                                 Content="助战策略"
+                                 IsChecked="{Binding IsSupportDomain, Mode=TwoWay}"
+                                 Style="{StaticResource HaaUnderlineTabRadioStyle}"
+                                 Height="32"
+                                 MinWidth="96"
+                                 Margin="0,0,4,0" />
+                    <RadioButton GroupName="CopilotDomainGroup"
+                                 Content="自动战斗"
+                                 IsChecked="{Binding IsCombatDomain, Mode=TwoWay}"
+                                 Style="{StaticResource HaaUnderlineTabRadioStyle}"
+                                 Height="32"
+                                 MinWidth="96" />
+                </StackPanel>
+
+                <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Content="新建" Command="{Binding NewPresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
                         <Button Content="保存" Command="{Binding SavePresetCommand}" Style="{StaticResource HaaPrimaryButtonStyle}" FontSize="{StaticResource HaaFontBody}" Padding="12,5" Margin="0,0,6,0" />
@@ -322,50 +263,29 @@
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <RadioButton GroupName="CopilotDomainGroup"
-                                     Content="自定义编队"
-                                     IsChecked="{Binding IsFormationDomain, Mode=TwoWay}"
-                                     Style="{StaticResource HaaSegmentedLeftRadioStyle}"
-                                     Height="30"
-                                     MinWidth="96" />
-                        <RadioButton GroupName="CopilotDomainGroup"
-                                     Content="助战策略"
-                                     IsChecked="{Binding IsSupportDomain, Mode=TwoWay}"
-                                     Style="{StaticResource HaaSegmentedMiddleRadioStyle}"
-                                     Height="30"
-                                     MinWidth="96" />
-                        <RadioButton GroupName="CopilotDomainGroup"
-                                     Content="自动战斗"
-                                     IsChecked="{Binding IsCombatDomain, Mode=TwoWay}"
-                                     Style="{StaticResource HaaSegmentedRightRadioStyle}"
-                                     Height="30"
-                                     MinWidth="96" />
+                        <TextBlock x:Name="PresetPickerLabel"
+                                   Text="{Binding ActiveDomainLabel}"
+                                   AutomationProperties.HeadingLevel="Level2"
+                                   FontSize="{StaticResource HaaFontBody}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <ComboBox ItemsSource="{Binding Presets}"
+                                  SelectedItem="{Binding SelectedPreset}"
+                                  DisplayMemberPath="DisplayName"
+                                  infra:AccessibilityHelper.LabeledByElement="{Binding ElementName=PresetPickerLabel}"
+                                  MinWidth="200"
+                                  MaxWidth="300" />
+                        <TextBlock Text="{Binding StatusMessage}"
+                                   infra:LiveRegionBehavior.Setting="Polite"
+                                   Visibility="{Binding StatusMessage, Converter={StaticResource NonEmptyToVis}}"
+                                   FontSize="{StaticResource HaaFontCaption}"
+                                   Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="10,0,0,0" />
                     </StackPanel>
                 </DockPanel>
-
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="PresetPickerLabel"
-                               Text="{Binding ActiveDomainLabel}"
-                               AutomationProperties.HeadingLevel="Level2"
-                               FontSize="{StaticResource HaaFontBody}"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,8,0" />
-                    <ComboBox ItemsSource="{Binding Presets}"
-                              SelectedItem="{Binding SelectedPreset}"
-                              DisplayMemberPath="RelativePath"
-                              infra:AccessibilityHelper.LabeledByElement="{Binding ElementName=PresetPickerLabel}"
-                              MinWidth="220"
-                              MaxWidth="320" />
-                    <TextBlock Text="{Binding StatusMessage}"
-                               infra:LiveRegionBehavior.Setting="Polite"
-                               Visibility="{Binding StatusMessage, Converter={StaticResource NonEmptyToVis}}"
-                               FontSize="{StaticResource HaaFontCaption}"
-                               Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                               VerticalAlignment="Center"
-                               Margin="10,0,0,0" />
-                </StackPanel>
             </StackPanel>
         </Border>
 
@@ -420,7 +340,7 @@
 
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="4*" />
+                            <ColumnDefinition Width="3*" />
                             <ColumnDefinition Width="16" />
                             <ColumnDefinition Width="2*" />
                         </Grid.ColumnDefinitions>
@@ -429,7 +349,7 @@
                                        FontSize="{StaticResource HaaFontBody}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource HaaTextPrimaryBrush}" />
-                            <controls:HelpBadge HelpText="右键任意非队长槽位可设为助战位。请确保所选角色已拥有，否则编队将失败。" />
+                            <controls:HelpBadge HelpText="请确保所选角色已拥有，否则编队将失败。" />
                         </StackPanel>
                         <TextBlock Grid.Column="2"
                                    Text="替补位"
@@ -441,7 +361,7 @@
 
                     <Grid Margin="0,0,0,10">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="4*" />
+                            <ColumnDefinition Width="3*" />
                             <ColumnDefinition Width="16" />
                             <ColumnDefinition Width="2*" />
                         </Grid.ColumnDefinitions>
@@ -451,7 +371,7 @@
                                       ItemTemplate="{StaticResource TeamSlotColumnTemplate}">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
-                                    <UniformGrid Rows="1" Columns="4" />
+                                    <UniformGrid Rows="1" Columns="3" />
                                 </ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                         </ItemsControl>
@@ -849,38 +769,6 @@
                                    Margin="0,6,0,0" />
                     </StackPanel>
                 </StackPanel>
-
-                <!-- ==================== COLLAPSIBLE INDEPENDENT JSON PREVIEW ==================== -->
-                <Expander x:Name="JsonPreviewExpander"
-                          Header="JSON 预览"
-                          Style="{StaticResource HaaSettingsExpanderStyle}"
-                          BorderThickness="0"
-                          Margin="0,4,0,0"
-                          Expanded="OnSectionExpanded"
-                          IsExpanded="{Binding IsJsonPreviewExpanded, Mode=TwoWay}">
-                    <StackPanel>
-                        <DockPanel Margin="0,0,0,6">
-                            <Button DockPanel.Dock="Right"
-                                    Content="复制"
-                                    Command="{Binding CopyDiagnosticsCommand}"
-                                    Style="{StaticResource HaaSubtleButtonStyle}"
-                                    Padding="8,3" />
-                        </DockPanel>
-                        <TextBox Text="{Binding RawJsonPreview, Mode=OneWay}"
-                                 AutomationProperties.Name="JSON 预览"
-                                 PreviewMouseWheel="OnCodeBoxPreviewMouseWheel"
-                                 IsReadOnly="True"
-                                 AcceptsReturn="True"
-                                 TextWrapping="NoWrap"
-                                 VerticalScrollBarVisibility="Auto"
-                                 HorizontalScrollBarVisibility="Auto"
-                                 Height="200"
-                                 FontFamily="Consolas, Microsoft YaHei UI"
-                                 FontSize="{StaticResource HaaFontCaption}"
-                                 VerticalContentAlignment="Top"
-                                 Padding="8" />
-                    </StackPanel>
-                </Expander>
             </StackPanel>
         </ScrollViewer>
     </Grid>

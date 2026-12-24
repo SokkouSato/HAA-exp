@@ -76,7 +76,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _appRoot,
         _dialogs,
         onPresetsChanged: TaskQueue.RefreshCombatPresetChoices,
-        catalogService: _characterCatalog);
+        catalogService: _characterCatalog,
+        onPresetRenamed: TaskQueue.OnPresetRenamed);
     public ToolboxViewModel Toolbox { get; }
     public SettingsViewModel Settings { get; }
     internal IDeviceConnectionReadModel ConnectionReadModel => _connectionReadModel;

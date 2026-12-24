@@ -807,6 +807,48 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         SyncSelectedCombatPresetFromTask();
     }
 
+    public void OnPresetRenamed(PresetDomainKind domain, string oldRelativePath, string newRelativePath)
+    {
+        if (string.IsNullOrWhiteSpace(oldRelativePath) ||
+            string.IsNullOrWhiteSpace(newRelativePath) ||
+            string.Equals(oldRelativePath, newRelativePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var domainKeys = domain switch
+        {
+            PresetDomainKind.Formation => new[] { OptionCompiler.CombatFormationPresetOptionKey, OptionCompiler.CombatPresetOptionKey },
+            PresetDomainKind.Support => new[] { OptionCompiler.CombatSupportPresetOptionKey, OptionCompiler.CombatPresetOptionKey },
+            PresetDomainKind.Combat => new[] { OptionCompiler.CombatScriptOptionKey, OptionCompiler.CombatPresetOptionKey },
+            _ => Array.Empty<string>()
+        };
+
+        var updated = false;
+        foreach (var profile in _configStore.Current.Profiles)
+        {
+            foreach (var task in profile.Tasks)
+            {
+                foreach (var key in domainKeys)
+                {
+                    if (task.Options.TryGetValue(key, out var opt) &&
+                        !string.IsNullOrWhiteSpace(opt.Value) &&
+                        string.Equals(opt.Value.Trim(), oldRelativePath.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        opt.Value = newRelativePath;
+                        updated = true;
+                    }
+                }
+            }
+        }
+
+        if (updated)
+        {
+            _configStore.ScheduleSave();
+            SyncSelectedCombatPresetFromTask();
+        }
+    }
+
     private static void PopulatePresetChoices(
         ObservableCollection<NamedOption> target,
         string emptyLabel,
@@ -815,23 +857,27 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         target.Clear();
         target.Add(new NamedOption("", emptyLabel));
 
-        var stemCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var nameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var preset in presets)
         {
-            var stem = Path.GetFileNameWithoutExtension(preset.FileName);
-            stemCounts[stem] = stemCounts.TryGetValue(stem, out var count) ? count + 1 : 1;
+            var effectiveName = preset.EffectiveName;
+            nameCounts[effectiveName] = nameCounts.TryGetValue(effectiveName, out var count) ? count + 1 : 1;
         }
 
         foreach (var preset in presets)
         {
             var stem = Path.GetFileNameWithoutExtension(preset.FileName);
-            var hasConflict = stemCounts.TryGetValue(stem, out var count) && count > 1;
+            var effectiveName = preset.EffectiveName;
+            var hasConflict = nameCounts.TryGetValue(effectiveName, out var count) && count > 1;
             var namePart = hasConflict
-                ? StripJsonExtension(preset.RelativePath)
-                : stem;
+                ? (string.Equals(effectiveName, stem, StringComparison.OrdinalIgnoreCase)
+                    ? StripJsonExtension(preset.RelativePath)
+                    : $"{effectiveName} ({StripJsonExtension(preset.RelativePath)})")
+                : effectiveName;
             var desc = (preset.Description ?? "").Trim();
             var label = !string.IsNullOrWhiteSpace(desc) &&
                         !string.Equals(desc, stem, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(desc, effectiveName, StringComparison.OrdinalIgnoreCase) &&
                         !string.Equals(desc, namePart, StringComparison.OrdinalIgnoreCase)
                 ? $"{namePart} - {desc}"
                 : namePart;
@@ -1589,7 +1635,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
             }
         }
 
-        // Link challenge_goal to its active child numeric input so it renders inline on one compact row
+        // Link challenge_goal to its active child numeric input, and play_times to use_DP_potion switch
         var goalField = ActiveOptionFields.FirstOrDefault(f => string.Equals(f.OptionName, "challenge_goal", StringComparison.Ordinal));
         OptionFieldViewModel? goalChild = null;
         if (goalField is not null)
@@ -1600,21 +1646,40 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
             goalChild = ActiveOptionFields.FirstOrDefault(f => string.Equals(f.OptionName, childName, StringComparison.Ordinal));
         }
 
+        var playTimesField = ActiveOptionFields.FirstOrDefault(f => string.Equals(f.OptionName, "play_times", StringComparison.Ordinal));
+        var dpPotionField = ActiveOptionFields.FirstOrDefault(f => string.Equals(f.OptionName, "use_DP_potion", StringComparison.Ordinal));
+        var hasInlineDpSwitch = playTimesField is not null && dpPotionField is not null && dpPotionField.IsSwitch;
+
         foreach (var field in ActiveOptionFields)
         {
             if (ReferenceEquals(field, goalField))
             {
                 field.SetInlineChild(goalChild);
+                field.SetInlineSwitch(null);
                 field.SetHiddenInlineChild(false);
             }
             else if (ReferenceEquals(field, goalChild))
             {
                 field.SetInlineChild(null);
+                field.SetInlineSwitch(null);
+                field.SetHiddenInlineChild(true);
+            }
+            else if (hasInlineDpSwitch && ReferenceEquals(field, playTimesField))
+            {
+                field.SetInlineChild(null);
+                field.SetInlineSwitch(dpPotionField);
+                field.SetHiddenInlineChild(false);
+            }
+            else if (hasInlineDpSwitch && ReferenceEquals(field, dpPotionField))
+            {
+                field.SetInlineChild(null);
+                field.SetInlineSwitch(null);
                 field.SetHiddenInlineChild(true);
             }
             else
             {
                 field.SetInlineChild(null);
+                field.SetInlineSwitch(null);
                 field.SetHiddenInlineChild(false);
             }
         }

@@ -485,6 +485,27 @@ public static class LegacyConfigMigrator
             options.Remove("play_times");
         }
 
+        // Migrate legacy use_DP_potion inputs (DP / use_ranpoil) or top-level use_ranpoil -> Yes/No switch
+        if (spec.Options.Contains("use_DP_potion"))
+        {
+            var hasResolvedSwitch = options.TryGetValue("use_DP_potion", out var dpOpt) &&
+                                    !string.IsNullOrWhiteSpace(dpOpt.Value);
+            if (!hasResolvedSwitch)
+            {
+                var migratedSwitch = TryMigrateLegacyRanpoilSwitch(dpOpt)
+                                     ?? (options.TryGetValue("use_ranpoil", out var rawOilOpt)
+                                         ? TryMigrateLegacyRanpoilSwitch(rawOilOpt)
+                                         : null);
+                if (migratedSwitch is not null)
+                    options["use_DP_potion"] = new OptionValue { Value = migratedSwitch };
+            }
+            else if (dpOpt!.Inputs is not null)
+            {
+                dpOpt.Inputs = null;
+            }
+            options.Remove("use_ranpoil");
+        }
+
         var hasJsonLoad = options.TryGetValue("json_load", out var jsonLoadOpt);
         var jsonLoadValue = jsonLoadOpt?.Value;
         var isExplicitCustomMode = hasJsonLoad && string.Equals(jsonLoadValue, "自定义选择组合", StringComparison.Ordinal);
@@ -717,5 +738,36 @@ public static class LegacyConfigMigrator
 
         value = "";
         return false;
+    }
+
+    private static string? TryMigrateLegacyRanpoilSwitch(OptionValue? opt)
+    {
+        if (opt is null)
+            return null;
+
+        string? raw = null;
+        if (opt.Inputs is not null)
+        {
+            if (!opt.Inputs.TryGetValue("use_ranpoil", out raw) &&
+                !opt.Inputs.TryGetValue("DP", out raw))
+            {
+                raw = opt.Inputs.Values.FirstOrDefault();
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(opt.Value))
+        {
+            raw = opt.Value;
+        }
+
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+
+        var trimmed = raw.Trim();
+        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var num))
+            return num > 0 ? "Yes" : "No";
+        if (bool.TryParse(trimmed, out var b))
+            return b ? "Yes" : "No";
+
+        return null;
     }
 }

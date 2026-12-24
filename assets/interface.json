@@ -547,42 +547,65 @@
             }
         },
         "use_DP_potion": {
-            "type": "input",
+            "type": "switch",
             "label": "$use_DP_potion",
             "description": "$use_DP_potion_description",
+            "default_case": "No",
             "binding": [
                 "choose_stage_dungeon"
             ],
-            "inputs": [
+            "cases": [
                 {
-                    "name": "DP",
-                    "label": "$dp_potion",
-                    "description": "$dp_potion_description",
-                    "default": "0",
-                    "pipeline_type": "int",
-                    "verify": "^(0|[1-9]\\d*)$"
-                }
-            ],
-            "pipeline_override": {
-                "Global.AutoCombat.PreDrink": {
-                    "action": {
-                        "param": {
-                            "custom_action_param": {
-                                "Ranpoil": "{DP}"
+                    "name": "Yes",
+                    "pipeline_override": {
+                        "Global.AutoCombat.PreDrink": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "auto_use_ranpoil": true,
+                                        "fail_on_ranpoil_empty": true
+                                    }
+                                }
+                            }
+                        },
+                        "Global.AutoCombat.Drink1": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "auto_use_ranpoil": true,
+                                        "fail_on_ranpoil_empty": true
+                                    }
+                                }
                             }
                         }
                     }
                 },
-                "Global.AutoCombat.Drink1": {
-                    "action": {
-                        "param": {
-                            "custom_action_param": {
-                                "Ranpoil": "{DP}"
+                {
+                    "name": "No",
+                    "pipeline_override": {
+                        "Global.AutoCombat.PreDrink": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "auto_use_ranpoil": false,
+                                        "fail_on_ranpoil_empty": true
+                                    }
+                                }
+                            }
+                        },
+                        "Global.AutoCombat.Drink1": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": {
+                                        "auto_use_ranpoil": false,
+                                        "fail_on_ranpoil_empty": true
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
+            ]
         },
         "choose_stage_AP": {
             "type": "select",

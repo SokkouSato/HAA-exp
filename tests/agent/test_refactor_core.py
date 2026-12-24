@@ -887,6 +887,98 @@ class ActionSafetyAndPerformanceTests(unittest.TestCase):
             ]["expected"]
             self.assertNotEqual(expected, [""])
 
+    def test_quest_select_exp_n3_matches_split_difficulty_suffix_and_ignores_folder_count(
+        self,
+    ):
+        info_mod = load_agent_module("agent/utils/info_share.py")
+        real_shared = info_mod.InfoShare()
+        mod = load_agent_module(
+            "agent/custom/action/quest_select.py", info_share=real_shared
+        )
+        qs = mod.QuestSelect()
+        qs._scroll_to_top_smart = Mock(return_value=None)
+
+        # Reproduce real log: PaddleOCR splits "经验值强化的授课" and "(1)/(2)/(3)",
+        # so UtilsOCR(expected="经验") drops "(3)" from filtered_results while keeping it in all_results.
+        # Folder header also has a left count "3" at x=595 that must NOT be merged into folder title.
+        folder_title = NS(text="经验值强化的授课", box=[674, 125, 329, 44])
+        folder_count = NS(text="3", box=[595, 131, 27, 32])
+        n1_title = NS(text="经验值强化的授课", box=[708, 261, 294, 38])
+        n1_diff = NS(text="(1)", box=[1005, 260, 86, 41])
+        n1_badge = NS(text="经验值", box=[603, 273, 70, 31])
+        n2_title = NS(text="经验值强化的授课", box=[708, 392, 294, 38])
+        n2_diff = NS(text="(2)", box=[1004, 391, 87, 41])
+        n2_badge = NS(text="经验值", box=[605, 406, 67, 26])
+        n3_title = NS(text="经验值强化的授课", box=[705, 521, 300, 41])
+        n3_diff = NS(text="(3)", box=[996, 522, 94, 40])
+        n3_badge = NS(text="经验值", box=[605, 537, 67, 26])
+        n3_cost = NS(text="消耗体力：45", box=[856, 582, 136, 24])
+
+        screen_with_n3 = NS(
+            best_result=folder_title,
+            filtered_results=[
+                folder_title,
+                n1_title,
+                n1_badge,
+                n2_title,
+                n2_badge,
+                n3_title,
+                n3_badge,
+            ],
+            all_results=[
+                folder_title,
+                folder_count,
+                n1_diff,
+                n1_title,
+                n1_badge,
+                n2_diff,
+                n2_title,
+                n2_badge,
+                n3_title,
+                n3_diff,
+                n3_badge,
+                n3_cost,
+            ],
+        )
+
+        # Case 1: N3 already visible on first scan in loop A
+        ctx = Mock()
+        ctx.tasker.stopping = False
+        ctx.tasker.controller.cached_image = None
+        ctx.run_recognition.return_value = screen_with_n3
+        ctx.run_action.return_value = NS(success=True)
+
+        argv = NS(
+            node_name="DailyRes.Exp.Entry",
+            custom_action_param=json.dumps({"name": "经验", "difficulty": ["（3）"]}),
+        )
+        self.assertTrue(qs.run(ctx, argv))
+        self.assertEqual(ctx.run_action.call_count, 1)
+        self.assertEqual(ctx.run_action.call_args.args[0], "UtilsClick")
+        self.assertEqual(ctx.run_action.call_args.args[1], [705, 521, 300, 41])
+        self.assertEqual(real_shared.session_for(ctx).stage_ap_cost, 45)
+
+        # Case 2: Only folder header + N1 on first scan, then N3 appears right after probe swipe
+        qs2 = mod.QuestSelect()
+        qs2._scroll_to_top_smart = Mock(return_value=None)
+        screen_only_n1 = NS(
+            best_result=folder_title,
+            filtered_results=[folder_title, n1_title, n1_badge],
+            all_results=[folder_title, folder_count, n1_diff, n1_title, n1_badge],
+        )
+        ctx2 = Mock()
+        ctx2.tasker.stopping = False
+        ctx2.tasker.controller.cached_image = None
+        ctx2.run_recognition.side_effect = [screen_only_n1, screen_with_n3]
+        ctx2.run_action.return_value = NS(success=True)
+
+        self.assertTrue(qs2.run(ctx2, argv))
+        self.assertEqual(ctx2.run_action.call_args_list[-1].args[0], "UtilsClick")
+        self.assertEqual(
+            ctx2.run_action.call_args_list[-1].args[1], [705, 521, 300, 41]
+        )
+        real_shared.clear_all_sessions()
+
 
 if __name__ == "__main__":
     unittest.main()

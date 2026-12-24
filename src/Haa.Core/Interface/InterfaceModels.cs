@@ -185,4 +185,24 @@ public sealed record PresetSummary(
     int ActionStepCount,
     string SummaryText,
     string PreviewJson,
-    string Description = "");
+    string Description = "",
+    string Name = "")
+{
+    public string EffectiveName => !string.IsNullOrWhiteSpace(Name)
+        ? Name.Trim()
+        : Path.GetFileNameWithoutExtension(FileName);
+
+    public string DisplayName
+    {
+        get
+        {
+            var name = EffectiveName;
+            var desc = (Description ?? "").Trim();
+            return !string.IsNullOrWhiteSpace(desc) &&
+                   !string.Equals(desc, name, StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(desc, Path.GetFileNameWithoutExtension(FileName), StringComparison.OrdinalIgnoreCase)
+                ? $"{name} - {desc}"
+                : name;
+        }
+    }
+}

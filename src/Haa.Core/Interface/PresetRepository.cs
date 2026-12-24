@@ -210,7 +210,8 @@ public static class PresetRepository
                 ActionStepCount: info.Steps,
                 SummaryText: info.Summary,
                 PreviewJson: info.Preview,
-                Description: info.Description);
+                Description: info.Description,
+                Name: info.Name);
         }
     }
 
@@ -253,7 +254,8 @@ public static class PresetRepository
         bool HasFormationData,
         bool HasSupportData,
         bool HasCombatData,
-        string Description);
+        string Description,
+        string Name);
 
     private static PresetFileInfo SummarizePreset(string path, string relPath)
     {
@@ -378,11 +380,12 @@ public static class PresetRepository
                 hasFormationData,
                 hasSupportData,
                 hasCombatData,
-                metaDescription);
+                metaDescription,
+                (metaName ?? "").Trim());
         }
         catch (Exception ex)
         {
-            return new PresetFileInfo(0, 0, $"解析失败: {ex.Message}", "", null, false, false, false, "");
+            return new PresetFileInfo(0, 0, $"解析失败: {ex.Message}", "", null, false, false, false, "", "");
         }
     }
 }

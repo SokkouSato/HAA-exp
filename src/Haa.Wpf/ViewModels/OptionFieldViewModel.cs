@@ -204,6 +204,7 @@ public sealed class OptionFieldViewModel : ObservableObject
     private bool _switchChecked;
     private string _showDisplayText = "";
     private OptionFieldViewModel? _inlineChildField;
+    private OptionFieldViewModel? _inlineSwitchField;
     private bool _isHiddenInlineChild;
 
     private static readonly HashSet<string> HelpOptionKeys = new(StringComparer.Ordinal)
@@ -292,6 +293,21 @@ public sealed class OptionFieldViewModel : ObservableObject
     public bool HasInlineChild => _inlineChildField is not null && _inlineChildField.InputItems.Count == 1;
     public OptionInputItemViewModel? InlineNumericInput => HasInlineChild ? _inlineChildField!.InputItems[0] : null;
 
+    public OptionFieldViewModel? InlineSwitchField
+    {
+        get => _inlineSwitchField;
+        private set
+        {
+            if (ReferenceEquals(_inlineSwitchField, value)) return;
+            _inlineSwitchField = value;
+            OnPropertyChanged(nameof(InlineSwitchField));
+            OnPropertyChanged(nameof(HasInlineSwitch));
+        }
+    }
+
+    public bool HasInlineSwitch => _inlineSwitchField is not null && _inlineSwitchField.IsSwitch && InputItems.Count > 0;
+    public OptionInputItemViewModel? FirstInputItem => InputItems.Count > 0 ? InputItems[0] : null;
+
     public bool IsVisibleInForm
     {
         get => !_isHiddenInlineChild;
@@ -304,6 +320,7 @@ public sealed class OptionFieldViewModel : ObservableObject
     }
 
     internal void SetInlineChild(OptionFieldViewModel? child) => InlineChildField = child;
+    internal void SetInlineSwitch(OptionFieldViewModel? sw) => InlineSwitchField = sw;
     internal void SetHiddenInlineChild(bool hidden) => IsVisibleInForm = !hidden;
 
     public bool IsCompactNumericGrid =>

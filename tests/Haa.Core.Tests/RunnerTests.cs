@@ -31,6 +31,8 @@ public static class RunnerTests
         public int CachedFrameCallCount { get; private set; }
         public List<int> CachedFrameMaxWidths { get; } = [];
         public MaaImageFrame? CachedFrameToReturn { get; set; }
+        public int CaptureScreenCallCount { get; private set; }
+        public Func<CancellationToken, Task<MaaImageFrame?>>? OnCaptureScreen { get; set; }
         public event Action<MaaEventMessage>? TaskerEvent;
         public event Action<StageTimingRecord>? StageTimingRecorded;
         public void EmitTaskerEvent(string message, string detailsJson = "{}")
@@ -88,7 +90,13 @@ public static class RunnerTests
         }
 
         public void PostStop() => StopRequested = true;
-        public Task<MaaImageFrame?> CaptureScreenAsync(CancellationToken ct = default) => Task.FromResult<MaaImageFrame?>(null);
+        public Task<MaaImageFrame?> CaptureScreenAsync(CancellationToken ct = default)
+        {
+            CaptureScreenCallCount++;
+            return OnCaptureScreen is not null
+                ? OnCaptureScreen(ct)
+                : Task.FromResult<MaaImageFrame?>(null);
+        }
         public MaaImageFrame? TryGetCachedFrame(int maxWidth = 320)
         {
             var startTs = Stopwatch.GetTimestamp();
@@ -1990,6 +1998,87 @@ public static class RunnerTests
                 Assert.True(freshOutcome.Succeeded, freshOutcome.Summary);
                 Assert.Equal(2, visitedRuns.Count);
             }
+        });
+
+        runner.AddAsync("Runner.FailedOrStoppedTask_CapturesLiveFrameAndFallsBackToCachedOnFailure", async () =>
+        {
+            var doc = LoadDoc();
+            var docNoAgent = new InterfaceDocument(
+                doc.InterfaceVersion, doc.Name, doc.Version,
+                "", [], "", doc.Resources, doc.Tasks, doc.Options, doc.AssetsDirectory, doc.LanguageCode);
+
+            var staleCached = new MaaImageFrame(1920, 1080, 3, new byte[1920 * 1080 * 3]);
+            var liveBytes = new byte[1600 * 900 * 3];
+            liveBytes[0] = 42;
+            var liveFrame = new MaaImageFrame(1600, 900, 3, liveBytes);
+
+            // 1. Failed task actively captures live frame (downscaled to 1280) instead of stale cached frame
+            var failSession = new FakeMaaSession
+            {
+                CachedFrameToReturn = staleCached,
+                OnCaptureScreen = _ => Task.FromResult<MaaImageFrame?>(liveFrame),
+                OnRunTask = (_, _) => Task.FromResult(new MaaTaskRunResult(false, MaaStatus.Failed))
+            };
+            var failLogs = new List<HaaLogEntry>();
+            var failRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(failSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new NoopPostActionSystem());
+            failRunner.LogEmitted += failLogs.Add;
+
+            var profile = HaaProfile.CreateDefault();
+            profile.Connection.AdbPath = @"C:\adb.exe";
+            profile.Connection.Address = "emulator-5554";
+            profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+            var failOutcome = await failRunner.RunAsync(profile, docNoAgent);
+            Assert.False(failOutcome.Succeeded);
+            Assert.Equal(1, failSession.CaptureScreenCallCount);
+            Assert.Equal(0, failSession.CachedFrameCallCount);
+            var failEntry = failLogs.FirstOrDefault(l => l.Level == LogLevel.Error && l.Message.Contains("任务失败"));
+            Assert.NotNull(failEntry?.Thumbnail);
+            Assert.Equal(1280, failEntry!.Thumbnail!.Width);
+            Assert.Equal(42, failEntry.Thumbnail.RawBgrData[0]);
+
+            // 2. Cancelled/stopped task still captures live frame even when run token is cancelled
+            using var stopCts = new CancellationTokenSource();
+            var stopSession = new FakeMaaSession
+            {
+                CachedFrameToReturn = staleCached,
+                OnCaptureScreen = ct =>
+                {
+                    Assert.False(ct.IsCancellationRequested, "Live final capture must not inherit cancelled run token.");
+                    return Task.FromResult<MaaImageFrame?>(liveFrame);
+                },
+                OnRunTask = (_, _) =>
+                {
+                    stopCts.Cancel();
+                    return Task.FromResult(new MaaTaskRunResult(false, MaaStatus.Cancelled));
+                }
+            };
+            var stopLogs = new List<HaaLogEntry>();
+            var stopRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(stopSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new NoopPostActionSystem());
+            stopRunner.LogEmitted += stopLogs.Add;
+            await stopRunner.RunAsync(profile, docNoAgent, stopCts.Token);
+            Assert.Equal(1, stopSession.CaptureScreenCallCount);
+            var stopEntry = stopLogs.FirstOrDefault(l => l.Level == LogLevel.Warning && l.Message.Contains("任务已停止"));
+            Assert.NotNull(stopEntry?.Thumbnail);
+            Assert.Equal(42, stopEntry!.Thumbnail!.RawBgrData[0]);
+
+            // 3. When live capture fails (throws/null), falls back to cached frame cleanly
+            var fallbackSession = new FakeMaaSession
+            {
+                CachedFrameToReturn = staleCached,
+                OnCaptureScreen = _ => throw new InvalidOperationException("adb screencap error"),
+                OnRunTask = (_, _) => Task.FromResult(new MaaTaskRunResult(false, MaaStatus.Failed))
+            };
+            var fallbackLogs = new List<HaaLogEntry>();
+            var fallbackRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(fallbackSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new NoopPostActionSystem());
+            fallbackRunner.LogEmitted += fallbackLogs.Add;
+            await fallbackRunner.RunAsync(profile, docNoAgent);
+            Assert.Equal(1, fallbackSession.CaptureScreenCallCount);
+            Assert.Equal(1, fallbackSession.CachedFrameCallCount);
+            var fallbackEntry = fallbackLogs.FirstOrDefault(l => l.Level == LogLevel.Error && l.Message.Contains("任务失败"));
+            Assert.NotNull(fallbackEntry?.Thumbnail);
+            Assert.Equal(1280, fallbackEntry!.Thumbnail!.Width);
+            Assert.Equal(0, fallbackEntry.Thumbnail.RawBgrData[0]);
         });
     }
 

@@ -807,7 +807,9 @@ public sealed class TaskRunner : IDisposable
                 var endLevel = (ct.IsCancellationRequested || res.Status == MaaStatus.Cancelled)
                     ? LogLevel.Warning
                     : res.Succeeded ? LogLevel.Success : LogLevel.Error;
-                var endThumb = TrySnapStepThumbnail(endLevel, force: true);
+                var endThumb = endLevel is LogLevel.Error or LogLevel.Warning
+                    ? await TryCaptureLiveOrCachedThumbnailAsync(endLevel).ConfigureAwait(false)
+                    : TrySnapStepThumbnail(endLevel, force: true);
 
                 if (ct.IsCancellationRequested || res.Status == MaaStatus.Cancelled)
                 {
@@ -1054,6 +1056,43 @@ public sealed class TaskRunner : IDisposable
         // Never capture screenshots or emit hidden Debug frame entries here so Debug logs trigger
         // zero frame grabs and leave zero residual debug frames.
         _ = ev;
+    }
+
+    private async Task<MaaImageFrame?> TryCaptureLiveOrCachedThumbnailAsync(LogLevel level)
+    {
+        if (level == LogLevel.Debug)
+            return null;
+
+        IMaaSession? session;
+        lock (_stateLock)
+        {
+            if (_phase != RunnerPhase.Running && _phase != RunnerPhase.Stopping)
+                return null;
+            session = _activeSession;
+        }
+        if (session is null || !session.IsConnected)
+            return null;
+
+        try
+        {
+            // Use a short independent timeout so manual cancellation doesn't abort the final failure/stop capture.
+            using var capCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var live = await session.CaptureScreenAsync(capCts.Token).ConfigureAwait(false);
+            if (live is not null)
+            {
+                Interlocked.Exchange(ref _lastThumbnailTickMs, Environment.TickCount64);
+                return live.Downscale(1280);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            // Fall back to cached frame if live screencap fails or session disconnected mid-capture.
+        }
+
+        return TrySnapStepThumbnail(level, force: true);
     }
 
     private MaaImageFrame? TrySnapStepThumbnail(LogLevel level, bool force, long minIntervalMs = 500)

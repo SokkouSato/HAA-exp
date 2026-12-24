@@ -1375,6 +1375,61 @@ public static class ConfigTests
                 CleanupDir(dir);
             }
         });
+
+        runner.Add("Config.LegacyRanpoilPositiveMigratesToAutoUseSwitch", () =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), $"haa-cfg-ranpoil-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var doc = LoadRepoInterfaceDoc();
+                var profile = HaaProfile.CreateDefault();
+                profile.Tasks.Add(new TaskEntryConfig
+                {
+                    TaskTypeId = "Dungeon.Entry",
+                    Entry = "Dungeon.Entry",
+                    DisplayName = "地城作战",
+                    Options = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+                    {
+                        ["choose_stage_dungeon"] = new OptionValue { Value = "东京地城" },
+                        ["use_DP_potion"] = new OptionValue
+                        {
+                            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["DP"] = "2" }
+                        },
+                        ["use_ranpoil"] = new OptionValue { Value = "3" }
+                    }
+                });
+                profile.Tasks.Add(new TaskEntryConfig
+                {
+                    TaskTypeId = "Dungeon.Entry",
+                    Entry = "Dungeon.Entry",
+                    DisplayName = "地城作战-关闭",
+                    Options = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+                    {
+                        ["choose_stage_dungeon"] = new OptionValue { Value = "东京地城" },
+                        ["use_DP_potion"] = new OptionValue
+                        {
+                            Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["use_ranpoil"] = "0" }
+                        }
+                    }
+                });
+
+                LegacyConfigMigrator.EnsureProfileTasksMatchInterface(profile, doc, appRoot: dir);
+
+                var onTask = profile.Tasks.First(t => t.DisplayName == "地城作战");
+                Assert.Equal("Yes", onTask.Options["use_DP_potion"].Value);
+                Assert.True(onTask.Options["use_DP_potion"].Inputs is null);
+                Assert.False(onTask.Options.ContainsKey("use_ranpoil"));
+
+                var offTask = profile.Tasks.First(t => t.DisplayName == "地城作战-关闭");
+                Assert.Equal("No", offTask.Options["use_DP_potion"].Value);
+                Assert.True(offTask.Options["use_DP_potion"].Inputs is null);
+            }
+            finally
+            {
+                CleanupDir(dir);
+            }
+        });
     }
 
     private sealed class FakeRunnerSession : IMaaSession

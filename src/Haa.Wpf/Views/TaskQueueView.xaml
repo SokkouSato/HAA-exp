@@ -683,6 +683,36 @@
                                                         <controls:HelpBadge HelpText="{Binding HelpBadgeText}" />
                                                     </StackPanel>
 
+                                                    <!-- Compact Inline Numeric + Switch Row (e.g. Play Times + Auto Use DP Potion) -->
+                                                    <StackPanel Visibility="{Binding HasInlineSwitch, Converter={StaticResource BoolToVis}}">
+                                                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                                            <TextBox Text="{Binding FirstInputItem.Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                                                     hc:InfoElement.Placeholder="{Binding FirstInputItem.Placeholder}"
+                                                                     AutomationProperties.Name="{Binding FirstInputItem.AccessibleLabel, FallbackValue=挑战次数}"
+                                                                     Width="96"
+                                                                     HorizontalContentAlignment="Center"
+                                                                     Padding="6,4" />
+                                                            <StackPanel Orientation="Horizontal"
+                                                                        VerticalAlignment="Center"
+                                                                        Margin="14,0,0,0">
+                                                                <CheckBox IsChecked="{Binding InlineSwitchField.SwitchChecked, Mode=TwoWay}"
+                                                                          Content="{Binding InlineSwitchField.Label}"
+                                                                          FontSize="{StaticResource HaaFontBody}"
+                                                                          Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                                          VerticalAlignment="Center" />
+                                                                <controls:HelpBadge HelpText="{Binding InlineSwitchField.HelpBadgeText}" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding FirstInputItem.ValidationError}"
+                                                                   infra:LiveRegionBehavior.Setting="Assertive"
+                                                                   Visibility="{Binding FirstInputItem.HasValidationError, FallbackValue=Collapsed, Converter={StaticResource BoolToVis}}"
+                                                                   Foreground="{DynamicResource HaaDangerTextBrush}"
+                                                                   FontSize="{StaticResource HaaFontCaption}"
+                                                                   TextWrapping="Wrap"
+                                                                   Margin="0,2,0,0" />
+                                                    </StackPanel>
+
+                                                    <StackPanel Visibility="{Binding HasInlineSwitch, Converter={StaticResource InvBoolToVis}}">
                                                     <!-- Compact Multi-Column Numeric Grid (e.g. AP Potions: 全体力 / 半体力 / 微体力) -->
                                                     <ItemsControl ItemsSource="{Binding InputItems}"
                                                                   Margin="0,0,-6,0"
@@ -761,6 +791,7 @@
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
+                                                    </StackPanel>
                                                 </StackPanel>
 
                                                 <!-- Show Option -->

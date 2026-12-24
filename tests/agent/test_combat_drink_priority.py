@@ -704,6 +704,106 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         self.assertEqual(real_shared.session_for(ctx).stage_ap_cost, 45)
         real_shared.clear_all_sessions()
 
+    def test_auto_use_ranpoil_true_uses_unlimited_until_empty_and_fails(self):
+        # 4 consecutive DP popups succeed without hitting a fixed bottle cap
+        for expected_count in range(1, 5):
+            self.context.run_recognition.side_effect = [
+                NS(
+                    best_result=_ocr_box(
+                        "使用灯油恢复DP（剩余2个）", [400, 200, 240, 40]
+                    )
+                ),
+                NS(best_result=_ocr_box("确定", [540, 400, 100, 40])),
+            ]
+            argv = NS(
+                node_name="Global.AutoCombat.Drink1",
+                custom_action_param=json.dumps(
+                    {"auto_use_ranpoil": True, "fail_on_ranpoil_empty": True}
+                ),
+            )
+            self.assertTrue(self.action.run(self.context, argv))
+            self.assertEqual(self.shared.drink_times["Ranpoil"], expected_count)
+
+        # Case A: Ranpoil remaining == 0 -> logs error, closes popup, returns False without clicking Ranpoil
+        self.module.logger.error.reset_mock()
+        self.context.run_action.reset_mock()
+        self.context.run_task.reset_mock()
+        self.context.run_recognition.side_effect = [
+            NS(best_result=_ocr_box("使用灯油恢复DP（剩余0个）", [400, 200, 240, 40]))
+        ]
+        argv_pre = NS(
+            node_name="Global.AutoCombat.PreDrink",
+            custom_action_param=json.dumps(
+                {"auto_use_ranpoil": True, "fail_on_ranpoil_empty": True}
+            ),
+        )
+        self.assertFalse(self.action.run(self.context, argv_pre))
+        self.context.run_action.assert_not_called()
+        self.assertEqual(self.shared.drink_times["Ranpoil"], 4)
+        self.module.logger.error.assert_called_once()
+        back_param = self.context.run_task.call_args_list[0].kwargs[
+            "pipeline_override"
+        ]["UtilsOCR"]["recognition"]["param"]
+        self.assertEqual(back_param["expected"], "返回")
+
+        # Case B: No DP recovery option found on Drink1 -> logs error, closes popup, returns False
+        self.module.logger.error.reset_mock()
+        self.context.run_task.reset_mock()
+        self.context.run_recognition.side_effect = [
+            NS(best_result=None, filtered_results=[], all_results=[])
+        ]
+        argv_drink = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps(
+                {"auto_use_ranpoil": True, "fail_on_ranpoil_empty": True}
+            ),
+        )
+        self.assertFalse(self.action.run(self.context, argv_drink))
+        self.module.logger.error.assert_called_once()
+        back_param = self.context.run_task.call_args.kwargs["pipeline_override"][
+            "UtilsOCR"
+        ]["recognition"]["param"]
+        self.assertEqual(back_param["expected"], "返回")
+
+    def test_auto_use_ranpoil_false_stops_without_using_ranpoil(self):
+        for node_name in ("Global.AutoCombat.PreDrink", "Global.AutoCombat.Drink1"):
+            with self.subTest(node_name=node_name):
+                self.context.run_action.reset_mock()
+                self.context.run_task.reset_mock()
+                self.context.run_recognition.reset_mock()
+                argv = NS(
+                    node_name=node_name,
+                    custom_action_param=json.dumps(
+                        {"auto_use_ranpoil": False, "fail_on_ranpoil_empty": True}
+                    ),
+                )
+                self.assertFalse(self.action.run(self.context, argv))
+                self.context.run_action.assert_not_called()
+                self.context.run_recognition.assert_not_called()
+                self.assertEqual(self.shared.drink_times["Ranpoil"], 0)
+                back_param = self.context.run_task.call_args_list[0].kwargs[
+                    "pipeline_override"
+                ]["UtilsOCR"]["recognition"]["param"]
+                self.assertEqual(back_param["expected"], "返回")
+
+    def test_auto_use_ranpoil_respects_challenge_count_goal_if_provided(self):
+        self.shared.completed_runs = 3
+        self.shared.counter = 4
+        argv = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps(
+                {
+                    "auto_use_ranpoil": True,
+                    "fail_on_ranpoil_empty": True,
+                    "challenge_goal_mode": "challenge_count",
+                    "challenge_goal_value": 3,
+                }
+            ),
+        )
+        self.assertFalse(self.action.run(self.context, argv))
+        self.context.run_action.assert_not_called()
+        self.assertEqual(self.shared.drink_times["Ranpoil"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

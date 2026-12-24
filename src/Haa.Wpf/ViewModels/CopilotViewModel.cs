@@ -41,7 +41,7 @@ public sealed class TeamSlotViewModel : ObservableObject
     private int _supportPreviewVariantId;
     private string _supportPreviewName = "";
 
-    public int Position { get; }
+    public int Position { get; private set; }
     public bool IsLeader => Position == 1;
     public bool IsFrontLine => Position <= 4;
     public bool CanSetSupport => Position >= 2 && !IsSupport;
@@ -210,11 +210,15 @@ public sealed class TeamSlotViewModel : ObservableObject
 
     public void ApplyFromModel(TeamSlotConfig model)
     {
+        Position = model.Position;
         _isSupport = model.IsSupport;
         _characterKey = model.CharacterKey;
         _variantId = model.VariantId;
         _lowStarElement = model.LowStarElement;
         _arId = model.ArId;
+        OnPropertyChanged(nameof(Position));
+        OnPropertyChanged(nameof(IsLeader));
+        OnPropertyChanged(nameof(IsFrontLine));
         NotifyDisplayChanged();
         NotifyArChanged();
     }
@@ -606,6 +610,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     private readonly ICharacterCatalogService _catalogService;
     private FormationCatalog? _catalog;
     private readonly Action? _onPresetsChanged;
+    private readonly Action<PresetDomainKind, string, string>? _onPresetRenamed;
     private readonly ObservableCollection<CommunityOptionViewModel> _communityOptions = [];
 
     private PresetDomainKind _activeDomain = PresetDomainKind.Formation;
@@ -622,14 +627,13 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     private string _formationFileName = "my_formation.json";
     private string _supportFileName = "my_support.json";
     private string _combatFileName = "my_combat.json";
+    private int _supportPosition = 4;
 
     private string _statusMessage = "";
     private bool _isTeamSectionExpanded = true;
     private bool _isSupportRuleExpanded;
     private bool _isAdvancedSectionExpanded;
-    private bool _isJsonPreviewExpanded;
     private bool _isLoadingDoc;
-    private string _rawJsonPreview = "";
     private string _selectedCommunityId = "";
     private string _searchLevel = "preferred";
     private bool _isNumericSearchLevel;
@@ -681,24 +685,27 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         string appRoot,
         IDialogService dialogs,
         Action? onPresetsChanged = null,
-        ICharacterCatalogService? catalogService = null)
+        ICharacterCatalogService? catalogService = null,
+        Action<PresetDomainKind, string, string>? onPresetRenamed = null)
     {
         _appRoot = Path.GetFullPath(appRoot);
         _dialogs = dialogs;
         _onPresetsChanged = onPresetsChanged;
+        _onPresetRenamed = onPresetRenamed;
         _catalogService = catalogService ?? new CharacterCatalogService(_appRoot);
 
-        for (int pos = 1; pos <= 6; pos++)
+        int[] defaultOwnPositions = [1, 2, 3, 5, 6];
+        for (int i = 0; i < defaultOwnPositions.Length; i++)
         {
             var slotVm = new TeamSlotViewModel(
-                pos,
+                defaultOwnPositions[i],
                 EnsureCatalogLoaded,
                 OnPickSlotCharacter,
                 OnPickSlotAr,
                 OnClearSlotCharacter,
                 OnClearSlotAr,
                 OnSetSlotAsSupport);
-            if (pos <= 4) FrontSlots.Add(slotVm);
+            if (i < 3) FrontSlots.Add(slotVm);
             else SubSlots.Add(slotVm);
         }
 
@@ -1283,12 +1290,6 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         }
     }
 
-    public bool IsJsonPreviewExpanded
-    {
-        get => _isJsonPreviewExpanded;
-        set => SetProperty(ref _isJsonPreviewExpanded, value);
-    }
-
     private bool _isAdvancedJsonTab;
     public bool IsAdvancedJsonTab
     {
@@ -1316,12 +1317,6 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     {
         get => _isAdvancedSectionExpanded;
         set => IsAdvancedSectionExpanded = value;
-    }
-
-    public string RawJsonPreview
-    {
-        get => _rawJsonPreview;
-        private set => SetProperty(ref _rawJsonPreview, value);
     }
 
     public string InfoViewHint
@@ -1451,12 +1446,17 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         {
             _formationDoc = doc;
             _formationFileName = string.IsNullOrWhiteSpace(fileName) ? "my_formation.json" : fileName;
+            var supportPos = doc.Slots.FirstOrDefault(s => s.IsSupport)?.Position ?? 4;
+            _supportPosition = Math.Clamp(supportPos, 2, 6);
 
-            foreach (var slotVm in AllSlots)
+            var ownPositions = Enumerable.Range(1, 6).Where(p => p != _supportPosition).ToList();
+            var slotVms = AllSlots.ToList();
+            for (int i = 0; i < slotVms.Count && i < ownPositions.Count; i++)
             {
-                var modelSlot = doc.Slots.FirstOrDefault(s => s.Position == slotVm.Position)
-                                ?? new TeamSlotConfig { Position = slotVm.Position };
-                slotVm.ApplyFromModel(modelSlot);
+                var pos = ownPositions[i];
+                var modelSlot = doc.Slots.FirstOrDefault(s => s.Position == pos && !s.IsSupport)
+                                ?? new TeamSlotConfig { Position = pos };
+                slotVms[i].ApplyFromModel(modelSlot);
             }
 
             _selectedCommunityId = doc.Community ?? "";
@@ -1607,7 +1607,10 @@ public sealed class CopilotViewModel : ValidatableObservableObject
 
     public FormationPresetDocument BuildFormationDocumentFromUi()
     {
-        _formationDoc.Slots = AllSlots.Select(s => s.ToModel()).ToList();
+        var slots = AllSlots.Select(s => s.ToModel()).ToList();
+        slots.Add(new TeamSlotConfig { Position = _supportPosition, IsSupport = true });
+        slots.Sort((a, b) => a.Position.CompareTo(b.Position));
+        _formationDoc.Slots = slots;
         _formationDoc.Community = SelectedCommunityId;
         return _formationDoc;
     }
@@ -1766,35 +1769,6 @@ public sealed class CopilotViewModel : ValidatableObservableObject
 
     private void RefreshDerivedPreviews()
     {
-        var rule = BuildRuleFromUi();
-        var charFilter = rule.Filters.FirstOrDefault(f =>
-            string.Equals(f.Field, "character", StringComparison.OrdinalIgnoreCase) &&
-            !f.IsNot &&
-            !string.IsNullOrWhiteSpace(f.Value));
-
-        var supSlot = AllSlots.FirstOrDefault(s => s.IsSupport);
-        if (supSlot is not null)
-        {
-            if (charFilter is not null)
-            {
-                var entry = _catalog?.FindCharacter(charFilter.Value, charFilter.VariantId, charFilter.Element);
-                var title = entry is not null
-                    ? (charFilter.VariantId > 0 ? entry.DisplayTitle : entry.DisplayNameZh)
-                    : charFilter.Value;
-                supSlot.UpdateSupportPreview(charFilter.Value, charFilter.VariantId, title);
-            }
-            else
-            {
-                supSlot.UpdateSupportPreview("", 0, "");
-            }
-        }
-
-        RawJsonPreview = _activeDomain switch
-        {
-            PresetDomainKind.Support => BuildSupportDocumentFromUi().ToJson(indented: true),
-            PresetDomainKind.Combat => BuildCombatDocumentFromUi().ToJson(indented: true),
-            _ => BuildFormationDocumentFromUi().ToJson(indented: true)
-        };
         OnPropertyChanged(nameof(InfoViewHint));
     }
 
@@ -1852,6 +1826,30 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         LoadFormationDocument(doc, _formationFileName);
     }
 
+    private void ClearSelectedPresetForDomain(PresetDomainKind domain)
+    {
+        switch (domain)
+        {
+            case PresetDomainKind.Support:
+                _selectedSupportPreset = null;
+                OnPropertyChanged(nameof(SelectedSupportPreset));
+                break;
+            case PresetDomainKind.Combat:
+                _selectedCombatPreset = null;
+                OnPropertyChanged(nameof(SelectedCombatPreset));
+                break;
+            default:
+                _selectedFormationPreset = null;
+                OnPropertyChanged(nameof(SelectedFormationPreset));
+                break;
+        }
+        if (_activeDomain == domain)
+        {
+            OnPropertyChanged(nameof(SelectedPreset));
+            DeletePresetCommand.RaiseCanExecuteChanged();
+        }
+    }
+
     private void CreateNewPreset()
     {
         var label = PresetSchemaValidator.GetDomainLabelZh(_activeDomain);
@@ -1864,6 +1862,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         var name = _dialogs.PromptText($"新建{label}", "名称", defaultName);
         if (string.IsNullOrWhiteSpace(name)) return;
         var fileName = TeamPresetDocument.SanitizePresetFileName(name);
+        ClearSelectedPresetForDomain(_activeDomain);
         switch (_activeDomain)
         {
             case PresetDomainKind.Support:
@@ -1928,15 +1927,61 @@ public sealed class CopilotViewModel : ValidatableObservableObject
 
         var targetFile = GetCurrentDomainFileName();
         var domainLabel = PresetSchemaValidator.GetDomainLabelZh(_activeDomain);
-        if (SelectedPreset is { IsUserCustom: false } || string.IsNullOrWhiteSpace(targetFile))
+        string? renameFromFullPath = null;
+        string? renameFromRelPath = null;
+
+        if (SelectedPreset is { IsUserCustom: false })
         {
             var suggested = string.IsNullOrWhiteSpace(PresetName) ? "custom_preset" : PresetName;
             var prompted = _dialogs.PromptText($"保存{domainLabel}", "文件名", suggested);
             if (string.IsNullOrWhiteSpace(prompted)) return;
             targetFile = prompted;
         }
+        else if (SelectedPreset is { IsUserCustom: true } currentPreset)
+        {
+            var domainDir = Path.GetFullPath(Path.Combine(_appRoot, "data", "auto_combat", PresetSchemaValidator.GetDomainSubdirectory(_activeDomain)));
+            var currentFullPath = Path.GetFullPath(currentPreset.FullPath);
+            if (currentFullPath.StartsWith(domainDir, StringComparison.OrdinalIgnoreCase))
+            {
+                var relUnderDomain = Path.GetRelativePath(domainDir, currentFullPath).Replace('\\', '/');
+                targetFile = relUnderDomain;
 
-        PersistActiveDomainPreset(targetFile);
+                if (!string.IsNullOrWhiteSpace(PresetName))
+                {
+                    var desiredFileName = TeamPresetDocument.SanitizePresetFileName(PresetName);
+                    if (!string.Equals(desiredFileName, Path.GetFileName(currentFullPath), StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parentDir = Path.GetDirectoryName(currentFullPath)!;
+                        var candidateFullPath = Path.Combine(parentDir, desiredFileName);
+                        if (!File.Exists(candidateFullPath))
+                        {
+                            var relDir = Path.GetDirectoryName(relUnderDomain)?.Replace('\\', '/') ?? "";
+                            targetFile = string.IsNullOrWhiteSpace(relDir)
+                                ? desiredFileName
+                                : $"{relDir}/{desiredFileName}";
+                            renameFromFullPath = currentFullPath;
+                            renameFromRelPath = currentPreset.RelativePath;
+                        }
+                    }
+                }
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(targetFile))
+        {
+            var suggested = string.IsNullOrWhiteSpace(PresetName) ? "custom_preset" : PresetName;
+            var prompted = _dialogs.PromptText($"保存{domainLabel}", "文件名", suggested);
+            if (string.IsNullOrWhiteSpace(prompted)) return;
+            targetFile = prompted;
+        }
+        else if (!string.IsNullOrWhiteSpace(PresetName))
+        {
+            var desiredFileName = TeamPresetDocument.SanitizePresetFileName(PresetName);
+            var domainDir = Path.Combine(_appRoot, "data", "auto_combat", PresetSchemaValidator.GetDomainSubdirectory(_activeDomain));
+            if (!File.Exists(Path.Combine(domainDir, desiredFileName)))
+                targetFile = desiredFileName;
+        }
+
+        PersistActiveDomainPreset(targetFile, renameFromFullPath, renameFromRelPath);
     }
 
     private void SaveAsNewPreset()
@@ -1949,7 +1994,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         PersistActiveDomainPreset(prompted);
     }
 
-    private void PersistActiveDomainPreset(string rawFileName)
+    private void PersistActiveDomainPreset(string rawFileName, string? renameFromFullPath = null, string? renameFromRelPath = null)
     {
         try
         {
@@ -1967,8 +2012,18 @@ public sealed class CopilotViewModel : ValidatableObservableObject
                     break;
             }
 
-            var savedName = Path.GetFileName(savedPath);
-            var expectedRel = $"{PresetSchemaValidator.GetDomainSubdirectory(_activeDomain)}/{savedName}";
+            if (!string.IsNullOrWhiteSpace(renameFromFullPath) &&
+                !string.Equals(Path.GetFullPath(savedPath), Path.GetFullPath(renameFromFullPath), StringComparison.OrdinalIgnoreCase))
+            {
+                TeamPresetDocument.DeleteUserPreset(_appRoot, renameFromFullPath);
+            }
+
+            var userRoot = Path.GetFullPath(Path.Combine(_appRoot, "data", "auto_combat"));
+            var expectedRel = Path.GetRelativePath(userRoot, Path.GetFullPath(savedPath)).Replace('\\', '/');
+
+            if (!string.IsNullOrWhiteSpace(renameFromRelPath))
+                _onPresetRenamed?.Invoke(_activeDomain, renameFromRelPath, expectedRel);
+
             Refresh();
 
             var match = Presets.FirstOrDefault(p =>
@@ -1978,7 +2033,8 @@ public sealed class CopilotViewModel : ValidatableObservableObject
 
             _onPresetsChanged?.Invoke();
             StatusMessage = "";
-            _dialogs.ShowToast("HAA", $"已保存{PresetSchemaValidator.GetDomainLabelZh(_activeDomain)}：{savedName}", systemNotify: false);
+            var displayLabel = match?.DisplayName ?? Path.GetFileNameWithoutExtension(savedPath);
+            _dialogs.ShowToast("HAA", $"已保存{PresetSchemaValidator.GetDomainLabelZh(_activeDomain)}：{displayLabel}", systemNotify: false);
         }
         catch (Exception ex)
         {
@@ -1990,7 +2046,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     {
         if (SelectedPreset is not { IsUserCustom: true } target) return;
         var label = PresetSchemaValidator.GetDomainLabelZh(_activeDomain);
-        if (!_dialogs.Confirm($"删除{label}", $"确定删除「{target.RelativePath}」？"))
+        if (!_dialogs.Confirm($"删除{label}", $"确定删除「{target.DisplayName}」？"))
             return;
 
         if (TeamPresetDocument.DeleteUserPreset(_appRoot, target.FullPath))
@@ -1998,7 +2054,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             Refresh();
             _onPresetsChanged?.Invoke();
             StatusMessage = "";
-            _dialogs.ShowToast("HAA", $"已删除{label}：{target.RelativePath}", systemNotify: false);
+            _dialogs.ShowToast("HAA", $"已删除{label}：{target.DisplayName}", systemNotify: false);
         }
     }
 
@@ -2079,6 +2135,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
                 {
                     var doc = FormationPresetDocument.FromJsonStrict(validation.NormalizedJson);
                     var suggested = TeamPresetDocument.SanitizePresetFileName(string.IsNullOrWhiteSpace(doc.Name) ? "imported_formation" : doc.Name);
+                    ClearSelectedPresetForDomain(PresetDomainKind.Formation);
                     LoadFormationDocument(doc, suggested);
                     break;
                 }
@@ -2086,6 +2143,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
                 {
                     var doc = SupportStrategyDocument.FromJsonStrict(validation.NormalizedJson);
                     var suggested = TeamPresetDocument.SanitizePresetFileName(string.IsNullOrWhiteSpace(doc.Name) ? "imported_support" : doc.Name);
+                    ClearSelectedPresetForDomain(PresetDomainKind.Support);
                     LoadSupportDocument(doc, suggested);
                     break;
                 }
@@ -2093,6 +2151,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
                 {
                     var doc = CombatStrategyDocument.FromJsonStrict(validation.NormalizedJson);
                     var suggested = TeamPresetDocument.SanitizePresetFileName(string.IsNullOrWhiteSpace(doc.Name) ? "imported_combat" : doc.Name);
+                    ClearSelectedPresetForDomain(PresetDomainKind.Combat);
                     LoadCombatDocument(doc, suggested);
                     break;
                 }
@@ -2106,11 +2165,19 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         return true;
     }
 
+    private string BuildActiveDomainJson() => _activeDomain switch
+    {
+        PresetDomainKind.Support => BuildSupportDocumentFromUi().ToJson(indented: true),
+        PresetDomainKind.Combat => BuildCombatDocumentFromUi().ToJson(indented: true),
+        _ => BuildFormationDocumentFromUi().ToJson(indented: true)
+    };
+
     private void CopyDiagnostics()
     {
+        var json = BuildActiveDomainJson();
         var text = SelectedPreset is not null
-            ? $"预设：{SelectedPreset.RelativePath}\n来源：{(SelectedPreset.IsUserCustom ? "用户自定义" : "内置")}\n路径：{SelectedPreset.FullPath}\n\n{RawJsonPreview}"
-            : $"预设：{GetCurrentDomainFileName()}（未保存）\n\n{RawJsonPreview}";
+            ? $"预设：{SelectedPreset.RelativePath}\n来源：{(SelectedPreset.IsUserCustom ? "用户自定义" : "内置")}\n路径：{SelectedPreset.FullPath}\n\n{json}"
+            : $"预设：{GetCurrentDomainFileName()}（未保存）\n\n{json}";
         _dialogs.CopyToClipboard(text);
         _dialogs.ShowToast("HAA", "已复制 JSON 到剪贴板", systemNotify: false);
     }

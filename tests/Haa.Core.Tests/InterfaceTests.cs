@@ -872,5 +872,47 @@ public static class InterfaceTests
                 try { Directory.Delete(root, true); } catch { }
             }
         });
+
+        runner.Add("Interface.DungeonAutoRanpoilSwitch_CompilesContractAndMigratesLegacyInput", () =>
+        {
+            var loader = new InterfaceLoader();
+            var doc = loader.Load(assetsDir, "zh_cn");
+
+            var optOff = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_dungeon"] = new OptionValue { Value = "东京地城" },
+                ["play_times"] = new OptionValue { Inputs = new Dictionary<string, string> { ["挑战次数"] = "15" } },
+                ["use_DP_potion"] = new OptionValue { Value = "No" },
+            };
+            var resOff = OptionCompiler.CompileTaskOverride(doc, "地城作战", optOff);
+            Assert.Equal(0, resOff.ValidationErrors.Count, string.Join("; ", resOff.ValidationErrors));
+            Assert.Equal(15, resOff.PipelineOverride["Global.AutoCombat.Count"]?["action"]?["param"]?["custom_action_param"]?.GetValue<int>());
+            Assert.False(resOff.PipelineOverride["Global.AutoCombat.PreDrink"]?["action"]?["param"]?["custom_action_param"]?["auto_use_ranpoil"]?.GetValue<bool>() ?? true);
+            Assert.True(resOff.PipelineOverride["Global.AutoCombat.PreDrink"]?["action"]?["param"]?["custom_action_param"]?["fail_on_ranpoil_empty"]?.GetValue<bool>() ?? false);
+            Assert.False(resOff.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["auto_use_ranpoil"]?.GetValue<bool>() ?? true);
+            Assert.True(resOff.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["fail_on_ranpoil_empty"]?.GetValue<bool>() ?? false);
+
+            var optOn = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_dungeon"] = new OptionValue { Value = "东京地城" },
+                ["play_times"] = new OptionValue { Inputs = new Dictionary<string, string> { ["挑战次数"] = "3" } },
+                ["use_DP_potion"] = new OptionValue { Value = "Yes" },
+            };
+            var resOn = OptionCompiler.CompileTaskOverride(doc, "地城作战", optOn);
+            Assert.Equal(0, resOn.ValidationErrors.Count, string.Join("; ", resOn.ValidationErrors));
+            Assert.True(resOn.PipelineOverride["Global.AutoCombat.PreDrink"]?["action"]?["param"]?["custom_action_param"]?["auto_use_ranpoil"]?.GetValue<bool>() ?? false);
+            Assert.True(resOn.PipelineOverride["Global.AutoCombat.PreDrink"]?["action"]?["param"]?["custom_action_param"]?["fail_on_ranpoil_empty"]?.GetValue<bool>() ?? false);
+            Assert.True(resOn.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["auto_use_ranpoil"]?.GetValue<bool>() ?? false);
+            Assert.True(resOn.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["fail_on_ranpoil_empty"]?.GetValue<bool>() ?? false);
+
+            var legacyRanpoilPositive = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_dungeon"] = new OptionValue { Value = "东京地城" },
+                ["use_DP_potion"] = new OptionValue { Inputs = new Dictionary<string, string> { ["use_ranpoil"] = "2" } },
+            };
+            var legacyRes = OptionCompiler.CompileTaskOverride(doc, "地城作战", legacyRanpoilPositive);
+            Assert.Equal(0, legacyRes.ValidationErrors.Count, string.Join("; ", legacyRes.ValidationErrors));
+            Assert.True(legacyRes.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["auto_use_ranpoil"]?.GetValue<bool>() ?? false);
+        });
     }
 }

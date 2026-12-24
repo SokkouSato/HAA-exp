@@ -1,8 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Threading;
-using Haa.Wpf.Infrastructure;
 
 namespace Haa.Wpf.Views;
 
@@ -11,19 +9,6 @@ public partial class CopilotView : UserControl
     public CopilotView()
     {
         InitializeComponent();
-    }
-
-    private void OnSectionExpanded(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Expander exp || CopilotScrollViewer is null)
-            return;
-
-        // Wait one layout pass after expansion, then smoothly scroll the section neatly into view.
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (exp.IsExpanded && exp.IsLoaded)
-                TransitionHelper.SmoothBringIntoView(CopilotScrollViewer, exp);
-        });
     }
 
     private void OnCodeBoxPreviewMouseWheel(object sender, MouseWheelEventArgs e)

@@ -256,6 +256,71 @@ class QuestSelect(CustomAction):
         )
 
     @staticmethod
+    def _valid_box(box) -> list[int] | None:
+        if not isinstance(box, (list, tuple)) and not hasattr(box, "__getitem__"):
+            return None
+        try:
+            coords = [int(box[i]) for i in range(4)]
+        except (TypeError, IndexError, ValueError):
+            return None
+        if coords[2] <= 0 or coords[3] <= 0:
+            return None
+        return coords
+
+    @classmethod
+    def _row_text_for_result(cls, res, all_results) -> str:
+        """合并同一水平行的相邻 OCR 片段（如标题与右侧拆分的 '(3)' 难度后缀）。"""
+        base_text = (getattr(res, "text", "") or "").strip()
+        rbox = cls._valid_box(getattr(res, "box", None))
+        if rbox is None or not all_results:
+            return base_text
+
+        rx, ry, _rw, rh = rbox
+        ry_center = ry + rh / 2.0
+        fragments: list[tuple[int, str]] = []
+        for other in all_results:
+            otext = (getattr(other, "text", "") or "").strip()
+            if not otext:
+                continue
+            obox = cls._valid_box(getattr(other, "box", None))
+            if obox is None:
+                continue
+            ox, oy, _ow, oh = obox
+            oy_center = oy + oh / 2.0
+            # 排除左侧目录角标数字（如文件夹图标上的 '3'），仅合并同行及右侧碎片
+            if abs(oy_center - ry_center) <= 22.0 and ox >= rx - 15:
+                fragments.append((ox, otext))
+
+        if not fragments:
+            return base_text
+        fragments.sort(key=lambda item: item[0])
+        merged = "".join(text for _, text in fragments).strip()
+        return merged or base_text
+
+    @classmethod
+    def _find_matching_result(cls, ocr_res, difficulty_candidates):
+        """优先直接匹配单框文本，未命中时再结合同行 all_results 碎片匹配难度。"""
+        filtered = getattr(ocr_res, "filtered_results", None) or []
+        if not filtered:
+            return None
+        all_results = getattr(ocr_res, "all_results", None) or filtered
+
+        for res in filtered:
+            res_text = (getattr(res, "text", "") or "").strip()
+            if cls._matches_difficulty(res_text, difficulty_candidates):
+                return res, res_text
+
+        for res in filtered:
+            res_text = (getattr(res, "text", "") or "").strip()
+            row_text = cls._row_text_for_result(res, all_results)
+            if row_text != res_text and cls._matches_difficulty(
+                row_text, difficulty_candidates
+            ):
+                return res, row_text
+
+        return None
+
+    @staticmethod
     def _matches_difficulty(res_text: str, difficulty_candidates) -> bool:
         normalized_text = normalize_brackets(res_text)
         candidates = (
@@ -282,14 +347,12 @@ class QuestSelect(CustomAction):
             if getattr(getattr(context, "tasker", None), "stopping", False) is True:
                 return None
             probe = self._recognize_quests(context, folder_name)
-            results = getattr(probe, "filtered_results", None) or []
             if tile_mode:
                 if getattr(probe, "best_result", None):
                     return probe
             else:
-                for res in results:
-                    if self._matches_difficulty(res.text, difficulty_candidates):
-                        return probe
+                if self._find_matching_result(probe, difficulty_candidates) is not None:
+                    return probe
 
             snapshot = self._snapshot_texts(probe)
             if idx > 0 and snapshot and snapshot == prev_snapshot:
@@ -315,6 +378,25 @@ class QuestSelect(CustomAction):
             return self._run_impl(context, argv)
         finally:
             timeout_mgr.stop_monitoring(argv.node_name)
+
+    def _select_matched_quest(
+        self,
+        context: Context,
+        folder_name,
+        res,
+        matched_text: str,
+        ocr_res,
+    ) -> bool:
+        self._record_quest_context(
+            context,
+            folder_name,
+            matched_text,
+            selected_box=getattr(res, "box", None),
+            ocr_res=ocr_res,
+        )
+        self._click_box(context, res.box)
+        logger.success(f"选定关卡：{matched_text}")
+        return True
 
     def _run_impl(self, context: Context, argv: CustomAction.RunArg) -> bool:
         param = json.loads(argv.custom_action_param)
@@ -353,30 +435,19 @@ class QuestSelect(CustomAction):
         )
         if early_hit is not None:
             if tile_mode and getattr(early_hit, "best_result", None):
-                self._record_quest_context(
+                return self._select_matched_quest(
                     context,
                     folder_name,
+                    early_hit.best_result,
                     getattr(early_hit.best_result, "text", ""),
-                    selected_box=getattr(early_hit.best_result, "box", None),
-                    ocr_res=early_hit,
+                    early_hit,
                 )
-                self._click_box(context, early_hit.best_result.box)
-                logger.success(
-                    f"选定关卡：{getattr(early_hit.best_result, 'text', '')}"
+            matched_early = self._find_matching_result(early_hit, difficulty_candidates)
+            if matched_early is not None:
+                res, matched_text = matched_early
+                return self._select_matched_quest(
+                    context, folder_name, res, matched_text, early_hit
                 )
-                return True
-            for res in getattr(early_hit, "filtered_results", None) or []:
-                if self._matches_difficulty(res.text, difficulty_candidates):
-                    self._record_quest_context(
-                        context,
-                        folder_name,
-                        getattr(res, "text", ""),
-                        selected_box=getattr(res, "box", None),
-                        ocr_res=early_hit,
-                    )
-                    self._click_box(context, res.box)
-                    logger.success(f"选定关卡：{getattr(res, 'text', '')}")
-                    return True
 
         i = 0
         prev_empty_snapshot = None
@@ -395,23 +466,22 @@ class QuestSelect(CustomAction):
                 logger.info("未识别到任何任务")
 
             if results:
-                for res in results:
+                matched = self._find_matching_result(get_quest, difficulty_candidates)
+                if matched is not None:
+                    res, matched_text = matched
                     logger.info(
-                        f"检查难度匹配: OCR结果='{res.text}' vs 难度候选={difficulty_candidates}"
+                        f"检查难度匹配: OCR结果='{matched_text}' vs 难度候选={difficulty_candidates} -> 匹配"
                     )
-                    if self._matches_difficulty(res.text, difficulty_candidates):
-                        logger.info("匹配")
-                        self._record_quest_context(
-                            context,
-                            folder_name,
-                            getattr(res, "text", ""),
-                            selected_box=getattr(res, "box", None),
-                            ocr_res=get_quest,
-                        )
-                        self._click_box(context, res.box)
-                        logger.success(f"选定关卡：{getattr(res, 'text', '')}")
-                        return True
-                    logger.info("不匹配")
+                    return self._select_matched_quest(
+                        context, folder_name, res, matched_text, get_quest
+                    )
+
+                all_cur = getattr(get_quest, "all_results", None) or results
+                for res in results:
+                    row_text = self._row_text_for_result(res, all_cur)
+                    logger.info(
+                        f"检查难度匹配: OCR结果='{row_text}' vs 难度候选={difficulty_candidates} -> 不匹配"
+                    )
 
                 logger.info("当前屏幕的所有结果都不匹配")
 
@@ -434,25 +504,21 @@ class QuestSelect(CustomAction):
                             getattr(probed_quest, "filtered_results", None) or []
                         )
                         if probed_results:
-                            for res in probed_results:
-                                if self._matches_difficulty(
-                                    res.text, difficulty_candidates
-                                ):
-                                    logger.info(
-                                        f"上滑探测发现目标难度，直接选择: {res}"
-                                    )
-                                    self._record_quest_context(
-                                        context,
-                                        folder_name,
-                                        getattr(res, "text", ""),
-                                        selected_box=getattr(res, "box", None),
-                                        ocr_res=probed_quest,
-                                    )
-                                    self._click_box(context, res.box)
-                                    logger.success(
-                                        f"选定关卡：{getattr(res, 'text', '')}"
-                                    )
-                                    return True
+                            probed_match = self._find_matching_result(
+                                probed_quest, difficulty_candidates
+                            )
+                            if probed_match is not None:
+                                res, matched_text = probed_match
+                                logger.info(
+                                    f"上滑探测发现目标难度，直接选择: {matched_text}"
+                                )
+                                return self._select_matched_quest(
+                                    context,
+                                    folder_name,
+                                    res,
+                                    matched_text,
+                                    probed_quest,
+                                )
 
                             if not (
                                 len(probed_results) == 1
@@ -499,6 +565,15 @@ class QuestSelect(CustomAction):
                         context, [933, 603, 24, 18], [927, 460, 30, 24], end_hold=None
                     )
                     get_quest = self._recognize_quests(context, folder_name)
+                    swipe_match = self._find_matching_result(
+                        get_quest, difficulty_candidates
+                    )
+                    if swipe_match is not None:
+                        res, matched_text = swipe_match
+                        logger.info(f"滑动后发现目标难度，直接选择: {matched_text}")
+                        return self._select_matched_quest(
+                            context, folder_name, res, matched_text, get_quest
+                        )
                     up_results = getattr(get_quest, "filtered_results", None) or []
                     if self.last_len > len(up_results):
                         logger.info("结果数减少，说明目标已经过了，向下返回...")
