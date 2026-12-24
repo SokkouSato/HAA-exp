@@ -102,7 +102,6 @@
                 "choose_stage_dungeon",
                 "play_times",
                 "use_DP_potion",
-                "select_support_fast",
                 "json_load"
             ]
         },
@@ -115,9 +114,7 @@
             "option": [
                 "select_team",
                 "choose_stage_AP",
-                "play_times",
-                "use_AP_potion",
-                "select_support_fast",
+                "challenge_goal",
                 "json_load"
             ]
         },
@@ -408,8 +405,7 @@
             "label": "$play_times",
             "description": "$play_times_description",
             "binding": [
-                "choose_stage_dungeon",
-                "choose_stage_AP"
+                "choose_stage_dungeon"
             ],
             "inputs": [
                 {
@@ -431,19 +427,52 @@
                 }
             }
         },
-        "use_AP_potion": {
-            "type": "input",
-            "label": "$use_AP_potion",
-            "description": "$use_AP_potion_description",
+        "challenge_goal": {
+            "type": "select",
+            "label": "$challenge_goal",
+            "description": "$challenge_goal_description",
+            "default_case": "consume_ap",
             "binding": [
                 "choose_stage_AP"
             ],
+            "cases": [
+                {
+                    "name": "consume_ap",
+                    "label": "$challenge_goal_consume_ap",
+                    "description": "$challenge_goal_consume_ap_description",
+                    "option": [
+                        "challenge_goal_ap_value"
+                    ],
+                    "pipeline_override": {
+                        "Global.AutoCombat.Count": {
+                            "action": {
+                                "param": {
+                                    "custom_action_param": 999
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "challenge_count",
+                    "label": "$challenge_goal_challenge_count",
+                    "description": "$challenge_goal_challenge_count_description",
+                    "option": [
+                        "challenge_goal_count_value"
+                    ]
+                }
+            ]
+        },
+        "challenge_goal_ap_value": {
+            "type": "input",
+            "label": "$challenge_goal_ap_value",
+            "description": "$challenge_goal_ap_value_description",
             "inputs": [
                 {
-                    "name": "目标补充体力",
-                    "label": "$target_ap_restore",
-                    "description": "$target_ap_restore_description",
-                    "default": "0",
+                    "name": "challenge_goal_value",
+                    "label": "$challenge_goal_ap_value",
+                    "description": "$challenge_goal_ap_value_description",
+                    "default": "100",
                     "pipeline_type": "int",
                     "verify": "^(0|[1-9]\\d*)$"
                 }
@@ -453,7 +482,9 @@
                     "action": {
                         "param": {
                             "custom_action_param": {
-                                "target_ap": "{目标补充体力}"
+                                "challenge_goal_mode": "consume_ap",
+                                "challenge_goal_value": "{challenge_goal_value}",
+                                "target_ap": "{challenge_goal_value}"
                             }
                         }
                     }
@@ -462,7 +493,53 @@
                     "action": {
                         "param": {
                             "custom_action_param": {
-                                "target_ap": "{目标补充体力}"
+                                "challenge_goal_mode": "consume_ap",
+                                "challenge_goal_value": "{challenge_goal_value}",
+                                "target_ap": "{challenge_goal_value}"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "challenge_goal_count_value": {
+            "type": "input",
+            "label": "$challenge_goal_count_value",
+            "description": "$challenge_goal_count_value_description",
+            "inputs": [
+                {
+                    "name": "challenge_goal_value",
+                    "label": "$challenge_goal_count_value",
+                    "description": "$challenge_goal_count_value_description",
+                    "default": "5",
+                    "pipeline_type": "int",
+                    "verify": "^[1-9]\\d*$"
+                }
+            ],
+            "pipeline_override": {
+                "Global.AutoCombat.Count": {
+                    "action": {
+                        "param": {
+                            "custom_action_param": "{challenge_goal_value}"
+                        }
+                    }
+                },
+                "Global.AutoCombat.PreDrink": {
+                    "action": {
+                        "param": {
+                            "custom_action_param": {
+                                "challenge_goal_mode": "challenge_count",
+                                "challenge_goal_value": "{challenge_goal_value}"
+                            }
+                        }
+                    }
+                },
+                "Global.AutoCombat.Drink1": {
+                    "action": {
+                        "param": {
+                            "custom_action_param": {
+                                "challenge_goal_mode": "challenge_count",
+                                "challenge_goal_value": "{challenge_goal_value}"
                             }
                         }
                     }
@@ -1095,42 +1172,6 @@
                     "option": [
                         "select_json"
                     ]
-                }
-            ]
-        },
-        "select_support_fast": {
-            "type": "switch",
-            "label": "$select_support_fast",
-            "description": "$select_support_fast_description",
-            "default_case": "No",
-            "cases": [
-                {
-                    "name": "Yes",
-                    "pipeline_override": {
-                        "Global.AutoCombat.SelectSupportInfo": {
-                            "action": {
-                                "param": {
-                                    "custom_action_param": {
-                                        "select_support_fast": true
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "No",
-                    "pipeline_override": {
-                        "Global.AutoCombat.SelectSupportInfo": {
-                            "action": {
-                                "param": {
-                                    "custom_action_param": {
-                                        "select_support_fast": false
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             ]
         },

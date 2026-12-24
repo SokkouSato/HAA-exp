@@ -198,7 +198,7 @@
                 <TabItem Header="一键长草" Style="{StaticResource HaaUnderlineTabItemStyle}">
                     <views:TaskQueueView DataContext="{Binding TaskQueue}" />
                 </TabItem>
-                <TabItem x:Name="CopilotTab" Header="战斗配队" Style="{StaticResource HaaUnderlineTabItemStyle}" />
+                <TabItem x:Name="CopilotTab" Header="编队与策略" Style="{StaticResource HaaUnderlineTabItemStyle}" />
                 <TabItem x:Name="ToolboxTab" Header="小工具" Style="{StaticResource HaaUnderlineTabItemStyle}" />
                 <TabItem x:Name="SettingsTab" Header="设置" Style="{StaticResource HaaUnderlineTabItemStyle}" />
             </TabControl>

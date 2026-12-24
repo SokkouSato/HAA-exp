@@ -44,15 +44,23 @@ class CompatibilizeInterfaceTests(unittest.TestCase):
                 {
                     "name": "地城作战",
                     "entry": "Dungeon.Entry",
-                    "option": ["choose_stage_dungeon", "json_load"],
+                    "option": [
+                        "choose_stage_dungeon",
+                        "select_support_fast",
+                        "json_load",
+                    ],
                 },
                 {
                     "name": "体力作战",
                     "entry": "Combat.Entry",
-                    "option": ["choose_stage_AP"],
+                    "option": ["choose_stage_AP", "select_support_fast"],
                 },
             ],
             "option": {
+                "select_support_fast": {
+                    "type": "switch",
+                    "default_case": "No",
+                },
                 "choose_stage_AP": {
                     "type": "select",
                     "cases": [
@@ -137,12 +145,10 @@ class CompatibilizeInterfaceTests(unittest.TestCase):
         dungeon_task, combat_task = result["task"]
         self.assertEqual(
             dungeon_task["option"],
-            ["choose_stage_dungeon", "select_support_fast", "json_load"],
+            ["choose_stage_dungeon", "json_load"],
         )
-        self.assertEqual(
-            combat_task["option"], ["choose_stage_AP", "select_support_fast"]
-        )
-        self.assertIn("select_support_fast", result["option"])
+        self.assertEqual(combat_task["option"], ["choose_stage_AP"])
+        self.assertNotIn("select_support_fast", result["option"])
 
         custom_case = result["option"]["choose_stage_AP"]["cases"][0]
         self.assertEqual(
@@ -173,26 +179,18 @@ class CompatibilizeInterfaceTests(unittest.TestCase):
 
 
 class CompatibilizeLocaleTests(unittest.TestCase):
-    def test_rewrites_progress_path_and_preserves_v2_select_support_fast_per_lang(self):
-        for lang, expected in sync_tool.LOCALE_SELECT_SUPPORT_FAST.items():
+    def test_rewrites_progress_path_and_preserves_unrelated_keys_per_lang(self):
+        for lang, _rel_path in sync_tool.LOCALE_FILE_MAP:
             with self.subTest(lang=lang):
                 upstream = {
                     "current_progress_show_path": "./config/config.json",
-                    "select_support_fast": "upstream old label",
-                    "select_support_fast_description": "upstream old description",
                     "unrelated_key": "keep me",
                 }
                 result = sync_tool.compatibilize_locale_doc(upstream, lang)
                 self.assertEqual(
                     result["current_progress_show_path"], "./data/state.json"
                 )
-                self.assertEqual(
-                    result["select_support_fast"], expected["select_support_fast"]
-                )
-                self.assertEqual(
-                    result["select_support_fast_description"],
-                    expected["select_support_fast_description"],
-                )
+                self.assertNotIn("select_support_fast", result)
                 self.assertEqual(result["unrelated_key"], "keep me")
 
     def test_locale_compatibilizer_is_idempotent_on_all_current_haa_locales(self):
@@ -474,6 +472,10 @@ class CliAndCheckCurrentTests(unittest.TestCase):
                     REPO_ROOT / "assets" / "interface.json"
                 )
                 live_iface["name"] = "MAH"
+                live_iface["option"]["select_support_fast"] = {"type": "switch"}
+                for t in live_iface.get("task", []):
+                    if t.get("entry") in ("Combat.Entry", "Dungeon.Entry"):
+                        t.setdefault("option", []).append("select_support_fast")
                 live_iface["option"]["show_progress"]["shows"][0]["json_path"] = (
                     "MAH.weekly_missions"
                 )
@@ -484,7 +486,6 @@ class CliAndCheckCurrentTests(unittest.TestCase):
                 for _lang, rel_path in sync_tool.LOCALE_FILE_MAP:
                     loc = sync_tool.load_json_doc(REPO_ROOT / "assets" / rel_path)
                     loc["current_progress_show_path"] = "./config/config.json"
-                    loc["select_support_fast"] = "OLD"
                     zf.writestr(
                         f"MAH-main/assets/{rel_path.as_posix()}",
                         json.dumps(loc, ensure_ascii=False),
@@ -542,6 +543,7 @@ class CliAndCheckCurrentTests(unittest.TestCase):
             synced_iface = sync_tool.load_json_doc(haa_assets / "interface.json")
             self.assertEqual(synced_iface["version"], "v2.5.0")
             self.assertEqual(synced_iface["name"], "HAA")
+            self.assertNotIn("select_support_fast", synced_iface["option"])
             self.assertTrue(
                 (
                     haa_assets / "resource" / "base" / "image" / "ar" / "new_ar.png"

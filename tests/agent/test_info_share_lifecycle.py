@@ -60,6 +60,15 @@ class _FakeNativeTasker:
         self.stopping = False
 
 
+class _FakeIntHandleTasker:
+    """Stand-in mirroring MaaFramework's real Python Tasker._handle (int pointer)."""
+
+    def __init__(self, address: int, *, own: bool = False) -> None:
+        self._handle = int(address)
+        self._own = own
+        self.stopping = False
+
+
 class InfoShareLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.mod = load_agent_module("agent/utils/info_share.py")
@@ -327,6 +336,57 @@ class InfoShareLifecycleTests(unittest.TestCase):
 
         owned = _FakeNativeTasker(0x87654321, own=True)
         shared.session_for(owned).counter = 8
+        weakref.finalize(owned, _mark_owned)
+        self.assertEqual(shared.active_session_count(), 1)
+        del owned
+        gc.collect()
+        gc.collect()
+        self.assertTrue(owned_finalized)
+        self.assertEqual(shared.active_session_count(), 0)
+
+    def test_int_native_handle_taskers_persist_drink_progress_across_wrappers_and_clean_up(
+        self,
+    ) -> None:
+        shared = self.mod.InfoShare()
+        sink = self.mod.InfoShareTaskerSink(shared=shared)
+        noti = self.mod.NotificationType
+        addr = 0x1AA22BB33CC
+
+        # Action 1 (e.g. Drink1 #1) writes RestoredAP & combat_set then ephemeral wrapper is GC'd.
+        t1 = _FakeIntHandleTasker(addr, own=False)
+        s1 = shared.session_for(_WeakContext(t1))
+        s1.drink_times["Half"] = 1
+        s1.drink_times["RestoredAP"] = 36
+        s1.combat_set = True
+        s1.stage_ap_cost = 45
+        del t1, s1
+        gc.collect()
+
+        # Action 2 (e.g. Drink1 #2) with brand-new wrapper observes the SAME persistent state.
+        t2 = _FakeIntHandleTasker(addr, own=False)
+        s2 = shared.session_for(_WeakContext(t2))
+        self.assertEqual(s2.drink_times["Half"], 1)
+        self.assertEqual(s2.drink_times["RestoredAP"], 36)
+        self.assertTrue(s2.combat_set)
+        self.assertEqual(s2.stage_ap_cost, 45)
+        self.assertEqual(shared.active_session_count(), 1)
+        del t2, s2
+
+        # TaskerEventSink Succeeded cleans up immediately via matching int handle.
+        t3 = _FakeIntHandleTasker(addr, own=False)
+        sink.on_tasker_task(t3, noti.Succeeded, detail=None)
+        self.assertFalse(shared.has_session(t3))
+        self.assertEqual(shared.active_session_count(), 0)
+
+        # Owned int-handle Tasker (_own=True) also auto-cleans on GC.
+        owned_finalized = False
+
+        def _mark_owned() -> None:
+            nonlocal owned_finalized
+            owned_finalized = True
+
+        owned = _FakeIntHandleTasker(0x2BB33CC44DD, own=True)
+        shared.session_for(owned).drink_times["RestoredAP"] = 72
         weakref.finalize(owned, _mark_owned)
         self.assertEqual(shared.active_session_count(), 1)
         del owned

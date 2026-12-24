@@ -65,9 +65,11 @@ public static class ConfigTests
                 {
                     Assert.False(store.Current.Ui.DisableToastAutoDismiss);
                     Assert.Equal(3.0, store.Current.Ui.InfoToastDurationSeconds);
+                    Assert.False(store.Current.Ui.CloseToTray);
 
                     store.Current.Ui.DisableToastAutoDismiss = true;
                     store.Current.Ui.InfoToastDurationSeconds = 24.0;
+                    store.Current.Ui.CloseToTray = true;
                     store.SaveImmediate();
                 }
 
@@ -75,6 +77,7 @@ public static class ConfigTests
                 {
                     Assert.True(reloaded.Current.Ui.DisableToastAutoDismiss);
                     Assert.Equal(24.0, reloaded.Current.Ui.InfoToastDurationSeconds);
+                    Assert.True(reloaded.Current.Ui.CloseToTray);
                 }
             }
             finally
@@ -542,14 +545,16 @@ public static class ConfigTests
                 Assert.Equal("Combat.Entry", tasksA[0].Entry);
                 Assert.Equal("启动游戏", tasksA[0].DisplayName);
                 Assert.True(tasksA[0].Enabled);
-                Assert.Equal("3", tasksA[0].Options["play_times"].Inputs!["挑战次数"]);
+                Assert.Equal("challenge_count", tasksA[0].Options["challenge_goal"].Value);
+                Assert.Equal("3", tasksA[0].Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
 
                 // Second duplicate Combat.Entry copy preserved with distinct InstanceId & distinct options
                 Assert.Equal("Combat.Entry", tasksA[1].TaskTypeId);
                 Assert.Equal("Combat.Entry", tasksA[1].Entry);
                 Assert.Equal("活动刷体力", tasksA[1].DisplayName);
                 Assert.False(tasksA[1].Enabled);
-                Assert.Equal("7", tasksA[1].Options["play_times"].Inputs!["挑战次数"]);
+                Assert.Equal("challenge_count", tasksA[1].Options["challenge_goal"].Value);
+                Assert.Equal("7", tasksA[1].Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
                 Assert.False(string.Equals(tasksA[0].InstanceId, tasksA[1].InstanceId, StringComparison.Ordinal), "Sibling copies must have distinct InstanceId.");
 
                 // Fallback Name match when legacy Entry is empty
@@ -680,13 +685,15 @@ public static class ConfigTests
                     Assert.Equal("活动体力", rCopy2.DisplayName);
                     Assert.False(rCopy2.Enabled);
                     Assert.Equal("活动关卡", rCopy2.Options["choose_stage_AP"].Value);
-                    Assert.Equal("9", rCopy2.Options["play_times"].Inputs!["挑战次数"]);
+                    Assert.Equal("challenge_count", rCopy2.Options["challenge_goal"].Value);
+                    Assert.Equal("9", rCopy2.Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
 
                     Assert.Equal("Combat.Entry", rCopy1.TaskTypeId);
                     Assert.Equal("主线体力", rCopy1.DisplayName);
                     Assert.True(rCopy1.Enabled);
                     Assert.Equal("进入当前作战", rCopy1.Options["choose_stage_AP"].Value);
-                    Assert.Equal("4", rCopy1.Options["play_times"].Inputs!["挑战次数"]);
+                    Assert.Equal("challenge_count", rCopy1.Options["challenge_goal"].Value);
+                    Assert.Equal("4", rCopy1.Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
                 }
             }
             finally
@@ -968,7 +975,8 @@ public static class ConfigTests
             Assert.False(migratedCombat.Enabled);
             Assert.False(migratedCombat.IsTemplateMissing);
             Assert.Equal("活动关卡", migratedCombat.Options["choose_stage_AP"].Value);
-            Assert.Equal("5", migratedCombat.Options["play_times"].Inputs!["挑战次数"]);
+            Assert.Equal("challenge_count", migratedCombat.Options["challenge_goal"].Value);
+            Assert.Equal("5", migratedCombat.Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
             Assert.Equal(1, profile.Tasks.Count(t => string.Equals(t.TaskTypeId, "Combat.Entry", StringComparison.Ordinal)));
 
             // Unmapped entry stays preserved in place at index 2 with IsTemplateMissing == true (NOT re-bound to Dungeon.Entry)
@@ -1334,7 +1342,10 @@ public static class ConfigTests
                 var combat = loadedProfile.Tasks.First(t => t.InstanceId == combatInstanceId);
                 Assert.Equal(combatInstanceId, combat.InstanceId);
                 Assert.Equal("金币n3", combat.Options["choose_stage_AP"].Value);
-                Assert.Equal("sub_a/unique_team.json", combat.Options[OptionCompiler.CombatPresetOptionKey].Value);
+                Assert.Equal("true", combat.Options[OptionCompiler.CombatFormationEnabledOptionKey].Value);
+                Assert.Equal("sub_a/unique_team.json", combat.Options[OptionCompiler.CombatFormationPresetOptionKey].Value);
+                Assert.Equal("sub_a/unique_team.json", combat.Options[OptionCompiler.CombatSupportPresetOptionKey].Value);
+                Assert.False(combat.Options.ContainsKey(OptionCompiler.CombatPresetOptionKey));
                 Assert.False(combat.Options.ContainsKey(OptionCompiler.CombatScriptOptionKey),
                     "Inactive select_combat_list under unified json_load must not migrate.");
                 foreach (var hiddenKey in doc.GetTaskCapabilities("Combat.Entry").EffectiveReplacedHiddenOptions)
@@ -1343,14 +1354,15 @@ public static class ConfigTests
                 var dungeon = loadedProfile.Tasks.First(t => t.InstanceId == dungeonInstanceId);
                 Assert.Equal(dungeonInstanceId, dungeon.InstanceId);
                 Assert.Equal("东京地城", dungeon.Options["choose_stage_dungeon"].Value);
-                Assert.False(dungeon.Options.ContainsKey(OptionCompiler.CombatPresetOptionKey),
+                Assert.False(dungeon.Options.ContainsKey(OptionCompiler.CombatFormationPresetOptionKey),
                     "Inactive select_json under custom json_load must not migrate.");
                 Assert.Equal("sub_b/solo_script.json", dungeon.Options[OptionCompiler.CombatScriptOptionKey].Value);
                 foreach (var hiddenKey in doc.GetTaskCapabilities("Dungeon.Entry").EffectiveReplacedHiddenOptions)
                     Assert.False(dungeon.Options.ContainsKey(hiddenKey), $"Hidden key '{hiddenKey}' must be stripped.");
 
                 var dupCombat = loadedProfile.Tasks.First(t => t.InstanceId == dupCombatInstanceId);
-                Assert.Equal("dup.json", dupCombat.Options[OptionCompiler.CombatPresetOptionKey].Value);
+                Assert.Equal("dup.json", dupCombat.Options[OptionCompiler.CombatFormationPresetOptionKey].Value);
+                Assert.Equal("dup.json", dupCombat.Options[OptionCompiler.CombatSupportPresetOptionKey].Value);
 
                 // Re-running normalization is strictly idempotent.
                 var snapshotBefore = JsonSerializer.Serialize(loadedProfile, ConfigStore.SerializerOptions);

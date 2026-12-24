@@ -16,7 +16,8 @@ public static class BuiltInToolDescriptors
             Description: "实时预览设备画面、调节监测帧率并保存截图。",
             Keywords: ["监测", "截图", "实时", "画面", "fps", "monitor", "screenshot", "adb"],
             Capabilities: ToolCapabilities.DeviceRead | ToolCapabilities.DeviceSession | ToolCapabilities.Dialogs,
-            Factory: ctx => new LiveMonitorToolViewModel(ctx)),
+            Factory: ctx => new LiveMonitorToolViewModel(ctx),
+            OpensInWindow: true),
         new ToolDescriptor(
             Id: DebugCleanupToolViewModel.BuiltInToolId,
             Title: "调试清理",

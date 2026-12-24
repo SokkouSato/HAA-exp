@@ -17,6 +17,7 @@ public partial class MainWindow : HandyControl.Controls.Window
     private readonly ToastTimingController _toastTiming;
     private TrayIconService? _trayService;
     private bool _hiddenToTray;
+    private bool _explicitExitRequested;
     private int _previousTabIndex;
 
     public MainWindow()
@@ -64,7 +65,11 @@ public partial class MainWindow : HandyControl.Controls.Window
             onRestore: OnBringToFrontRequested,
             isRunningProvider: () => _vm.TaskQueue.IsRunning,
             onToggleRun: () => _ = _vm.TaskQueue.LinkStartOrStopAsync(),
-            onExit: () => Application.Current?.Shutdown());
+            onExit: () =>
+            {
+                MarkExplicitExit();
+                Application.Current?.Shutdown();
+            });
         _trayService.Attach();
 
         if (WindowState == WindowState.Minimized && _vm.MinimizeToTray)
@@ -91,20 +96,66 @@ public partial class MainWindow : HandyControl.Controls.Window
         }
     }
 
+    public void MarkExplicitExit() => _explicitExitRequested = true;
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (_vm is not null &&
+            TryHandleClosingToTray(
+                closeToTray: _vm.CloseToTray,
+                explicitExitRequested: _explicitExitRequested,
+                smokeUiMode: _vm.LaunchOptions.SmokeUi,
+                tryHideToTray: TryHideToTrayCore,
+                out var cancelClose) &&
+            cancelClose)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
     private void HideToTray()
+        => _ = TryHideToTrayCore();
+
+    private bool TryHideToTrayCore()
     {
         if (_vm is null || _trayService is null)
         {
             _hiddenToTray = false;
             ShowInTaskbar = true;
-            return;
+            return false;
         }
 
-        TryHideToTray(
+        return TryHideToTray(
             ensureTrayVisible: () => _trayService.SetVisible(true, _vm.TitleText),
             setShowInTaskbar: show => ShowInTaskbar = show,
             hideWindow: Hide,
             out _hiddenToTray);
+    }
+
+    internal static bool TryHandleClosingToTray(
+        bool closeToTray,
+        bool explicitExitRequested,
+        bool smokeUiMode,
+        Func<bool> tryHideToTray,
+        out bool cancelClose)
+    {
+        if (!closeToTray || explicitExitRequested || smokeUiMode)
+        {
+            cancelClose = false;
+            return false;
+        }
+
+        if (tryHideToTray())
+        {
+            cancelClose = true;
+            return true;
+        }
+
+        cancelClose = false;
+        return false;
     }
 
     internal static bool TryHideToTray(

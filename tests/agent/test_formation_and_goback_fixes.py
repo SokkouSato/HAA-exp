@@ -331,6 +331,274 @@ class FormationFixesTests(unittest.TestCase):
         self.assertTrue(ready)
         self.assertEqual(cost, (0, 98))
 
+    def _make_nonblank_formation_ctx(self, *, filled_cols=(0,)):
+        ctx = self._make_ctx()
+        img = _make_bgr_frame(homepage=False)
+        for col_idx in filled_cols:
+            x0 = 20 + col_idx * 172
+            img[150:550, x0 : x0 + 140] = 128
+        ctx.tasker.controller.cached_image = img
+        return ctx
+
+    @staticmethod
+    def _sample_title_results(support_pos: int = 4):
+        labels = ["LEADER", "MEMBER", "MEMBER", "MEMBER", "SUB", "SUB"]
+        labels[support_pos - 1] = "SUPPORT"
+        return [
+            NS(text=lbl, box=[45 + i * 172, 105, 90, 30], score=0.98)
+            for i, lbl in enumerate(labels)
+        ]
+
+    def test_matching_team_skips_disband_and_rebuild_via_avatar_identifier(self):
+        ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
+        self.action.AR_DATA = {
+            "ar_coin": {"rarity": 4, "path": "ar/ar_coin.png"},
+        }
+        self.action.UI_DATA["community"] = {
+            "summoners": "fight/community/community_summoners.png"
+        }
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4, "AR": "ar_coin"},
+                "SUPPORT": {"position": 4},
+                "community": "summoners",
+            }
+        }
+        titles = self._sample_title_results(support_pos=4)
+        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
+            str(target).upper() in str(text).upper()
+        )
+        self.module.logger.success.reset_mock()
+
+        def recognize(entry, image, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            roi = param.get("roi")
+            if roi == self.action.TEAM_COST_ROI:
+                return _ocr(("24/98", [1130, 510, 80, 30]))
+            if roi == self.action.TITLE_ROI:
+                return NS(
+                    filtered_results=titles,
+                    all_results=titles,
+                    best_result=titles[0],
+                )
+            if roi == [20, 420, 1035, 265]:
+                # Only slot #1 (LEADER) has AR button; slots 2, 3, 5, 6 are empty
+                return _ocr(("AR", [65, 610, 50, 26]))
+            if entry == "UtilsFeatureMatch" and roi == [1086, 87, 189, 400]:
+                return NS(hit=True, best_result=NS(box=[1100, 120, 80, 80]))
+            return _ocr()
+
+        ctx.run_recognition.side_effect = recognize
+        fake_ai = NS(
+            load_v2_index=Mock(return_value={"ready": True}),
+            identify_avatar_fast=Mock(
+                side_effect=lambda crop: (
+                    {
+                        "matched": True,
+                        "character_name": "moritaka",
+                        "character_id": 4,
+                        "element": "hero",
+                        "element_unknown": False,
+                    }
+                    if float(crop.mean()) > 10.0
+                    else {"matched": False}
+                )
+            ),
+            identify_ar_fast=Mock(
+                return_value={"matched": True, "ar_key": "ar_coin"}
+            ),
+        )
+
+        with (
+            patch.object(self.module, "avatar_identifier", fake_ai),
+            patch.object(
+                self.module.data_io, "find_target_files", return_value=payload
+            ),
+        ):
+            ok = self.action.run(
+                ctx,
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
+            )
+
+        self.assertTrue(ok)
+        # Never disbands or clicks character selection slots
+        ctx.run_task.assert_not_called()
+        ctx.run_action.assert_not_called()
+        success_msgs = [
+            str(c.args[0]) for c in self.module.logger.success.call_args_list if c.args
+        ]
+        self.assertTrue(
+            any("跳过解散与重编" in m for m in success_msgs), success_msgs
+        )
+
+    def test_matching_team_skips_disband_via_traversematch_fallback(self):
+        ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "SUPPORT": {"position": 4},
+            }
+        }
+        titles = self._sample_title_results(support_pos=4)
+        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
+            str(target).upper() in str(text).upper()
+        )
+
+        def recognize(entry, image, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            roi = param.get("roi")
+            if roi == self.action.TEAM_COST_ROI:
+                return _ocr(("24/98", [1130, 510, 80, 30]))
+            if roi == self.action.TITLE_ROI:
+                return NS(
+                    filtered_results=titles,
+                    all_results=titles,
+                    best_result=titles[0],
+                )
+            if roi == [20, 420, 1035, 265]:
+                return _ocr(("AR", [65, 610, 50, 26]))
+            if entry == "TraverseMatch":
+                hit = NS(box=[40, 180, 90, 90], score=0.95)
+                return NS(filtered_results=[hit], all_results=[hit], best_result=hit)
+            return _ocr()
+
+        ctx.run_recognition.side_effect = recognize
+
+        with (
+            patch.object(self.module, "avatar_identifier", None),
+            patch.object(
+                self.module.data_io, "find_target_files", return_value=payload
+            ),
+        ):
+            ok = self.action.run(
+                ctx,
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
+            )
+
+        self.assertTrue(ok)
+        ctx.run_task.assert_not_called()
+        ctx.run_action.assert_not_called()
+
+    def test_mismatched_character_extra_member_or_support_pos_runs_disband(self):
+        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
+            str(target).upper() in str(text).upper()
+        )
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "SUPPORT": {"position": 4},
+            }
+        }
+
+        cases = [
+            ("wrong_character", 4, "kyouma", 2, [("AR", [65, 610, 50, 26])]),
+            (
+                "extra_member_in_slot2",
+                4,
+                "moritaka",
+                4,
+                [("AR", [65, 610, 50, 26]), ("AR", [237, 610, 50, 26])],
+            ),
+            ("wrong_support_position", 6, "moritaka", 4, [("AR", [65, 610, 50, 26])]),
+        ]
+        for label, support_pos, detected_name, detected_id, bottom_items in cases:
+            with self.subTest(case=label):
+                ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
+                titles = self._sample_title_results(support_pos=support_pos)
+                cost_reads = {"n": 0}
+
+                def recognize(
+                    entry,
+                    image,
+                    pipeline_override=None,
+                    _cost_reads=cost_reads,
+                    _bottom=bottom_items,
+                    _titles=titles,
+                ):
+                    param = (
+                        (pipeline_override or {})
+                        .get(entry, {})
+                        .get("recognition", {})
+                        .get("param", {})
+                    )
+                    roi = param.get("roi")
+                    if roi == self.action.TEAM_COST_ROI:
+                        _cost_reads["n"] += 1
+                        if _cost_reads["n"] == 1:
+                            return _ocr(("24/98", [1130, 510, 80, 30]))
+                        return _ocr(("0/98", [1130, 510, 80, 30]))
+                    if roi == self.action.TITLE_ROI:
+                        if _cost_reads["n"] <= 1:
+                            return NS(
+                                filtered_results=_titles,
+                                all_results=_titles,
+                                best_result=_titles[0],
+                            )
+                        return None
+                    if roi == [20, 420, 1035, 265]:
+                        return _ocr(*_bottom)
+                    return _ocr()
+
+                ctx.run_recognition.side_effect = recognize
+                fake_ai = NS(
+                    load_v2_index=Mock(return_value={"ready": True}),
+                    identify_avatar_fast=Mock(
+                        side_effect=lambda crop: (
+                            {
+                                "matched": True,
+                                "character_name": detected_name,
+                                "character_id": detected_id,
+                                "element": "hero",
+                                "element_unknown": False,
+                            }
+                            if float(crop.mean()) > 10.0
+                            else {"matched": False}
+                        )
+                    ),
+                )
+
+                with (
+                    patch.object(self.module, "avatar_identifier", fake_ai),
+                    patch.object(
+                        self.module.data_io, "find_target_files", return_value=payload
+                    ),
+                ):
+                    ok = self.action.run(
+                        ctx,
+                        NS(
+                            node_name="Global.AutoCombat.Formation",
+                            custom_action_param="preset.json",
+                        ),
+                    )
+
+                self.assertFalse(ok)
+                disband_calls = [
+                    c
+                    for c in ctx.run_task.call_args_list
+                    if c.args and c.args[0] == "UtilsOCR"
+                ]
+                self.assertEqual(
+                    len(disband_calls),
+                    3,
+                    f"{label}: expected full 3-step disband flow",
+                )
+
 
 class TeamSelectFixesTests(unittest.TestCase):
     def setUp(self):

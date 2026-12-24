@@ -423,10 +423,25 @@ class SelectSupport(CustomAction):
         )
         return bool(res and getattr(getattr(res, "status", None), "succeeded", True))
 
+    @staticmethod
+    def _normalize_support_tab(raw_element: str | None) -> str | None:
+        """将中英文属性名或别名规范化为标准助战页签键；任意属性或未识别值返回 None。"""
+        raw = str(raw_element or "").strip().lower()
+        if not raw or raw in ("any", "none", "任意", "不限"):
+            return None
+        if raw in ("free", "default", "god"):
+            return "default"
+        if raw in _ELEMENT_TAB_X:
+            return raw
+        for tab_key, labels in _ELEMENT_TAB_LABELS.items():
+            if any(raw == str(lbl).strip().lower() for lbl in labels):
+                return "default" if tab_key == "god" else tab_key
+        return None
+
     def _infer_preferred_element(
         self, context: Context, support_data: dict
     ) -> str | None:
-        explicit = str(support_data.get("element") or "").strip().lower()
+        explicit = self._normalize_support_tab(support_data.get("element"))
         if explicit:
             return explicit
 
@@ -1636,6 +1651,109 @@ class SelectSupport(CustomAction):
                 else 0
             )
 
+    def _extract_rule_target_element(
+        self, rule: dict, raw_support_data: dict | None
+    ) -> str | None:
+        """提取助战规则强制指定的单一目标属性页签；未指定或多属性/任意属性时返回 None。"""
+        constrained: list[str] = []
+
+        def _add_elem(raw_val: str | None) -> None:
+            tab = self._normalize_support_tab(raw_val)
+            if tab and tab not in constrained:
+                constrained.append(tab)
+
+        def _char_single_element(char_name: str, variant_id: int = 0) -> str | None:
+            if not char_name or not isinstance(self.CHAR_DATA, dict):
+                return None
+            cmap = self.CHAR_DATA.get(char_name.strip().lower(), {})
+            if not isinstance(cmap, dict) or not cmap:
+                return None
+            elems: list[str] = []
+            if variant_id > 0:
+                info = cmap.get(f"{variant_id:02d}", {})
+                if isinstance(info, dict) and info.get("element"):
+                    tab = self._normalize_support_tab(info["element"])
+                    if tab:
+                        elems.append(tab)
+            else:
+                for info in cmap.values():
+                    if isinstance(info, dict) and info.get("element"):
+                        tab = self._normalize_support_tab(info["element"])
+                        if tab and tab not in elems:
+                            elems.append(tab)
+            return elems[0] if len(elems) == 1 else None
+
+        if isinstance(raw_support_data, dict):
+            _add_elem(raw_support_data.get("element"))
+
+        if rule.get("custom_filter") and rule.get("filter_expression"):
+            try:
+                ast_root = support_rules._compile_filter_expr(rule["filter_expression"])
+                stack = [ast_root]
+                while stack:
+                    node = stack.pop(0)
+                    cls_name = type(node).__name__
+                    if cls_name == "_FilterAnd":
+                        stack = list(node.operands) + stack
+                    elif cls_name == "_FilterStrEq" and not node.negate:
+                        if node.field == "element":
+                            _add_elem(node.value_lower)
+                        elif node.field == "character":
+                            ce = _char_single_element(node.value_lower)
+                            if ce:
+                                _add_elem(ce)
+            except ValueError:
+                pass
+        else:
+            roots = support_rules.build_filter_tree(rule.get("filters") or [])
+            for idx, root in enumerate(roots):
+                item = root["item"]
+                next_is_or = idx + 1 < len(roots) and bool(
+                    roots[idx + 1]["item"].get("or")
+                )
+                if item.get("or") or item.get("not") or next_is_or:
+                    continue
+                fld = item.get("field")
+                op = str(item.get("op") or "eq").strip().lower()
+                if fld == "element" and op not in ("ne", "!="):
+                    _add_elem(item.get("value"))
+                elif fld == "character":
+                    explicit_char_elem = item.get("element")
+                    if explicit_char_elem:
+                        _add_elem(explicit_char_elem)
+                    else:
+                        ce = _char_single_element(
+                            str(item.get("value") or ""),
+                            int(item.get("variant_id") or 0),
+                        )
+                        if ce:
+                            _add_elem(ce)
+
+        return constrained[0] if len(constrained) == 1 else None
+
+    def _plan_rule_tabs(
+        self,
+        rule: dict,
+        raw_support_data: dict | None,
+        preferred_element: str | None,
+    ) -> list[str]:
+        """规划助战检索页签；当规则明确限定单一属性时剪枝为 ["default"(FREE), <target_element>]。"""
+        tabs = support_rules.plan_search_tabs(rule, self.CHAR_DATA, preferred_element)
+        target_element = self._extract_rule_target_element(rule, raw_support_data)
+        if not target_element:
+            return tabs
+        search_level = rule.get("search_level", "preferred")
+        if search_level in ("free", 1) and tabs == ["default"]:
+            return tabs
+        pruned = ["default"]
+        if target_element != "default":
+            pruned.append(target_element)
+        if pruned != tabs:
+            logger.debug(
+                f"助战规则指定单一属性 [{target_element}]，检索页签已剪枝: {tabs} -> {pruned}"
+            )
+        return pruned
+
     def _run_v2_rule(
         self, context: Context, rule: dict, raw_support_data: dict | None
     ) -> bool:
@@ -1643,7 +1761,7 @@ class SelectSupport(CustomAction):
         preferred_element = self._infer_preferred_element(
             context, raw_support_data or {}
         )
-        tabs = support_rules.plan_search_tabs(rule, self.CHAR_DATA, preferred_element)
+        tabs = self._plan_rule_tabs(rule, raw_support_data, preferred_element)
         needs_info1, needs_info2, needs_seed = support_rules.required_info_views(rule)
         target_chars = support_rules.extract_target_characters(rule, self.CHAR_DATA)
         target_ar_names = support_rules.resolve_ar_filter_names(rule, self.AR_DATA)

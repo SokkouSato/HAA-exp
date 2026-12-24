@@ -477,6 +477,95 @@ public static class StartupAndTrayFallbackTests
             Assert.False(tray.IsVisible);
             Assert.Equal(5, calls.Count);
         });
+
+        runner.Add("CloseToTray.EnabledAndTrayAvailable_CancelsCloseAndHidesToTray", () =>
+        {
+            using var tray = new TrayIconService(
+                window: null,
+                onRestore: () => { },
+                isRunningProvider: () => false,
+                onToggleRun: () => { },
+                onExit: () => { },
+                notifyIconHandler: (uint _, ref TrayIconService.NOTIFYICONDATA _) => true,
+                taskbarCreatedMsg: 0xC789,
+                hwndOverride: (nint)0x2222,
+                iconHandleProvider: () => (nint)1);
+
+            bool showInTaskbar = true;
+            bool hiddenToTray = false;
+            int hideCalls = 0;
+
+            var intercepted = MainWindow.TryHandleClosingToTray(
+                closeToTray: true,
+                explicitExitRequested: false,
+                smokeUiMode: false,
+                tryHideToTray: () => MainWindow.TryHideToTray(
+                    ensureTrayVisible: () => tray.SetVisible(true, "HAA"),
+                    setShowInTaskbar: v => showInTaskbar = v,
+                    hideWindow: () => hideCalls++,
+                    out hiddenToTray),
+                out var cancelClose);
+
+            Assert.True(intercepted);
+            Assert.True(cancelClose);
+            Assert.True(hiddenToTray);
+            Assert.False(showInTaskbar);
+            Assert.Equal(1, hideCalls);
+            Assert.True(tray.IsVisible);
+        });
+
+        runner.Add("CloseToTray.EnabledButTrayUnavailable_DegradesSafelyToNormalExit", () =>
+        {
+            using var tray = new TrayIconService(
+                window: null,
+                onRestore: () => { },
+                isRunningProvider: () => false,
+                onToggleRun: () => { },
+                onExit: () => { },
+                notifyIconHandler: (uint _, ref TrayIconService.NOTIFYICONDATA _) => false,
+                taskbarCreatedMsg: 0xC790,
+                hwndOverride: (nint)0x3333,
+                iconHandleProvider: () => (nint)1);
+
+            bool showInTaskbar = true;
+            bool hiddenToTray = false;
+            int hideCalls = 0;
+
+            var intercepted = MainWindow.TryHandleClosingToTray(
+                closeToTray: true,
+                explicitExitRequested: false,
+                smokeUiMode: false,
+                tryHideToTray: () => MainWindow.TryHideToTray(
+                    ensureTrayVisible: () => tray.SetVisible(true, "HAA"),
+                    setShowInTaskbar: v => showInTaskbar = v,
+                    hideWindow: () => hideCalls++,
+                    out hiddenToTray),
+                out var cancelClose);
+
+            Assert.False(intercepted);
+            Assert.False(cancelClose, "When tray icon fails to register, closing must degrade safely to normal exit.");
+            Assert.False(hiddenToTray);
+            Assert.True(showInTaskbar);
+            Assert.Equal(0, hideCalls);
+        });
+
+        runner.Add("CloseToTray.ExplicitExitOrDisabledOrSmokeMode_AllowsNormalExit", () =>
+        {
+            int hideAttempts = 0;
+            bool TryHide()
+            {
+                hideAttempts++;
+                return true;
+            }
+
+            Assert.False(MainWindow.TryHandleClosingToTray(false, false, false, TryHide, out var cancel1));
+            Assert.False(cancel1);
+            Assert.False(MainWindow.TryHandleClosingToTray(true, explicitExitRequested: true, false, TryHide, out var cancel2));
+            Assert.False(cancel2);
+            Assert.False(MainWindow.TryHandleClosingToTray(true, false, smokeUiMode: true, TryHide, out var cancel3));
+            Assert.False(cancel3);
+            Assert.Equal(0, hideAttempts);
+        });
     }
 
     private static void Cleanup(string dir)

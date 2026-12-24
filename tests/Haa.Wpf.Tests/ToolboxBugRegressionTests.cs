@@ -59,6 +59,57 @@ public static class ToolboxBugRegressionTests
                 $"Expected zero new frame captures within 250ms after leaving Tab 2 (before={countAfterStop}, after={harness.Session.CaptureCallCount}).");
         });
 
+        // ---- Bug 1.1b: LiveMonitor opens in independent popup window and closing popup stops frame capture immediately ----
+        runner.AddAsync("Bug1.LiveMonitor_PopupWindowClosed_StopsMonitoringAndCeasesCaptures", async () =>
+        {
+            using var harness = CreateHarness(interfaceDoc);
+            harness.Session.NextFrame = new MaaImageFrame(16, 9, 3, new byte[16 * 9 * 3]);
+            harness.Vm.Connection.AdbPath = @"C:\adb.exe";
+            harness.Vm.Connection.Address = "127.0.0.1:5555";
+
+            var descriptor = harness.Vm.Toolbox.Descriptors.Single(d => d.Id == LiveMonitorToolViewModel.BuiltInToolId);
+            Assert.True(descriptor.OpensInWindow, "LiveMonitor descriptor must open in an independent popup window.");
+
+            int openWindowRequests = 0;
+            IToolboxTool? openedTool = null;
+            harness.Vm.Toolbox.OpenToolWindowRequested += (d, tool) =>
+            {
+                Assert.Equal(LiveMonitorToolViewModel.BuiltInToolId, d.Id);
+                openWindowRequests++;
+                openedTool = tool;
+            };
+
+            harness.Vm.SelectedTabIndex = 2;
+            harness.Vm.Toolbox.OpenToolCommand.Execute(descriptor);
+            Assert.Equal(1, openWindowRequests);
+            Assert.False(harness.Vm.Toolbox.IsToolOpen, "Popup tool must not occupy embedded Toolbox detail view.");
+
+            var monitor = openedTool as LiveMonitorToolViewModel;
+            Assert.NotNull(monitor);
+            monitor!.MonitorFps = 20;
+            monitor.StartMonitoring();
+            Assert.True(monitor.IsMonitoring);
+
+            var sw = Stopwatch.StartNew();
+            while (harness.Session.CaptureCallCount < 3 && sw.ElapsedMilliseconds < 3000)
+                await Task.Delay(15);
+            Assert.True(harness.Session.CaptureCallCount >= 3, $"Expected >= 3 captures in popup window, got {harness.Session.CaptureCallCount}.");
+
+            // Simulate closing the independent popup window -> must immediately stop monitoring
+            harness.Vm.Toolbox.NotifyToolWindowClosed(LiveMonitorToolViewModel.BuiltInToolId);
+            Assert.False(monitor.IsMonitoring, "LiveMonitor must stop immediately when its popup window closes.");
+
+            var stopped = await Task.WhenAny(monitor.ActiveMonitorTask, Task.Delay(200));
+            Assert.True(ReferenceEquals(stopped, monitor.ActiveMonitorTask), "Monitor loop task did not terminate promptly on popup close.");
+
+            var countAfterClose = harness.Session.CaptureCallCount;
+            await Task.Delay(250);
+            Assert.Equal(
+                countAfterClose,
+                harness.Session.CaptureCallCount,
+                $"Expected zero new frame captures after popup close (before={countAfterClose}, after={harness.Session.CaptureCallCount}).");
+        });
+
         // ---- Bug 1.2: Generation guard prevents stale monitor loop from clearing a restarted session ----
         runner.AddAsync("Bug1.LiveMonitor_RapidStartStopRestart_OldLoopNeverClearsNewSession", async () =>
         {
@@ -457,6 +508,7 @@ public static class ToolboxBugRegressionTests
             Assert.False(host.HasFilteredDescriptors);
 
             host.SelectedCategory = "设备";
+            Assert.True(host.FilteredDescriptors.Single().OpensInWindow);
             host.OpenToolCommand.Execute(host.FilteredDescriptors.Single());
             Assert.True(host.IsToolOpen);
             Assert.Equal("live_monitor", host.CurrentTool!.ToolId);

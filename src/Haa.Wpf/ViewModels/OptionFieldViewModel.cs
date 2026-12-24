@@ -149,6 +149,8 @@ public sealed class OptionInputItemViewModel : ValidatableObservableObject
             "难度关键词" or "地城难度" => "输入难度关键词（勿填纯数字）",
             "输入队伍ID" or "team" => "留空沿用当前队伍 (1-15)",
             "挑战次数" => "如 999（>= 2 启用连战）",
+            "challenge_goal_value" when displayLabel.Contains("体力", StringComparison.Ordinal) => "如 200（0 表示仅用自然体力）",
+            "challenge_goal_value" => "如 10（>= 2 启用连战）",
             "目标补充体力" => "0 表示不使用（如 200）",
             "DP" => "0 表示不使用",
             "combat" => "留空使用官方自动作战",
@@ -196,7 +198,9 @@ public sealed class OptionFieldViewModel : ObservableObject
     private static readonly HashSet<string> HelpOptionKeys = new(StringComparer.Ordinal)
     {
         "play_times",
-        "use_AP_potion",
+        "challenge_goal",
+        "challenge_goal_ap_value",
+        "challenge_goal_count_value",
         "use_DP_potion",
         "force_open_support",
         "claim_event_missions",
@@ -204,7 +208,6 @@ public sealed class OptionFieldViewModel : ObservableObject
         "custom_stage_AP",
         "custom_stage_Activity",
         "select_team",
-        "select_support_fast",
         "select_support",
         "select_formation",
         "select_combat_list",

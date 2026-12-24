@@ -1188,6 +1188,168 @@ class SelectSupportTests(unittest.TestCase):
         # Initial page-0 verification + post-readiness re-verification = 2 view OCR checks
         self.assertEqual(state["view_ocr"], 2)
 
+    def test_v2_rule_prunes_tabs_to_free_and_target_element_when_constrained(self):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+        self.action.CHAR_DATA = {
+            "masakado": {"02": {"element": "world"}},
+            "moritaka": {"01": {"element": "fire"}, "04": {"element": "dark"}},
+        }
+
+        sample_card = {
+            "Level": 80,
+            "Skill": 100,
+            "S.A.Lv": 80,
+            "HP": 9000,
+            "ATK": 8500,
+            "AR_Lv": 0,
+            "element": "fire",
+            "character_name": "masakado",
+            "character_id": 2,
+            "box": [730, 210, 220, 90],
+            "_band": [190, 320],
+            "_identity": {"player": "p0", "HP": 9000, "ATK": 8500, "Level": 80},
+        }
+
+        cases = [
+            (
+                "filter_element_fire_all",
+                {"rule": {"search_level": "all", "filters": [{"field": "element", "op": "eq", "value": "fire"}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                ["default", "fire"],
+            ),
+            (
+                "filter_zh_world_numeric_12",
+                {"rule": {"search_level": 12, "filters": [{"field": "element", "op": "eq", "value": "世界"}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                ["default", "world"],
+            ),
+            (
+                "filter_element_all_major",
+                {"rule": {"search_level": "major", "filters": [{"field": "element", "op": "eq", "value": "全"}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                ["default", "all"],
+            ),
+            (
+                "custom_expr_hero_all",
+                {"rule": {"search_level": "all", "custom_filter": True, "filter_expression": 'ELEM == "英雄" && ATK >= 7000', "sort": {"mode": "atk"}, "fallback": "fail"}},
+                ["default", "hero"],
+            ),
+            (
+                "raw_element_light_all",
+                {"element": "天", "rule": {"search_level": "all", "filters": [{"field": "ATK", "op": "gte", "value": 7000}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                ["default", "light"],
+            ),
+            (
+                "single_variant_char_world_all",
+                {"rule": {"search_level": "all", "filters": [{"field": "character", "op": "eq", "value": "masakado", "variant_id": 2}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+                ["default", "world"],
+            ),
+        ]
+
+        for label, raw_payload, expected_tabs in cases:
+            with self.subTest(case=label):
+                ctx, _state = self._make_view_harness(initial_mode=2)
+                clicked_tabs: list[str] = []
+                rule = sr.normalize_support_rule(raw_payload)
+
+                def fake_click(_ctx, _tpl, element=None, _tabs=clicked_tabs):
+                    _tabs.append(element or "")
+                    return True
+
+                with (
+                    patch.object(self.action, "_click_support_tab", side_effect=fake_click),
+                    patch.object(self.action, "_swipe_support_list"),
+                    patch.object(self.action, "_scroll_support_to_top"),
+                    patch.object(
+                        self.action,
+                        "_scan_live_page_cards",
+                        return_value=([dict(sample_card)], ["p0"]),
+                    ),
+                ):
+                    self.action._run_v2_rule(ctx, rule, raw_payload)
+
+                self.assertEqual(clicked_tabs, expected_tabs)
+
+    def test_v2_rule_keeps_full_tabs_when_no_single_element_constrained(self):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+        self.action.CHAR_DATA = {
+            "moritaka": {"01": {"element": "fire"}, "04": {"element": "dark"}},
+        }
+
+        unconstrained_cases = [
+            (
+                "no_element_filter",
+                {"rule": {"search_level": "all", "max_pages_per_tab": 1, "filters": [{"field": "ATK", "op": "gte", "value": 99999}], "sort": {"mode": "atk"}, "fallback": "fail"}},
+            ),
+            (
+                "or_two_elements",
+                {
+                    "rule": {
+                        "search_level": "all",
+                        "max_pages_per_tab": 1,
+                        "filters": [
+                            {"logic": "is", "field": "element", "op": "eq", "value": "fire"},
+                            {"logic": "or", "field": "element", "op": "eq", "value": "water"},
+                        ],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
+            ),
+            (
+                "not_element",
+                {
+                    "rule": {
+                        "search_level": "all",
+                        "max_pages_per_tab": 1,
+                        "filters": [
+                            {"logic": "not", "field": "element", "op": "eq", "value": "fire"},
+                        ],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
+            ),
+            (
+                "multi_element_char_without_variant",
+                {
+                    "rule": {
+                        "search_level": "all",
+                        "max_pages_per_tab": 1,
+                        "filters": [
+                            {"field": "character", "op": "eq", "value": "moritaka"},
+                        ],
+                        "sort": {"mode": "atk"},
+                        "fallback": "fail",
+                    }
+                },
+            ),
+        ]
+
+        for label, raw_payload in unconstrained_cases:
+            with self.subTest(case=label):
+                ctx, _state = self._make_view_harness(initial_mode=2)
+                clicked_tabs: list[str] = []
+                rule = sr.normalize_support_rule(raw_payload)
+
+                def fake_click(_ctx, _tpl, element=None, _tabs=clicked_tabs):
+                    _tabs.append(element or "")
+                    return True
+
+                with (
+                    patch.object(self.action, "_click_support_tab", side_effect=fake_click),
+                    patch.object(self.action, "_swipe_support_list"),
+                    patch.object(self.action, "_scroll_support_to_top"),
+                    patch.object(
+                        self.action,
+                        "_scan_live_page_cards",
+                        return_value=([], ["p0"]),
+                    ),
+                ):
+                    self.action._run_v2_rule(ctx, rule, raw_payload)
+
+                self.assertEqual(len(clicked_tabs), 12)
+                self.assertEqual(clicked_tabs[0], "default")
+
 
 if __name__ == "__main__":
     unittest.main()

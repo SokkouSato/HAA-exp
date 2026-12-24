@@ -62,8 +62,18 @@ ITEM_DISPLAY_NAMES = {
     "Ranpoil": "灯油(DP)",
 }
 DIALOG_OCR_ROI = [260, 130, 820, 490]
+QUEST_AP_COST_ROI = [600, 260, 560, 420]
+QUEST_AP_TINY_ROW_ROIS = (
+    [760, 320, 220, 40],
+    [760, 455, 220, 40],
+    [760, 590, 220, 40],
+)
 ROW_MERGE_Y_TOLERANCE = 30
 RESTORED_AP_KEY = "RestoredAP"
+GOAL_MODE_CONSUME_AP = "consume_ap"
+GOAL_MODE_CHALLENGE_COUNT = "challenge_count"
+VALID_GOAL_MODES = (GOAL_MODE_CONSUME_AP, GOAL_MODE_CHALLENGE_COUNT)
+MAX_PLAUSIBLE_STAGE_AP_COST = 200
 STAMINA_TINY_ROW_ROIS = (
     [470, 236, 440, 38],
     [470, 324, 440, 38],
@@ -126,6 +136,77 @@ _REMAINING_PATTERNS = (
     re.compile(r"\b(?:left|remaining)\s*[:：]?\s*(\d+)", re.IGNORECASE),
     re.compile(r"\(\s*[xX×]?\s*(\d+)\s*(?:个|個|本)?\s*\)"),
 )
+
+_STAGE_AP_COST_PATTERNS = (
+    re.compile(r"(?:消耗体力|消耗體力|消費スタミナ|スタミナ消費)\s*[:：]?\s*(\d+)"),
+    re.compile(r"(?:stamina|ap)\s*(?:cost)?\s*[:：]\s*(\d+)\b", re.IGNORECASE),
+    re.compile(r"(?:cost)\s*[:：]?\s*(\d+)\s*(?:ap|stamina)\b", re.IGNORECASE),
+)
+
+
+def parse_stage_ap_cost(text: str) -> int | None:
+    """从关卡列表/弹窗 OCR 文本解析单次关卡消耗体力（排除恢复量 +XX 与当前/上限 XX/YY）。"""
+    norm = unicodedata.normalize("NFKC", text or "").strip()
+    if not norm:
+        return None
+    # 排除体力恢复行（含 +10/+36/+72）与当前体力条（如 36/72）
+    if _RESTORE_PLUS_RE.search(norm) or "/" in norm:
+        return None
+    for pattern in _STAGE_AP_COST_PATTERNS:
+        match = pattern.search(norm)
+        if match:
+            val = int(match.group(1))
+            if 1 <= val <= MAX_PLAUSIBLE_STAGE_AP_COST:
+                return val
+    return None
+
+
+def try_detect_stage_ap_cost_tiny(
+    image,
+    lang: str = "cn",
+    engine=None,
+    min_conf: float = STAMINA_TINY_MIN_CONF,
+) -> int | None:
+    """简中关卡消耗体力 Tiny DLL 快速读数，任意异常或置信度不足返回 None 安全回退。"""
+    if lang != "cn":
+        return None
+    if (
+        np is None
+        or not isinstance(image, np.ndarray)
+        or image.ndim != 3
+        or image.shape != (720, 1280, 3)
+        or image.dtype != np.uint8
+    ):
+        return None
+    try:
+        if engine is None:
+            if tiny_ocr_ctypes is None:
+                return None
+            engine = tiny_ocr_ctypes.try_get_engine(max_w=560)
+            if engine is None:
+                return None
+        crops = [
+            image[y : y + h, x : x + w] for x, y, w, h in QUEST_AP_TINY_ROW_ROIS
+        ]
+        batch_results = engine.recognize_batch_bgr(
+            crops,
+            width=256,
+            digit_only=False,
+        )
+        if not batch_results:
+            return None
+        parsed_costs: list[int] = []
+        for text, conf in batch_results:
+            cleaned = str(text or "").strip()
+            if not cleaned or conf is None or float(conf) < min_conf:
+                continue
+            cost = parse_stage_ap_cost(cleaned)
+            if cost is not None:
+                parsed_costs.append(cost)
+        return parsed_costs[-1] if parsed_costs else None
+    except Exception as exc:
+        logger.debug(f"关卡消耗体力 Tiny DLL 直读失败，安全回退: {exc}")
+        return None
 
 
 def _safe_nonneg_int(value, default: int = 0) -> int:
@@ -421,6 +502,75 @@ class CombatDrink(CustomAction):
         drinks = self._session(context or self._active_context).drink_times
         return _safe_nonneg_int(drinks.get(RESTORED_AP_KEY, 0), 0)
 
+    def _get_consumed_ap(self, context=None) -> int:
+        session = self._session(context or self._active_context)
+        return _safe_nonneg_int(getattr(session, "consumed_ap", 0), 0)
+
+    def _get_completed_runs(self, context=None) -> int:
+        session = self._session(context or self._active_context)
+        completed_runs = _safe_nonneg_int(getattr(session, "completed_runs", 0), 0)
+        counter_val = _safe_nonneg_int(getattr(session, "counter", 1), 1)
+        return max(completed_runs, max(0, counter_val - 1))
+
+    def _resolve_stage_ap_cost(
+        self, context, session, param: dict, *, lang: str = "cn", image=None
+    ) -> int:
+        """获取或识别单次关卡消耗体力（优先级：显式参数 -> 会话缓存 -> Tiny/OCR 读数 -> 安全回退 0）。"""
+        explicit = _safe_nonneg_int(param.get("stage_ap_cost"), 0)
+        if 1 <= explicit <= MAX_PLAUSIBLE_STAGE_AP_COST:
+            if hasattr(session, "stage_ap_cost"):
+                session.stage_ap_cost = explicit
+            return explicit
+
+        cached = _safe_nonneg_int(getattr(session, "stage_ap_cost", 0), 0)
+        if 1 <= cached <= MAX_PLAUSIBLE_STAGE_AP_COST:
+            return cached
+
+        frame = image
+        if frame is None and context is not None:
+            try:
+                frame = getattr(
+                    getattr(getattr(context, "tasker", None), "controller", None),
+                    "cached_image",
+                    None,
+                )
+            except Exception:
+                frame = None
+
+        if frame is not None:
+            tiny_cost = try_detect_stage_ap_cost_tiny(frame, lang=lang)
+            if tiny_cost is not None:
+                if hasattr(session, "stage_ap_cost"):
+                    session.stage_ap_cost = tiny_cost
+                logger.info(f"识别到当前关卡单次消耗体力: {tiny_cost} AP")
+                return tiny_cost
+
+            if context is not None and not getattr(
+                getattr(context, "tasker", None), "stopping", False
+            ):
+                # 仅在传入显式未弹窗截图或探测场景调用 OCR；弹窗期间安全跳过以免增加额外开销。
+                if param.get("probe_stage_ap_ocr"):
+                    ocr_res = self._ocr(context, frame, list(QUEST_AP_COST_ROI), [""])
+                    results = []
+                    if ocr_res is not None:
+                        results = (
+                            getattr(ocr_res, "filtered_results", None)
+                            or getattr(ocr_res, "all_results", None)
+                            or []
+                        )
+                    parsed_costs = [
+                        cost
+                        for row in _group_ocr_rows(results)
+                        if (cost := parse_stage_ap_cost(row["text"])) is not None
+                    ]
+                    if parsed_costs:
+                        cost = parsed_costs[-1]
+                        if hasattr(session, "stage_ap_cost"):
+                            session.stage_ap_cost = cost
+                        logger.info(f"OCR 识别到当前关卡单次消耗体力: {cost} AP")
+                        return cost
+        return 0
+
     def _record_use(self, item, context=None, restore_ap: int | None = None):
         drinks = self._session(context or self._active_context).drink_times
         drinks[item] = drinks.get(item, 0) + 1
@@ -661,9 +811,12 @@ class CombatDrink(CustomAction):
         markers,
         is_pre_drink: bool,
         lang: str | None = None,
+        stage_ap_cost: int = 0,
     ) -> bool:
         restored = self._get_restored_ap(context)
-        remaining_need = max(0, target_ap - restored)
+        consumed = self._get_consumed_ap(context)
+        progress_ap = max(restored, consumed)
+        remaining_need = max(0, target_ap - progress_ap)
 
         if target_ap <= 0:
             if is_pre_drink:
@@ -677,7 +830,7 @@ class CombatDrink(CustomAction):
 
         if remaining_need <= 0:
             logger.info(
-                f"目标补充体力已达标（累计已补充 {restored}/{target_ap} 体力），停止喝药并结束连刷"
+                f"目标体力已达标（累计进度 {progress_ap}/{target_ap} 体力，已补充 {restored} / 已消耗 {consumed}），停止喝药并结束连刷"
             )
             self._close_popup(context, markers, is_pre_drink)
             return False
@@ -694,12 +847,13 @@ class CombatDrink(CustomAction):
             + half["remaining"] * half["restore_ap"]
             + full["remaining"] * full["restore_ap"]
         )
+        cost_hint = f"，单关消耗 {stage_ap_cost} 体力" if stage_ap_cost > 0 else ""
         logger.info(
             f"当前体力药库存：微体力 {mini['remaining']} 个 (+{mini['restore_ap']}) / "
             f"半体力 {half['remaining']} 个 (+{half['restore_ap']}) / "
             f"全体力 {full['remaining']} 个 (+{full['restore_ap']})，"
             f"总计可补充 {total_available_ap} 体力，本次目标剩余需补充 {remaining_need} 体力"
-            f"（已补充 {restored}/{target_ap}）"
+            f"（已补充 {restored}/{target_ap}{cost_hint}）"
         )
 
         if total_available_ap <= 0:
@@ -731,10 +885,11 @@ class CombatDrink(CustomAction):
                 restore_ap=restore_ap,
             ):
                 new_restored = self._get_restored_ap(context)
-                new_remaining = max(0, target_ap - new_restored)
+                new_progress = max(new_restored, self._get_consumed_ap(context))
+                new_remaining = max(0, target_ap - new_progress)
                 logger.info(
                     f"已使用 1 瓶{ITEM_DISPLAY_NAMES[item]}补充液，恢复 +{restore_ap} 体力，"
-                    f"累计进度 {new_restored}/{target_ap} 体力（剩余目标 {new_remaining} 体力）"
+                    f"累计进度 {new_progress}/{target_ap} 体力（剩余目标 {new_remaining} 体力）"
                 )
                 return True
             # 已发送消耗请求但结果未确认时，立即结束本次补给避免重复消耗。
@@ -748,6 +903,102 @@ class CombatDrink(CustomAction):
         else:
             logger.warning(
                 f"未能成功使用可用体力药（累计已补充 {restored}/{target_ap} 体力），结束连刷并返回主页"
+            )
+        self._close_popup(context, markers, is_pre_drink)
+        return False
+
+    def _run_challenge_count(
+        self,
+        context,
+        session,
+        target_count: int,
+        markers,
+        is_pre_drink: bool,
+        lang: str | None = None,
+    ) -> bool:
+        completed = self._get_completed_runs(context)
+        restored = self._get_restored_ap(context)
+
+        if target_count <= 0:
+            if is_pre_drink:
+                logger.error("目标挑战次数为 0，不补充体力并停止本次作战")
+            else:
+                logger.warning("目标挑战次数为 0，停止补药并返回主页")
+            self._close_popup(context, markers, is_pre_drink)
+            return False
+
+        if completed >= target_count:
+            logger.info(
+                f"目标挑战次数已达标（已完成 {completed}/{target_count} 次，累计已补充 {restored} 体力），停止喝药并结束连刷"
+            )
+            self._close_popup(context, markers, is_pre_drink)
+            return False
+
+        if context.tasker.stopping:
+            return False
+
+        inventory = self._scan_stamina_dialog(context, lang=lang)
+        mini = inventory["Mini"]
+        half = inventory["Half"]
+        full = inventory["All"]
+        total_available_ap = (
+            mini["remaining"] * mini["restore_ap"]
+            + half["remaining"] * half["restore_ap"]
+            + full["remaining"] * full["restore_ap"]
+        )
+        logger.info(
+            f"挑战次数模式（已完成 {completed}/{target_count} 次）："
+            f"当前体力药库存 微体力 {mini['remaining']} (+{mini['restore_ap']}) / "
+            f"半体力 {half['remaining']} (+{half['restore_ap']}) / "
+            f"全体力 {full['remaining']} (+{full['restore_ap']})，"
+            f"总计可补充 {total_available_ap} 体力"
+        )
+
+        if total_available_ap <= 0:
+            if is_pre_drink:
+                logger.error(
+                    f"三类体力药库存均已耗尽（已完成 {completed}/{target_count} 次），停止本次作战"
+                )
+            else:
+                logger.warning(
+                    f"三类体力药库存均已耗尽（已完成 {completed}/{target_count} 次），结束连刷并返回主页"
+                )
+            self._close_popup(context, markers, is_pre_drink)
+            return False
+
+        for item in AP_PRIORITY:
+            if context.tasker.stopping:
+                return False
+            entry = inventory[item]
+            if entry["remaining"] <= 0:
+                continue
+            used_before = session.drink_times.get(item, 0)
+            restore_ap = entry["restore_ap"]
+            if self.drink(
+                context,
+                item,
+                None,
+                markers,
+                target_box=entry["box"],
+                restore_ap=restore_ap,
+            ):
+                new_restored = self._get_restored_ap(context)
+                logger.info(
+                    f"挑战次数模式（已完成 {completed}/{target_count} 次）："
+                    f"已使用 1 瓶{ITEM_DISPLAY_NAMES[item]}补充液，恢复 +{restore_ap} 体力"
+                    f"（本轮累计补充 {new_restored} 体力）"
+                )
+                return True
+            if session.drink_times.get(item, 0) > used_before:
+                return False
+
+        if is_pre_drink:
+            logger.error(
+                f"未能成功使用可用体力药（已完成 {completed}/{target_count} 次），停止本次作战"
+            )
+        else:
+            logger.warning(
+                f"未能成功使用可用体力药（已完成 {completed}/{target_count} 次），结束连刷并返回主页"
             )
         self._close_popup(context, markers, is_pre_drink)
         return False
@@ -778,11 +1029,47 @@ class CombatDrink(CustomAction):
                 logger.error("无法确定补给界面语言")
                 return False
 
-            # 1) 目标补充体力模式（新版体力药配置，含平滑兼容空参默认 0）
+            # 0) 挑战目标双模式（consume_ap / challenge_count，与前端契约对齐）
+            goal_mode = str(param.get("challenge_goal_mode", "") or "").strip().lower()
+            if goal_mode == GOAL_MODE_CHALLENGE_COUNT:
+                target_count = _safe_nonneg_int(
+                    param.get("challenge_goal_value"), 0
+                )
+                return self._run_challenge_count(
+                    context, session, target_count, markers, is_pre_drink, lang=lang
+                )
+            if goal_mode == GOAL_MODE_CONSUME_AP:
+                raw_goal = param.get("challenge_goal_value")
+                if raw_goal is None or raw_goal == "":
+                    raw_goal = param.get("target_ap")
+                target_ap = _safe_nonneg_int(raw_goal, 0)
+                stage_ap_cost = self._resolve_stage_ap_cost(
+                    context, session, param, lang=lang
+                )
+                return self._run_target_ap(
+                    context,
+                    session,
+                    target_ap,
+                    markers,
+                    is_pre_drink,
+                    lang=lang,
+                    stage_ap_cost=stage_ap_cost,
+                )
+
+            # 1) 目标补充体力模式（旧版 target_ap 键向后兼容）
             if "target_ap" in param:
                 target_ap = _safe_nonneg_int(param.get("target_ap"), 0)
+                stage_ap_cost = self._resolve_stage_ap_cost(
+                    context, session, param, lang=lang
+                )
                 return self._run_target_ap(
-                    context, session, target_ap, markers, is_pre_drink, lang=lang
+                    context,
+                    session,
+                    target_ap,
+                    markers,
+                    is_pre_drink,
+                    lang=lang,
+                    stage_ap_cost=stage_ap_cost,
                 )
 
             # 2) 地城灯油 (DP) 模式

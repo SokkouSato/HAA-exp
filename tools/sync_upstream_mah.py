@@ -34,43 +34,6 @@ REQUIRED_AGENT_CONFIG: dict[str, Any] = {
     "identifier": "HAA",
 }
 
-DEFAULT_SELECT_SUPPORT_FAST_OPTION: dict[str, Any] = {
-    "type": "switch",
-    "label": "$select_support_fast",
-    "description": "$select_support_fast_description",
-    "default_case": "No",
-    "cases": [
-        {
-            "name": "Yes",
-            "pipeline_override": {
-                "Global.AutoCombat.SelectSupportInfo": {
-                    "action": {
-                        "param": {
-                            "custom_action_param": {
-                                "select_support_fast": True,
-                            }
-                        }
-                    }
-                }
-            },
-        },
-        {
-            "name": "No",
-            "pipeline_override": {
-                "Global.AutoCombat.SelectSupportInfo": {
-                    "action": {
-                        "param": {
-                            "custom_action_param": {
-                                "select_support_fast": False,
-                            }
-                        }
-                    }
-                }
-            },
-        },
-    ],
-}
-
 CUSTOM_DAILY_PIPELINE_OVERRIDE: dict[str, Any] = {
     "Combat.Entry": {
         "next": "DailyRes.Entry",
@@ -80,32 +43,6 @@ CUSTOM_DAILY_PIPELINE_OVERRIDE: dict[str, Any] = {
     },
     "DailyRes.Go1": {
         "next": "DailyRes.Custom.Entry",
-    },
-}
-
-LOCALE_SELECT_SUPPORT_FAST: dict[str, dict[str, str]] = {
-    "zh_cn": {
-        "select_support_fast": "快速筛选",
-        "select_support_fast_description": "此设置仅会覆盖 JSON 的筛选等级，只看第一页 FREE 属性。",
-    },
-    "zh_tw": {
-        "select_support_fast": "快速選取最高ATK",
-        "select_support_fast_description": (
-            "開啟後快速掃描前幾頁助戰，在滿足已填篩選條件（留空跳過）的前提下直接選取 ATK 最高的角色。"
-        ),
-    },
-    "ja_jp": {
-        "select_support_fast": "最高ATK高速選択",
-        "select_support_fast_description": (
-            "上位ページを素早く走査し、指定条件を満たす中で最もATKが高いサポートを選択します（空欄条件はスキップ）。"
-        ),
-    },
-    "en_us": {
-        "select_support_fast": "Fast Highest ATK",
-        "select_support_fast_description": (
-            "Quickly scan top support pages and pick the highest ATK character matching any specified filters "
-            "(empty criteria skipped)."
-        ),
     },
 }
 
@@ -269,27 +206,16 @@ def compatibilize_interface_doc(
         for task in tasks:
             if not isinstance(task, dict):
                 continue
-            if task.get("entry") not in ("Combat.Entry", "Dungeon.Entry"):
-                continue
             opts = task.get("option")
-            if not isinstance(opts, list):
-                opts = []
-            if "select_support_fast" not in opts:
-                if "json_load" in opts:
-                    opts.insert(opts.index("json_load"), "select_support_fast")
-                else:
-                    opts.append("select_support_fast")
-            task["option"] = opts
+            if isinstance(opts, list) and "select_support_fast" in opts:
+                task["option"] = [opt for opt in opts if opt != "select_support_fast"]
 
     options = out.get("option")
     if not isinstance(options, dict):
         options = {}
         out["option"] = options
 
-    if "select_support_fast" not in options:
-        options["select_support_fast"] = copy.deepcopy(
-            DEFAULT_SELECT_SUPPORT_FAST_OPTION
-        )
+    options.pop("select_support_fast", None)
 
     choose_stage_ap = options.get("choose_stage_AP")
     if isinstance(choose_stage_ap, dict) and isinstance(
@@ -339,7 +265,7 @@ def compatibilize_interface_doc(
 
 def compatibilize_locale_doc(doc: dict[str, Any], lang: str) -> dict[str, Any]:
     """Compatibilize an upstream MAH locale JSON dictionary for HAA."""
-    norm_lang = _normalize_lang(lang)
+    _normalize_lang(lang)
     out = copy.deepcopy(doc)
 
     show_path = out.get("current_progress_show_path")
@@ -349,9 +275,6 @@ def compatibilize_locale_doc(doc: dict[str, Any], lang: str) -> dict[str, Any]:
             "config/config.json"
         ):
             out["current_progress_show_path"] = "./data/state.json"
-
-    for key, value in LOCALE_SELECT_SUPPORT_FAST[norm_lang].items():
-        out[key] = value
 
     return out
 
@@ -711,16 +634,18 @@ def check_current_assets(haa_assets: Path) -> list[str]:
             ]
             if not matched:
                 errors.append(f"interface.json missing task with entry={entry_name!r}")
-            for task in matched:
-                if "select_support_fast" not in (task.get("option") or []):
-                    errors.append(
-                        f"interface.json task {entry_name!r} missing 'select_support_fast' option"
-                    )
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            if "select_support_fast" in (task.get("option") or []):
+                errors.append(
+                    f"interface.json task {task.get('entry')!r} still contains removed 'select_support_fast' option"
+                )
 
         options = iface.get("option") or {}
-        if "select_support_fast" not in options:
+        if "select_support_fast" in options:
             errors.append(
-                "interface.json missing option definition 'select_support_fast'"
+                "interface.json still contains removed option definition 'select_support_fast'"
             )
 
         custom_cases = [
@@ -765,7 +690,7 @@ def check_current_assets(haa_assets: Path) -> list[str]:
                         f"interface.json option {opt_name!r} input {inp.get('name')!r} has non-empty default {default_val!r}"
                     )
 
-    for lang, rel_path in LOCALE_FILE_MAP:
+    for _lang, rel_path in LOCALE_FILE_MAP:
         loc_path = haa_assets / rel_path
         if not loc_path.is_file():
             errors.append(f"Missing locale file: {loc_path}")
@@ -776,11 +701,6 @@ def check_current_assets(haa_assets: Path) -> list[str]:
                 f"{rel_path.as_posix()} current_progress_show_path="
                 f"{loc_doc.get('current_progress_show_path')!r}, expected './data/state.json'"
             )
-        for key, expected_val in LOCALE_SELECT_SUPPORT_FAST[lang].items():
-            if loc_doc.get(key) != expected_val:
-                errors.append(
-                    f"{rel_path.as_posix()} {key}={loc_doc.get(key)!r}, expected {expected_val!r}"
-                )
 
     gc_path = (
         haa_assets / "resource" / "base" / "pipeline" / "combat" / "global_combat.json"

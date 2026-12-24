@@ -90,8 +90,9 @@ testRunner.Add("Defect1.OptionBranchSwitch_ReconcilesInPlaceAndPreservesParentIn
         Assert.False(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "custom_stage_Activity"));
         Assert.True(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "use_formation"));
 
-        // Combat & Dungeon deduplicate json_load subtree, keep select_support_fast directly visible, and hide advanced footer
-        Assert.True(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "select_support_fast"));
+        // Combat & Dungeon remove select_support_fast, deduplicate json_load subtree, expose challenge_goal on AP combat, and hide advanced footer
+        Assert.False(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "select_support_fast"));
+        Assert.True(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "challenge_goal"));
         Assert.False(vm.TaskQueue.HasAdvancedOptions);
         vm.TaskQueue.ShowAdvancedOptions = true;
         Assert.False(vm.TaskQueue.ActiveOptionFields.Any(f => f.OptionName == "json_load"));
@@ -498,15 +499,13 @@ testRunner.Add("OptionField.SelectiveHelpBadgesAndNoDuplicateLabels", () =>
         Assert.NotNull(useFormation);
         Assert.False(useFormation!.ShowCheckboxHeader);
 
-        // play_times single input matches option label, so sub-label is collapsed cleanly;
-        // the option-level help badge explains the official auto-repeat (>= 2) behaviour
-        var playTimes = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "play_times");
-        Assert.False(playTimes.InputItems[0].ShowLabel);
-        Assert.True(playTimes.HelpBadgeText.Contains("连战"), $"play_times help badge expected, got '{playTimes.HelpBadgeText}'");
+        // challenge_goal option has concise stamina-potion priority help badge and nested numeric input collapses duplicate sub-label
+        var challengeGoal = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal");
+        Assert.Contains("微-半-全", challengeGoal.HelpBadgeText);
 
-        // Non-obvious option keeps help badge
-        var usePotion = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "use_AP_potion");
-        Assert.False(string.IsNullOrWhiteSpace(usePotion.HelpBadgeText));
+        var goalApValue = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_ap_value");
+        Assert.False(goalApValue.InputItems[0].ShowLabel);
+        Assert.False(string.IsNullOrWhiteSpace(goalApValue.HelpBadgeText));
     }
     finally { Cleanup(dir); }
 });
@@ -617,24 +616,56 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         vm.Copilot.FillFightTemplateCommand.Execute(null);
         Assert.True(vm.Copilot.IsFightScriptValid);
 
-        // Save as user preset and verify TaskQueue immediately lists it & applies to 体力作战
+        // Save all 3 independent domains into formations/ supports/ combats/ and verify TaskQueue lists & compiles them independently
+        vm.Copilot.ActiveDomain = Haa.Core.Formation.PresetDomainKind.Formation;
         dialogs.NextPromptText = "masakado_farm";
         vm.Copilot.SaveAsPresetCommand.Execute(null);
-        Assert.True(File.Exists(Path.Combine(dir, "data", "auto_combat", "masakado_farm.json")));
-        Assert.True(vm.TaskQueue.CombatPresetChoices.Any(c => c.Key == "masakado_farm.json"));
+        Assert.True(File.Exists(Path.Combine(dir, "data", "auto_combat", "formations", "masakado_farm.json")));
+        Assert.True(vm.TaskQueue.FormationPresetChoices.Any(c => c.Key == "formations/masakado_farm.json"));
+
+        vm.Copilot.ActiveDomain = Haa.Core.Formation.PresetDomainKind.Support;
+        dialogs.NextPromptText = "masakado_support";
+        vm.Copilot.SaveAsPresetCommand.Execute(null);
+        Assert.True(File.Exists(Path.Combine(dir, "data", "auto_combat", "supports", "masakado_support.json")));
+        Assert.True(vm.TaskQueue.SupportPresetChoices.Any(c => c.Key == "supports/masakado_support.json"));
+
+        vm.Copilot.ActiveDomain = Haa.Core.Formation.PresetDomainKind.Combat;
+        dialogs.NextPromptText = "masakado_combat";
+        vm.Copilot.SaveAsPresetCommand.Execute(null);
+        Assert.True(File.Exists(Path.Combine(dir, "data", "auto_combat", "combats", "masakado_combat.json")));
+        Assert.True(vm.TaskQueue.CombatScriptChoices.Any(c => c.Key == "combats/masakado_combat.json"));
+
+        // Strict import validation rejects cross-domain payload without mutating current config
+        var prevSupportName = vm.Copilot.SupportName;
+        var invalidImported = vm.Copilot.TryImportFromText(
+            Haa.Core.Formation.PresetDomainKind.Support,
+            File.ReadAllText(Path.Combine(dir, "data", "auto_combat", "formations", "masakado_farm.json")),
+            out var importErr);
+        Assert.False(invalidImported);
+        Assert.Contains("类型不匹配", importErr);
+        Assert.Equal(prevSupportName, vm.Copilot.SupportName);
 
         var combat = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Combat.Entry");
         vm.TaskQueue.SelectTask(combat);
         Assert.True(vm.TaskQueue.IsCombatTaskSelected);
-        vm.TaskQueue.SelectedCombatPresetFile = "masakado_farm.json";
-        Assert.Equal("masakado_farm.json", combat.Model.Options[OptionCompiler.CombatPresetOptionKey].Value);
-        Assert.False(combat.Model.Options.ContainsKey("json_load"));
-        Assert.False(combat.Model.Options.ContainsKey("select_json"));
+        Assert.False(vm.TaskQueue.IsCustomFormationEnabled);
 
-        var compiledPresetOnly = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
-        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
-        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
-        Assert.Equal("masakado_farm.json", compiledPresetOnly.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        vm.TaskQueue.IsCustomFormationEnabled = true;
+        vm.TaskQueue.SelectedFormationPresetFile = "formations/masakado_farm.json";
+        vm.TaskQueue.SelectedSupportPresetFile = "supports/masakado_support.json";
+        vm.TaskQueue.SelectedCombatScript = "combats/masakado_combat.json";
+
+        var compiledAll3 = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.Equal("formations/masakado_farm.json", compiledAll3.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("supports/masakado_support.json", compiledAll3.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("combats/masakado_combat.json", compiledAll3.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+
+        // Unchecking custom formation hides/disables Formation override while keeping Support & Combat intact
+        vm.TaskQueue.IsCustomFormationEnabled = false;
+        var compiledNoFormation = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.True(compiledNoFormation.PipelineOverride["Global.AutoCombat.Formation"] is null);
+        Assert.Equal("supports/masakado_support.json", compiledNoFormation.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+        Assert.Equal("combats/masakado_combat.json", compiledNoFormation.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
 
         // SwipesPerTab (0..10) maps cleanly to MaxPagesPerTab (1..11)
         vm.Copilot.SwipesPerTab = 0;
@@ -642,20 +673,12 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         vm.Copilot.SwipesPerTab = 4;
         Assert.Equal(5, vm.Copilot.MaxPagesPerTab);
 
-        // Combat script selector overrides Global.AutoCombat cleanly while keeping preset formation/support
-        vm.TaskQueue.SelectedCombatScript = "__official__";
-        var compiledOfficial = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
-        Assert.Equal("masakado_farm.json", compiledOfficial.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
-        Assert.Equal("", compiledOfficial.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
-
-        vm.TaskQueue.SelectedCombatScript = "masakado_farm.json";
-        var compiledScript = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
-        Assert.Equal("masakado_farm.json", compiledScript.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
-
-        // Clearing both dropdowns removes dedicated keys and emits zero preset/script overrides
-        vm.TaskQueue.SelectedCombatPresetFile = "";
+        // Clearing support & combat removes dedicated keys and emits zero preset/script overrides
+        vm.TaskQueue.SelectedFormationPresetFile = "";
+        vm.TaskQueue.SelectedSupportPresetFile = "";
         vm.TaskQueue.SelectedCombatScript = "";
-        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatPresetOptionKey));
+        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatFormationPresetOptionKey));
+        Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatSupportPresetOptionKey));
         Assert.False(combat.Model.Options.ContainsKey(OptionCompiler.CombatScriptOptionKey));
         Assert.False(combat.Model.Options.ContainsKey("json_load"));
         var compiledCleared = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
@@ -1195,7 +1218,8 @@ testRunner.Add("Module13.TaskQueue_RenameDuplicateDisableReorderModifyOptions_Sa
 
             vm.TaskQueue.SelectTask(copy1);
             vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "choose_stage_AP").SelectedCase = "进入当前作战";
-            vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "play_times").InputItems[0].Text = "4";
+            vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal").SelectedCase = "challenge_count";
+            vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_count_value").InputItems[0].Text = "4";
 
             // 2. Duplicate same-Entry copy, verify distinct InstanceId, rename, disable, and set distinct options
             var countBefore = vm.TaskQueue.Tasks.Count;
@@ -1213,12 +1237,13 @@ testRunner.Add("Module13.TaskQueue_RenameDuplicateDisableReorderModifyOptions_Sa
 
             vm.TaskQueue.SelectTask(copy2);
             vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "choose_stage_AP").SelectedCase = "活动关卡";
-            vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "play_times").InputItems[0].Text = "9";
+            vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal").SelectedCase = "challenge_count";
+            vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_count_value").InputItems[0].Text = "9";
             copy2.IsEnabled = false;
 
             // Verify sibling copy 1 options remained completely isolated
             Assert.Equal("进入当前作战", copy1.Model.Options["choose_stage_AP"].Value);
-            Assert.Equal("4", copy1.Model.Options["play_times"].Inputs!["挑战次数"]);
+            Assert.Equal("4", copy1.Model.Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
             Assert.True(copy1.IsEnabled);
 
             // 3. Reorder: move copy2 up above copy1
@@ -1258,13 +1283,13 @@ testRunner.Add("Module13.TaskQueue_RenameDuplicateDisableReorderModifyOptions_Sa
             Assert.Equal("日常体力-活动", rCopy2.DisplayName);
             Assert.False(rCopy2.IsEnabled);
             Assert.Equal("活动关卡", rCopy2.Model.Options["choose_stage_AP"].Value);
-            Assert.Equal("9", rCopy2.Model.Options["play_times"].Inputs!["挑战次数"]);
+            Assert.Equal("9", rCopy2.Model.Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
 
             Assert.Equal("Combat.Entry", rCopy1.TaskTypeId);
             Assert.Equal("日常体力-主线", rCopy1.DisplayName);
             Assert.True(rCopy1.IsEnabled);
             Assert.Equal("进入当前作战", rCopy1.Model.Options["choose_stage_AP"].Value);
-            Assert.Equal("4", rCopy1.Model.Options["play_times"].Inputs!["挑战次数"]);
+            Assert.Equal("4", rCopy1.Model.Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
 
             Console.WriteLine($"    [Metric 1.3/WPF-RoundTrip] tasks={vmReloaded.TaskQueue.Tasks.Count} copy1={copy1Id[..8]} copy2={copy2Id[..8]} orderPreserved=true optionsIsolated=true");
         }
@@ -1300,14 +1325,16 @@ testRunner.AddAsync("Module13.TaskQueue_RuntimeStatusWritebackAndSubsetRun_Keyed
         var copy1 = vm.TaskQueue.Tasks.First(t => t.TaskTypeId == "Combat.Entry");
         vm.TaskQueue.SelectTask(copy1);
         vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "choose_stage_AP").SelectedCase = "进入当前作战";
-        vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "play_times").InputItems[0].Text = "2";
+        vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal").SelectedCase = "challenge_count";
+        vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_count_value").InputItems[0].Text = "2";
         copy1.DisplayName = "同名称体力副本";
 
         vm.TaskQueue.DuplicateTaskCommand.Execute(copy1);
         var copy2 = vm.TaskQueue.SelectedTask!;
         copy2.DisplayName = "同名称体力副本";
         vm.TaskQueue.SelectTask(copy2);
-        vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "play_times").InputItems[0].Text = "6";
+        vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal").SelectedCase = "challenge_count";
+        vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_count_value").InputItems[0].Text = "6";
 
         Assert.Equal(copy1.TaskTypeId, copy2.TaskTypeId);
         Assert.Equal(copy1.DisplayName, copy2.DisplayName);
@@ -3929,11 +3956,11 @@ testRunner.Add("OptionField.SanitizesMiddleDots_CompactNumericGrid_AndCustomStag
         Assert.False(stageField.DisplayCases.Any(c => c.Label.Contains('\u00B7')));
         Assert.Equal("属性 - 火 N3", OptionFieldViewModel.SanitizeDisplayText("属性\u00B7火 N3"));
 
-        // use_AP_potion single-input ("目标补充体力") collapses duplicate sub-label and has clear placeholder
-        var potionField = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "use_AP_potion");
-        Assert.Equal(1, potionField.InputItems.Count);
-        Assert.False(potionField.InputItems[0].ShowLabel);
-        Assert.Contains("0", potionField.InputItems[0].Placeholder);
+        // challenge_goal_ap_value single-input ("目标体力") collapses duplicate sub-label and has clear placeholder
+        var goalApField = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_ap_value");
+        Assert.Equal(1, goalApField.InputItems.Count);
+        Assert.False(goalApField.InputItems[0].ShowLabel);
+        Assert.Contains("0", goalApField.InputItems[0].Placeholder);
 
         // Multi-int schema option ("A") activates compact 2-column numeric grid automatically
         var multiIntSpec = interfaceDoc.Options["A"];
@@ -4006,9 +4033,9 @@ testRunner.Add("CombatPreset.DuplicateSubfolderNamesUseRelativePathAndClearingNe
             Inputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["战斗列表文件名"] = "stale_legacy.json" }
         };
 
-        vm.TaskQueue.SelectedCombatPresetFile = "event_a/boss.json";
+        vm.TaskQueue.SelectedFormationPresetFile = "event_a/boss.json";
         vm.TaskQueue.SelectedCombatScript = "event_b/boss.json";
-        Assert.Equal("event_a/boss.json", combat.Model.Options[OptionCompiler.CombatPresetOptionKey].Value);
+        Assert.Equal("event_a/boss.json", combat.Model.Options[OptionCompiler.CombatFormationPresetOptionKey].Value);
         Assert.Equal("event_b/boss.json", combat.Model.Options[OptionCompiler.CombatScriptOptionKey].Value);
         Assert.False(combat.Model.Options.ContainsKey("json_load"));
         Assert.False(combat.Model.Options.ContainsKey("select_combat_list"));
@@ -4024,7 +4051,7 @@ testRunner.Add("CombatPreset.DuplicateSubfolderNamesUseRelativePathAndClearingNe
 
         vm.TaskQueue.SelectTask(reward);
         vm.TaskQueue.SelectTask(combat);
-        Assert.Equal("event_a/boss.json", vm.TaskQueue.SelectedCombatPresetFile);
+        Assert.Equal("event_a/boss.json", vm.TaskQueue.SelectedFormationPresetFile);
         Assert.Equal("", vm.TaskQueue.SelectedCombatScript);
     }
     finally { Cleanup(dir); }

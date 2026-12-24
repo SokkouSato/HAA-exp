@@ -6,7 +6,7 @@
              xmlns:vm="clr-namespace:Haa.Wpf.ViewModels"
              Background="Transparent">
     <UserControl.Resources>
-        <!-- Two-Row Equal-Sized Square Cards (Character Square + Name, then Equal AR Square + Name, NO nested big card) -->
+        <!-- Two-Row Equal-Sized Square Cards (Character Square + Name, then Equal AR Square + Name) -->
         <DataTemplate x:Key="TeamSlotColumnTemplate" DataType="{x:Type vm:TeamSlotViewModel}">
             <StackPanel Margin="4,0"
                         HorizontalAlignment="Center"
@@ -72,7 +72,7 @@
                                    infra:AccessibilityHelper.IsDecorative="True"
                                    Visibility="{Binding HasDisplayIcon, Converter={StaticResource BoolToVis}}" />
 
-                            <!-- Empty Character: "+ 换行 角色" -->
+                            <!-- Empty Character -->
                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                                 <StackPanel.Style>
                                     <Style TargetType="StackPanel">
@@ -98,7 +98,7 @@
                                            HorizontalAlignment="Center" />
                             </StackPanel>
 
-                            <!-- Support Slot (when no target char avatar) -->
+                            <!-- Support Slot -->
                             <TextBlock Text="助战"
                                        FontSize="{StaticResource HaaFontBody}"
                                        FontWeight="SemiBold"
@@ -137,7 +137,7 @@
                             Visibility="Collapsed" />
                 </Grid>
 
-                <!-- Character Name (fixed 20px row so Row 2 AR squares align identically across all 6 slots) -->
+                <!-- Character Name -->
                 <TextBlock Text="{Binding CharacterTitle}"
                            Height="20"
                            Margin="0,4,0,8"
@@ -147,7 +147,7 @@
                            TextTrimming="CharacterEllipsis"
                            ToolTip="{Binding CharacterTooltip}" />
 
-                <!-- Row 2: AR Square Card (EXACT same 84x84 size) -->
+                <!-- Row 2: AR Square Card (84x84) -->
                 <Grid x:Name="ArBoxHost" Width="84" Height="84" HorizontalAlignment="Center">
                     <Button Command="{Binding PickArCommand}"
                             Padding="0"
@@ -206,7 +206,7 @@
                                    infra:AccessibilityHelper.IsDecorative="True"
                                    Visibility="{Binding HasAr, Converter={StaticResource BoolToVis}}" />
 
-                            <!-- Empty AR (normal slot): "+ 换行 AR" -->
+                            <!-- Empty AR -->
                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                                 <StackPanel.Style>
                                     <Style TargetType="StackPanel">
@@ -256,7 +256,7 @@
                             Visibility="Collapsed" />
                 </Grid>
 
-                <!-- AR Name (fixed 20px row) -->
+                <!-- AR Name -->
                 <TextBlock Text="{Binding ArTitle}"
                            Height="20"
                            Margin="0,4,0,0"
@@ -305,26 +305,49 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Top Toolbar (pure white flat surface with subtle bottom divider) -->
+        <!-- Top Toolbar: 3 Independent Domain Switcher + Active Domain Preset Picker & Actions -->
         <Border Grid.Row="0"
                 BorderBrush="{DynamicResource HaaBorderBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="16,10">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="新建" Command="{Binding NewPresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
-                    <Button Content="保存" Command="{Binding SavePresetCommand}" Style="{StaticResource HaaPrimaryButtonStyle}" FontSize="{StaticResource HaaFontBody}" Padding="12,5" Margin="0,0,6,0" />
-                    <Button Content="另存为" Command="{Binding SaveAsPresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
-                    <Button Content="删除" Command="{Binding DeletePresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
-                    <Button Content="导入" Command="{Binding ImportPresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
-                    <Button Content="分享" Command="{Binding SharePresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" />
-                </StackPanel>
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="新建" Command="{Binding NewPresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
+                        <Button Content="保存" Command="{Binding SavePresetCommand}" Style="{StaticResource HaaPrimaryButtonStyle}" FontSize="{StaticResource HaaFontBody}" Padding="12,5" Margin="0,0,6,0" />
+                        <Button Content="另存为" Command="{Binding SaveAsPresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
+                        <Button Content="删除" Command="{Binding DeletePresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
+                        <Button Content="导入" Command="{Binding ImportPresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,6,0" />
+                        <Button Content="分享" Command="{Binding SharePresetCommand}" Style="{StaticResource HaaSubtleButtonStyle}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <RadioButton GroupName="CopilotDomainGroup"
+                                     Content="自定义编队"
+                                     IsChecked="{Binding IsFormationDomain, Mode=TwoWay}"
+                                     Style="{StaticResource HaaSegmentedLeftRadioStyle}"
+                                     Height="30"
+                                     MinWidth="96" />
+                        <RadioButton GroupName="CopilotDomainGroup"
+                                     Content="助战策略"
+                                     IsChecked="{Binding IsSupportDomain, Mode=TwoWay}"
+                                     Style="{StaticResource HaaSegmentedMiddleRadioStyle}"
+                                     Height="30"
+                                     MinWidth="96" />
+                        <RadioButton GroupName="CopilotDomainGroup"
+                                     Content="自动战斗"
+                                     IsChecked="{Binding IsCombatDomain, Mode=TwoWay}"
+                                     Style="{StaticResource HaaSegmentedRightRadioStyle}"
+                                     Height="30"
+                                     MinWidth="96" />
+                    </StackPanel>
+                </DockPanel>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="PresetPickerLabel"
-                               Text="配队方案"
+                               Text="{Binding ActiveDomainLabel}"
                                AutomationProperties.HeadingLevel="Level2"
-                               FontSize="{StaticResource HaaFontTitle}"
+                               FontSize="{StaticResource HaaFontBody}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource HaaTextPrimaryBrush}"
                                VerticalAlignment="Center"
@@ -333,8 +356,8 @@
                               SelectedItem="{Binding SelectedPreset}"
                               DisplayMemberPath="RelativePath"
                               infra:AccessibilityHelper.LabeledByElement="{Binding ElementName=PresetPickerLabel}"
-                              MinWidth="185"
-                              MaxWidth="240" />
+                              MinWidth="220"
+                              MaxWidth="320" />
                     <TextBlock Text="{Binding StatusMessage}"
                                infra:LiveRegionBehavior.Setting="Polite"
                                Visibility="{Binding StatusMessage, Converter={StaticResource NonEmptyToVis}}"
@@ -343,485 +366,506 @@
                                VerticalAlignment="Center"
                                Margin="10,0,0,0" />
                 </StackPanel>
-            </DockPanel>
+            </StackPanel>
         </Border>
 
-        <!-- Scrollable Pure-White Workspace -->
+        <!-- Scrollable Workspace -->
         <ScrollViewer x:Name="CopilotScrollViewer"
                       Grid.Row="1"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="16,6,20,16">
-                <!-- 1. Collapsible Team Composition Section (borderless to avoid clashing with hover) -->
-                <Expander x:Name="TeamSectionExpander"
-                          Header="配队配置"
-                          Style="{StaticResource HaaSettingsExpanderStyle}"
-                          BorderThickness="0"
-                          Margin="0,0,0,2"
-                          IsExpanded="{Binding IsTeamSectionExpanded, Mode=TwoWay}">
-                    <StackPanel>
-                        <!-- Metadata Row -->
-                        <Grid Margin="0,0,0,14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="170" />
-                                <ColumnDefinition Width="14" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="14" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="150" />
-                            </Grid.ColumnDefinitions>
+            <StackPanel Margin="16,12,20,16">
 
-                            <TextBlock Grid.Column="0" Text="名称" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
-                            <TextBox Grid.Column="1" Text="{Binding PresetName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="配队名称" Padding="7,4" />
+                <!-- ==================== MODULE 1: 自定义编队 ==================== -->
+                <StackPanel Visibility="{Binding IsFormationDomain, Converter={StaticResource BoolToVis}}">
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="170" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="150" />
+                        </Grid.ColumnDefinitions>
 
-                            <TextBlock Grid.Column="3" Text="备注" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
-                            <TextBox Grid.Column="4" Text="{Binding PresetDescription, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="配队备注" Padding="7,4" />
+                        <TextBlock Grid.Column="0" Text="名称" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
+                        <TextBox Grid.Column="1" Text="{Binding FormationName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="编队名称" Padding="7,4" />
 
-                            <TextBlock Grid.Column="6" Text="工会" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
-                            <ComboBox Grid.Column="7"
-                                      ItemsSource="{Binding CommunityOptions}"
-                                      SelectedValue="{Binding SelectedCommunityId, Mode=TwoWay}"
-                                      SelectedValuePath="Id"
-                                      AutomationProperties.Name="工会">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate DataType="{x:Type vm:CommunityOptionViewModel}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Image Source="{Binding Icon}"
-                                                   Width="18" Height="18"
-                                                   Margin="0,0,6,0"
-                                                   RenderOptions.BitmapScalingMode="HighQuality"
-                                                   Visibility="{Binding Icon, Converter={StaticResource NullToVis}}"
-                                                   infra:AccessibilityHelper.IsDecorative="True" />
-                                            <TextBlock Text="{Binding Label}" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
-                        </Grid>
+                        <TextBlock Grid.Column="3" Text="备注" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
+                        <TextBox Grid.Column="4" Text="{Binding FormationDescription, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="编队备注" Padding="7,4" />
 
-                        <!-- Section Labels: 出战位 / 替补位 + ownership reminder -->
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="4*" />
-                                <ColumnDefinition Width="16" />
-                                <ColumnDefinition Width="2*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="出战位"
-                                           FontSize="{StaticResource HaaFontBody}"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource HaaTextPrimaryBrush}" />
-                                <controls:HelpBadge HelpText="右键任意非队长槽位可设为助战位。请务必确保所选角色已拥有，否则编队或战斗将出错。" />
-                            </StackPanel>
-                            <TextBlock Grid.Column="2"
-                                       Text="替补位"
+                        <TextBlock Grid.Column="6" Text="工会" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
+                        <ComboBox Grid.Column="7"
+                                  ItemsSource="{Binding CommunityOptions}"
+                                  SelectedValue="{Binding SelectedCommunityId, Mode=TwoWay}"
+                                  SelectedValuePath="Id"
+                                  AutomationProperties.Name="工会">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:CommunityOptionViewModel}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image Source="{Binding Icon}"
+                                               Width="18" Height="18"
+                                               Margin="0,0,6,0"
+                                               RenderOptions.BitmapScalingMode="HighQuality"
+                                               Visibility="{Binding Icon, Converter={StaticResource NullToVis}}"
+                                               infra:AccessibilityHelper.IsDecorative="True" />
+                                        <TextBlock Text="{Binding Label}" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </Grid>
+
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="4*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="2*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="出战位"
                                        FontSize="{StaticResource HaaFontBody}"
                                        FontWeight="SemiBold"
-                                       Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                       Margin="4,0,0,0" />
-                        </Grid>
+                                       Foreground="{DynamicResource HaaTextPrimaryBrush}" />
+                            <controls:HelpBadge HelpText="右键任意非队长槽位可设为助战位。请确保所选角色已拥有，否则编队将失败。" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2"
+                                   Text="替补位"
+                                   FontSize="{StaticResource HaaFontBody}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                   Margin="4,0,0,0" />
+                    </Grid>
 
-                        <!-- Two-Row Equal-Sized Square Cards (4 Front-Line | 2 Sub) -->
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="4*" />
-                                <ColumnDefinition Width="16" />
-                                <ColumnDefinition Width="2*" />
-                            </Grid.ColumnDefinitions>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="4*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="2*" />
+                        </Grid.ColumnDefinitions>
 
-                            <ItemsControl Grid.Column="0"
-                                          ItemsSource="{Binding FrontSlots}"
-                                          ItemTemplate="{StaticResource TeamSlotColumnTemplate}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <UniformGrid Rows="1" Columns="4" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                            </ItemsControl>
+                        <ItemsControl Grid.Column="0"
+                                      ItemsSource="{Binding FrontSlots}"
+                                      ItemTemplate="{StaticResource TeamSlotColumnTemplate}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Rows="1" Columns="4" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
 
-                            <Border Grid.Column="1"
-                                    Width="1"
-                                    Margin="0,6"
-                                    Background="{DynamicResource HaaBorderBrush}"
-                                    HorizontalAlignment="Center" />
+                        <Border Grid.Column="1"
+                                Width="1"
+                                Margin="0,6"
+                                Background="{DynamicResource HaaBorderBrush}"
+                                HorizontalAlignment="Center" />
 
-                            <ItemsControl Grid.Column="2"
-                                          ItemsSource="{Binding SubSlots}"
-                                          ItemTemplate="{StaticResource TeamSlotColumnTemplate}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <UniformGrid Rows="1" Columns="2" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                            </ItemsControl>
-                        </Grid>
-                    </StackPanel>
-                </Expander>
+                        <ItemsControl Grid.Column="2"
+                                      ItemsSource="{Binding SubSlots}"
+                                      ItemTemplate="{StaticResource TeamSlotColumnTemplate}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Rows="1" Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                    </Grid>
+                </StackPanel>
 
-                <!-- 2. Collapsible Support Rules Section (borderless, auto-scrolls cleanly into view on expand) -->
-                <Expander x:Name="SupportSectionExpander"
-                          Header="助战规则"
-                          Style="{StaticResource HaaSettingsExpanderStyle}"
-                          BorderThickness="0"
-                          Margin="0,0,0,2"
-                          Expanded="OnSectionExpanded"
-                          IsExpanded="{Binding IsSupportRuleExpanded, Mode=TwoWay}">
-                    <StackPanel>
-                        <DockPanel Margin="0,0,0,10">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="检索等级"
-                                           FontSize="{StaticResource HaaFontBody}"
-                                           Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                           VerticalAlignment="Center" />
-                                <controls:HelpBadge HelpText="1 级仅检索 FREE；2 级检索 FREE 与第 2 个属性页签，依次类推，最高 12 级（全部 12 个属性页签）。" />
-                                <TextBox Text="{Binding SearchLevelCount, UpdateSourceTrigger=PropertyChanged}"
-                                         AutomationProperties.Name="检索等级"
-                                         Width="46"
-                                         HorizontalContentAlignment="Center"
-                                         Padding="4,4"
-                                         Margin="6,0,12,0" />
-                                <TextBlock Text="每页下滑次数"
-                                           FontSize="{StaticResource HaaFontBody}"
-                                           Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                           VerticalAlignment="Center" />
-                                <controls:HelpBadge HelpText="每个属性页签向下滑动的次数；0 表示仅扫描首屏，4 表示下滑 4 次（共扫描 5 屏）。" />
-                                <TextBox Text="{Binding SwipesPerTab, UpdateSourceTrigger=PropertyChanged}"
-                                         AutomationProperties.Name="每页下滑次数"
-                                         Width="46"
-                                         HorizontalContentAlignment="Center"
-                                         Padding="4,4"
-                                         Margin="6,0,12,0" />
-                                <Button Content="+ 新建条目"
-                                        Command="{Binding AddRuleRowCommand}"
-                                        Visibility="{Binding IsSimpleFilterMode, Converter={StaticResource BoolToVis}}"
-                                        Style="{StaticResource HaaSubtleButtonStyle}" />
-                            </StackPanel>
+                <!-- ==================== MODULE 2: 助战策略 ==================== -->
+                <StackPanel Visibility="{Binding IsSupportDomain, Converter={StaticResource BoolToVis}}">
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="180" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <CheckBox IsChecked="{Binding UseCustomFilterExpression}"
-                                          Content="自定义表达式"
-                                          FontSize="{StaticResource HaaFontBody}"
-                                          VerticalAlignment="Center" />
-                                <controls:HelpBadge HelpText="普通模式所有条件需同时满足。勾选「自定义表达式」后可输入逻辑与正则表达式：支持括号、( )、&amp;&amp;(且)、||(或)、!(非)、比较 >= > &lt;= &lt; == !=、正则 ~= / !~；字段缩写：CHAR(角色英文名) / AR(AR卡ID) / AREFF(AR效果) / ELEM(属性) / HP / ATK / LV / SKL / SA / ARLV / SHP / SATK / SLV / SSKL / FRD(战友1或0)。示例：(ATK >= 8000 &amp;&amp; !(HP &lt; 7000)) || LV >= 60，或 CHAR ~= &quot;masakado|horkeukamui&quot; &amp;&amp; ATK >= 8000。" />
-                            </StackPanel>
-                        </DockPanel>
+                        <TextBlock Grid.Column="0" Text="名称" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
+                        <TextBox Grid.Column="1" Text="{Binding SupportName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="助战策略名称" Padding="7,4" />
 
-                <!-- Simple Mode: Plain AND Condition Rows (zero logic clutter) -->
-                <ItemsControl ItemsSource="{Binding RuleRows}"
-                              Visibility="{Binding IsSimpleFilterMode, Converter={StaticResource BoolToVis}}"
-                              Margin="0,0,0,10">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="{x:Type vm:SupportRuleRowViewModel}">
-                            <Border x:Name="RuleRowBg"
-                                    Background="Transparent"
-                                    CornerRadius="5"
-                                    Padding="4,3"
-                                    Margin="0,0,0,3">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="3" Text="备注" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
+                        <TextBox Grid.Column="4" Text="{Binding SupportDescription, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="助战策略备注" Padding="7,4" />
+                    </Grid>
 
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <!-- Field Selector with Embedded Mini Avatar when 角色 / AR is Selected -->
-                                        <Grid Margin="0,0,6,0">
-                                            <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.FieldOptions}"
-                                                      SelectedValue="{Binding Field, Mode=TwoWay}"
+                    <DockPanel Margin="0,0,0,10">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="检索页数"
+                                       FontSize="{StaticResource HaaFontBody}"
+                                       Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <controls:HelpBadge HelpText="1 页仅检索 FREE；2 页检索 FREE 与第 2 个属性页签，依次类推，最高 12 页（全部 12 个属性页签）。" />
+                            <TextBox Text="{Binding SearchLevelCount, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="检索页数"
+                                     Width="46"
+                                     HorizontalContentAlignment="Center"
+                                     Padding="4,4"
+                                     Margin="6,0,12,0" />
+                            <TextBlock Text="每页下滑次数"
+                                       FontSize="{StaticResource HaaFontBody}"
+                                       Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <controls:HelpBadge HelpText="每个属性页签向下滑动的次数；0 表示仅扫描首屏，4 表示下滑 4 次（共扫描 5 屏）。" />
+                            <TextBox Text="{Binding SwipesPerTab, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="每页下滑次数"
+                                     Width="46"
+                                     HorizontalContentAlignment="Center"
+                                     Padding="4,4"
+                                     Margin="6,0,12,0" />
+                            <Button Content="+ 新建条目"
+                                    Command="{Binding AddRuleRowCommand}"
+                                    Visibility="{Binding IsSimpleFilterMode, Converter={StaticResource BoolToVis}}"
+                                    Style="{StaticResource HaaSubtleButtonStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <CheckBox IsChecked="{Binding UseCustomFilterExpression}"
+                                      Content="自定义表达式"
+                                      FontSize="{StaticResource HaaFontBody}"
+                                      VerticalAlignment="Center" />
+                            <controls:HelpBadge HelpText="普通模式所有条件需同时满足。勾选「自定义表达式」后可输入逻辑与正则表达式：支持括号、( )、&amp;&amp;(且)、||(或)、!(非)、比较 >= > &lt;= &lt; == !=、正则 ~= / !~；字段缩写：CHAR / AR / AREFF / ELEM / HP / ATK / LV / SKL / SA / ARLV / SHP / SATK / SLV / SSKL / FRD。" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Simple Mode: Plain AND Condition Rows -->
+                    <ItemsControl ItemsSource="{Binding RuleRows}"
+                                  Visibility="{Binding IsSimpleFilterMode, Converter={StaticResource BoolToVis}}"
+                                  Margin="0,0,0,10">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:SupportRuleRowViewModel}">
+                                <Border x:Name="RuleRowBg"
+                                        Background="Transparent"
+                                        CornerRadius="5"
+                                        Padding="4,3"
+                                        Margin="0,0,0,3">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <!-- Field Selector with Embedded Mini Avatar -->
+                                            <Grid Margin="0,0,6,0">
+                                                <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.FieldOptions}"
+                                                          SelectedValue="{Binding Field, Mode=TwoWay}"
+                                                          SelectedValuePath="Key"
+                                                          DisplayMemberPath="Label"
+                                                          AutomationProperties.Name="筛选字段"
+                                                          MinWidth="100">
+                                                    <ComboBox.Style>
+                                                        <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasInlineCard}" Value="True">
+                                                                    <Setter Property="Foreground" Value="Transparent" />
+                                                                    <Setter Property="MinWidth" Value="108" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </ComboBox.Style>
+                                                    <ComboBox.ItemContainerStyle>
+                                                        <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+                                                            <Setter Property="Foreground" Value="{DynamicResource HaaTextPrimaryBrush}" />
+                                                        </Style>
+                                                    </ComboBox.ItemContainerStyle>
+                                                </ComboBox>
+
+                                                <StackPanel Orientation="Horizontal"
+                                                            VerticalAlignment="Center"
+                                                            Margin="8,0,26,0"
+                                                            Visibility="{Binding HasInlineCard, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="{Binding InlineCardPrefix}"
+                                                               FontSize="{StaticResource HaaFontBody}"
+                                                               Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                               VerticalAlignment="Center"
+                                                               IsHitTestVisible="False"
+                                                               Margin="0,0,5,0" />
+                                                    <Button Command="{Binding PickCardCommand}"
+                                                            Padding="0"
+                                                            MinWidth="24" MinHeight="24"
+                                                            Width="24" Height="24"
+                                                            Background="Transparent"
+                                                            BorderThickness="0"
+                                                            Cursor="Hand"
+                                                            ToolTip="{Binding CardTooltip}"
+                                                            infra:AccessibilityHelper.AutoNameFromToolTip="True">
+                                                        <Border Width="22" Height="22" CornerRadius="3" ClipToBounds="True">
+                                                            <Image Source="{Binding CardIcon}"
+                                                                   Stretch="UniformToFill"
+                                                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                                                   infra:AccessibilityHelper.IsDecorative="True" />
+                                                        </Border>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- Numeric Comparison Operator -->
+                                            <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.OperatorOptions}"
+                                                      SelectedValue="{Binding Op, Mode=TwoWay}"
                                                       SelectedValuePath="Key"
                                                       DisplayMemberPath="Label"
-                                                      AutomationProperties.Name="筛选字段"
-                                                      MinWidth="100">
-                                                <ComboBox.Style>
-                                                    <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasInlineCard}" Value="True">
-                                                                <Setter Property="Foreground" Value="Transparent" />
-                                                                <Setter Property="MinWidth" Value="108" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </ComboBox.Style>
-                                                <ComboBox.ItemContainerStyle>
-                                                    <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
-                                                        <Setter Property="Foreground" Value="{DynamicResource HaaTextPrimaryBrush}" />
-                                                    </Style>
-                                                </ComboBox.ItemContainerStyle>
-                                            </ComboBox>
+                                                      AutomationProperties.Name="比较运算符"
+                                                      Width="58"
+                                                      Margin="0,0,6,0"
+                                                      Visibility="{Binding IsNumericField, Converter={StaticResource BoolToVis}}" />
 
-                                            <!-- Inline "角色 [mini avatar]" or "AR [mini icon]" embedded inside closed ComboBox -->
-                                            <StackPanel Orientation="Horizontal"
-                                                        VerticalAlignment="Center"
-                                                        Margin="8,0,26,0"
-                                                        Visibility="{Binding HasInlineCard, Converter={StaticResource BoolToVis}}">
-                                                <TextBlock Text="{Binding InlineCardPrefix}"
-                                                           FontSize="{StaticResource HaaFontBody}"
-                                                           Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                                           VerticalAlignment="Center"
-                                                           IsHitTestVisible="False"
-                                                           Margin="0,0,5,0" />
-                                                <Button Command="{Binding PickCardCommand}"
-                                                        Padding="0"
-                                                        MinWidth="24" MinHeight="24"
-                                                        Width="24" Height="24"
-                                                        Background="Transparent"
-                                                        BorderThickness="0"
-                                                        Cursor="Hand"
-                                                        ToolTip="{Binding CardTooltip}"
-                                                        infra:AccessibilityHelper.AutoNameFromToolTip="True">
-                                                    <Border Width="22" Height="22" CornerRadius="3" ClipToBounds="True">
-                                                        <Image Source="{Binding CardIcon}"
-                                                               Stretch="UniformToFill"
-                                                               RenderOptions.BitmapScalingMode="HighQuality"
-                                                               infra:AccessibilityHelper.IsDecorative="True" />
-                                                    </Border>
-                                                </Button>
-                                            </StackPanel>
-                                        </Grid>
+                                            <!-- Numeric Input -->
+                                            <Border Style="{StaticResource HaaInputShellBorderStyle}"
+                                                    MinHeight="32"
+                                                    Padding="8,0"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{Binding IsNumericField, Converter={StaticResource BoolToVis}}">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="数值："
+                                                               FontSize="{StaticResource HaaFontBody}"
+                                                               Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                                             AutomationProperties.Name="筛选数值"
+                                                             Background="Transparent"
+                                                             BorderThickness="0"
+                                                             Padding="0"
+                                                             Margin="0"
+                                                             MinHeight="24"
+                                                             MinWidth="54"
+                                                             MaxWidth="96"
+                                                             FontSize="{StaticResource HaaFontBody}"
+                                                             Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                             VerticalContentAlignment="Center">
+                                                        <TextBox.Style>
+                                                            <Style TargetType="TextBox">
+                                                                <Setter Property="Template">
+                                                                    <Setter.Value>
+                                                                        <ControlTemplate TargetType="TextBox">
+                                                                            <ScrollViewer x:Name="PART_ContentHost"
+                                                                                          Focusable="False"
+                                                                                          HorizontalScrollBarVisibility="Hidden"
+                                                                                          VerticalScrollBarVisibility="Hidden"
+                                                                                          VerticalAlignment="Center" />
+                                                                        </ControlTemplate>
+                                                                    </Setter.Value>
+                                                                </Setter>
+                                                            </Style>
+                                                        </TextBox.Style>
+                                                    </TextBox>
+                                                </StackPanel>
+                                            </Border>
 
-                                        <!-- Numeric Comparison Operator (≥ / > / ≤ / < / =) -->
-                                        <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.OperatorOptions}"
-                                                  SelectedValue="{Binding Op, Mode=TwoWay}"
-                                                  SelectedValuePath="Key"
-                                                  DisplayMemberPath="Label"
-                                                  AutomationProperties.Name="比较运算符"
-                                                  Width="58"
-                                                  Margin="0,0,6,0"
-                                                  Visibility="{Binding IsNumericField, Converter={StaticResource BoolToVis}}" />
+                                            <!-- AR Effect Selector -->
+                                            <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.ArEffectOptions}"
+                                                      SelectedValue="{Binding Value, Mode=TwoWay}"
+                                                      SelectedValuePath="Key"
+                                                      DisplayMemberPath="Label"
+                                                      AutomationProperties.Name="AR 效果"
+                                                      MinWidth="112"
+                                                      Visibility="{Binding IsArEffectField, Converter={StaticResource BoolToVis}}" />
 
-                                        <!-- Merged Single-Box Numeric Input: "数值：【输入的数字】" -->
-                                        <Border Style="{StaticResource HaaInputShellBorderStyle}"
-                                                MinHeight="32"
-                                                Padding="8,0"
+                                            <!-- Element Selector -->
+                                            <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.ElementOptions}"
+                                                      SelectedValue="{Binding Value, Mode=TwoWay}"
+                                                      SelectedValuePath="Key"
+                                                      DisplayMemberPath="Label"
+                                                      AutomationProperties.Name="属性"
+                                                      MinWidth="84"
+                                                      Visibility="{Binding IsElementField, Converter={StaticResource BoolToVis}}" />
+                                        </StackPanel>
+
+                                        <!-- Hover/Focus-Revealed Remove Button (placed after inputs for forward Tab order) -->
+                                        <Button x:Name="RemoveRowBtn"
+                                                Grid.Column="1"
+                                                Content="×"
+                                                Command="{Binding RemoveRowCommand}"
+                                                Style="{StaticResource HaaIconActionButtonStyle}"
+                                                Width="24" Height="24"
+                                                FontSize="{StaticResource HaaFontBody}"
                                                 VerticalAlignment="Center"
-                                                Visibility="{Binding IsNumericField, Converter={StaticResource BoolToVis}}">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="数值："
-                                                           FontSize="{StaticResource HaaFontBody}"
-                                                           Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                                                           VerticalAlignment="Center" />
-                                                <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
-                                                         AutomationProperties.Name="筛选数值"
-                                                         Background="Transparent"
-                                                         BorderThickness="0"
-                                                         Padding="0"
-                                                         Margin="0"
-                                                         MinHeight="24"
-                                                         MinWidth="54"
-                                                         MaxWidth="96"
-                                                         FontSize="{StaticResource HaaFontBody}"
-                                                         Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                                         VerticalContentAlignment="Center">
-                                                    <TextBox.Style>
-                                                        <Style TargetType="TextBox">
-                                                            <Setter Property="Template">
-                                                                <Setter.Value>
-                                                                    <ControlTemplate TargetType="TextBox">
-                                                                        <ScrollViewer x:Name="PART_ContentHost"
-                                                                                      Focusable="False"
-                                                                                      HorizontalScrollBarVisibility="Hidden"
-                                                                                      VerticalScrollBarVisibility="Hidden"
-                                                                                      VerticalAlignment="Center" />
-                                                                    </ControlTemplate>
-                                                                </Setter.Value>
-                                                            </Setter>
-                                                        </Style>
-                                                    </TextBox.Style>
-                                                </TextBox>
-                                            </StackPanel>
-                                        </Border>
+                                                Margin="6,0,0,0"
+                                                Visibility="Collapsed"
+                                                ToolTip="删除"
+                                                AutomationProperties.Name="删除筛选条件" />
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="RuleRowBg" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                                        <Setter TargetName="RemoveRowBtn" Property="Visibility" Value="Visible" />
+                                    </Trigger>
+                                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                        <Setter TargetName="RuleRowBg" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                                        <Setter TargetName="RemoveRowBtn" Property="Visibility" Value="Visible" />
+                                    </Trigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
-                                        <!-- AR Effect Selector -->
-                                        <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.ArEffectOptions}"
-                                                  SelectedValue="{Binding Value, Mode=TwoWay}"
-                                                  SelectedValuePath="Key"
-                                                  DisplayMemberPath="Label"
-                                                  AutomationProperties.Name="AR 效果"
-                                                  MinWidth="112"
-                                                  Visibility="{Binding IsArEffectField, Converter={StaticResource BoolToVis}}" />
-
-                                        <!-- Element Selector -->
-                                        <ComboBox ItemsSource="{x:Static vm:SupportRuleRowViewModel.ElementOptions}"
-                                                  SelectedValue="{Binding Value, Mode=TwoWay}"
-                                                  SelectedValuePath="Key"
-                                                  DisplayMemberPath="Label"
-                                                  AutomationProperties.Name="属性"
-                                                  MinWidth="84"
-                                                  Visibility="{Binding IsElementField, Converter={StaticResource BoolToVis}}" />
-                                    </StackPanel>
-
-                                    <!-- Hover/Focus-Revealed Remove Button (placed after inputs for forward Tab order) -->
-                                    <Button x:Name="RemoveRowBtn"
-                                            Grid.Column="1"
-                                            Content="×"
-                                            Command="{Binding RemoveRowCommand}"
-                                            Style="{StaticResource HaaIconActionButtonStyle}"
-                                            Width="24" Height="24"
-                                            FontSize="{StaticResource HaaFontBody}"
-                                            VerticalAlignment="Center"
-                                            Margin="6,0,0,0"
-                                            Visibility="Collapsed"
-                                            ToolTip="删除"
-                                            AutomationProperties.Name="删除筛选条件" />
-                                </Grid>
-                            </Border>
-                            <DataTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="RuleRowBg" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
-                                    <Setter TargetName="RemoveRowBtn" Property="Visibility" Value="Visible" />
-                                </Trigger>
-                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                    <Setter TargetName="RuleRowBg" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
-                                    <Setter TargetName="RemoveRowBtn" Property="Visibility" Value="Visible" />
-                                </Trigger>
-                            </DataTemplate.Triggers>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <!-- Custom Expression / Regex Mode -->
-                <StackPanel Visibility="{Binding UseCustomFilterExpression, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
-                    <TextBox Text="{Binding FilterExpression, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
-                             AutomationProperties.Name="自定义筛选表达式"
-                             FontFamily="Consolas, Microsoft YaHei UI"
-                             FontSize="{StaticResource HaaFontBody}"
-                             Padding="8,6"
-                             MinHeight="34" />
-                    <TextBlock Text="{Binding FilterExpressionError}"
-                               infra:LiveRegionBehavior.Setting="Assertive"
-                               Visibility="{Binding HasFilterExpressionError, Converter={StaticResource BoolToVis}}"
-                               FontSize="{StaticResource HaaFontCaption}"
-                               Foreground="{DynamicResource HaaDangerTextBrush}"
-                               TextWrapping="Wrap"
-                               Margin="0,5,0,0" />
-                </StackPanel>
-
-                <!-- Tie-Breaker Row: 当有多个助战满足要求时 -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,8">
-                    <TextBlock Text="当有多个助战满足要求时"
-                               FontSize="{StaticResource HaaFontBody}"
-                               Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                               VerticalAlignment="Center"
-                               Width="160" />
-                    <ComboBox ItemsSource="{x:Static vm:CopilotViewModel.TieBreakerOptions}"
-                              SelectedValue="{Binding TieBreakerMode, Mode=TwoWay}"
-                              SelectedValuePath="Key"
-                              DisplayMemberPath="Label"
-                              AutomationProperties.Name="当有多个助战满足要求时"
-                              MinWidth="152" />
-
-                    <!-- Custom Formula Input (appears right beside ComboBox when 自定义 is selected) -->
-                    <StackPanel Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Margin="8,0,0,0"
-                                Visibility="{Binding IsCustomTieBreaker, Converter={StaticResource BoolToVis}}">
-                        <TextBox Text="{Binding SortExpression, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
-                                 AutomationProperties.Name="自定义排序公式"
-                                 Width="220"
+                    <!-- Custom Expression / Regex Mode -->
+                    <StackPanel Visibility="{Binding UseCustomFilterExpression, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                        <TextBox Text="{Binding FilterExpression, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                 AutomationProperties.Name="自定义筛选表达式"
                                  FontFamily="Consolas, Microsoft YaHei UI"
-                                 Padding="7,4" />
-                        <controls:HelpBadge HelpText="按照该公式对满足要求的候选助战计算得分并取最高值。变量缩写：HP(生命) / ATK(攻击) / LV(等级) / SKL(技能) / SA(神器) / ARLV(AR等级) / SHP(种子HP) / SATK(种子ATK) / SLV(种子等级) / SSKL(种子技能) / FRD(战友1或0)；支持 + - * / min max abs。" />
-                        <TextBlock Text="{Binding FormulaErrorMessage}"
+                                 FontSize="{StaticResource HaaFontBody}"
+                                 Padding="8,6"
+                                 MinHeight="34" />
+                        <TextBlock Text="{Binding FilterExpressionError}"
                                    infra:LiveRegionBehavior.Setting="Assertive"
-                                   Visibility="{Binding HasFormulaError, Converter={StaticResource BoolToVis}}"
+                                   Visibility="{Binding HasFilterExpressionError, Converter={StaticResource BoolToVis}}"
                                    FontSize="{StaticResource HaaFontCaption}"
                                    Foreground="{DynamicResource HaaDangerTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,5,0,0" />
+                    </StackPanel>
+
+                    <!-- Tie-Breaker Row -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,8">
+                        <TextBlock Text="当有多个助战满足要求时"
+                                   FontSize="{StaticResource HaaFontBody}"
+                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
                                    VerticalAlignment="Center"
-                                   Margin="8,0,0,0" />
+                                   Width="160" />
+                        <ComboBox ItemsSource="{x:Static vm:CopilotViewModel.TieBreakerOptions}"
+                                  SelectedValue="{Binding TieBreakerMode, Mode=TwoWay}"
+                                  SelectedValuePath="Key"
+                                  DisplayMemberPath="Label"
+                                  AutomationProperties.Name="当有多个助战满足要求时"
+                                  MinWidth="152" />
+
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="8,0,0,0"
+                                    Visibility="{Binding IsCustomTieBreaker, Converter={StaticResource BoolToVis}}">
+                            <TextBox Text="{Binding SortExpression, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="自定义排序公式"
+                                     Width="220"
+                                     FontFamily="Consolas, Microsoft YaHei UI"
+                                     Padding="7,4" />
+                            <controls:HelpBadge HelpText="按照该公式对满足要求的候选助战计算得分并取最高值。变量缩写：HP / ATK / LV / SKL / SA / ARLV / SHP / SATK / SLV / SSKL / FRD；支持 + - * / min max abs。" />
+                            <TextBlock Text="{Binding FormulaErrorMessage}"
+                                       infra:LiveRegionBehavior.Setting="Assertive"
+                                       Visibility="{Binding HasFormulaError, Converter={StaticResource BoolToVis}}"
+                                       FontSize="{StaticResource HaaFontCaption}"
+                                       Foreground="{DynamicResource HaaDangerTextBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- No-Match Fallback Row -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
+                        <TextBlock Text="当没有助战满足要求时"
+                                   FontSize="{StaticResource HaaFontBody}"
+                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Width="160" />
+                        <ComboBox ItemsSource="{x:Static vm:CopilotViewModel.NoMatchFallbackOptions}"
+                                  SelectedValue="{Binding NoMatchFallbackMode, Mode=TwoWay}"
+                                  SelectedValuePath="Key"
+                                  DisplayMemberPath="Label"
+                                  AutomationProperties.Name="当没有助战满足要求时"
+                                  MinWidth="152" />
                     </StackPanel>
                 </StackPanel>
 
-                <!-- No-Match Fallback Row: 当没有助战满足要求时 -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
-                    <TextBlock Text="当没有助战满足要求时"
-                               FontSize="{StaticResource HaaFontBody}"
-                               Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                               VerticalAlignment="Center"
-                               Width="160" />
-                    <ComboBox ItemsSource="{x:Static vm:CopilotViewModel.NoMatchFallbackOptions}"
-                              SelectedValue="{Binding NoMatchFallbackMode, Mode=TwoWay}"
-                              SelectedValuePath="Key"
-                              DisplayMemberPath="Label"
-                              AutomationProperties.Name="当没有助战满足要求时"
-                              MinWidth="152" />
-                </StackPanel>
-                    </StackPanel>
-                </Expander>
+                <!-- ==================== MODULE 3: 自动战斗 ==================== -->
+                <StackPanel Visibility="{Binding IsCombatDomain, Converter={StaticResource BoolToVis}}">
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="180" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
-                <!-- 3. Collapsible Advanced Section (borderless, segmented single-pane Fight Script / JSON Preview, smooth scroll into view) -->
-                <Expander x:Name="AdvancedSectionExpander"
-                          Header="高级设置"
-                          Style="{StaticResource HaaSettingsExpanderStyle}"
-                          BorderThickness="0"
-                          Margin="0,0,0,2"
-                          Expanded="OnSectionExpanded"
-                          IsExpanded="{Binding IsAdvancedSectionExpanded, Mode=TwoWay}">
-                    <StackPanel>
+                        <TextBlock Grid.Column="0" Text="名称" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
+                        <TextBox Grid.Column="1" Text="{Binding CombatName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="自动战斗名称" Padding="7,4" />
+
+                        <TextBlock Grid.Column="3" Text="备注" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,6,0" />
+                        <TextBox Grid.Column="4" Text="{Binding CombatDescription, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="自动战斗备注" Padding="7,4" />
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,12">
+                        <TextBlock Text="战斗模式"
+                                   FontSize="{StaticResource HaaFontBody}"
+                                   Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,10,0" />
+                        <ComboBox ItemsSource="{x:Static vm:CopilotViewModel.CombatModeOptions}"
+                                  SelectedValue="{Binding CombatMode, Mode=TwoWay}"
+                                  SelectedValuePath="Key"
+                                  DisplayMemberPath="Label"
+                                  AutomationProperties.Name="战斗模式"
+                                  MinWidth="160"
+                                  Margin="0,0,20,0" />
+                        <CheckBox IsChecked="{Binding CombatAutoSkill, Mode=TwoWay}"
+                                  Content="自动释放技能"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,18,0" />
+                        <CheckBox IsChecked="{Binding CombatSpeed4x, Mode=TwoWay}"
+                                  Content="开启 4 倍速"
+                                  VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Visibility="{Binding IsScriptCombatMode, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
                         <DockPanel Margin="0,0,0,8">
-                            <!-- Segmented Mode Toggle: [ 作战动作 | JSON 预览 ] -->
                             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                <RadioButton GroupName="CopilotAdvancedPane"
-                                             Content="作战动作"
-                                             IsChecked="{Binding IsAdvancedFightTab, Mode=TwoWay}"
-                                             Style="{StaticResource HaaSegmentedLeftRadioStyle}"
-                                             Height="28"
-                                             MinWidth="84" />
-                                <RadioButton GroupName="CopilotAdvancedPane"
-                                             Content="JSON 预览"
-                                             IsChecked="{Binding IsAdvancedJsonTab, Mode=TwoWay}"
-                                             Style="{StaticResource HaaSegmentedRightRadioStyle}"
-                                             Height="28"
-                                             MinWidth="84" />
-                                <controls:HelpBadge Visibility="{Binding IsAdvancedFightTab, Converter={StaticResource BoolToVis}}"
-                                                    HelpText="高级功能，仅允许输入符合格式的 JSON：pos 定义 1~4 号位相对队长坐标 [x, y]；action 定义步序 &quot;0&quot;,&quot;1&quot;... 及循环 &quot;loop&quot;，每步含 char (1~4) 与方向数组 (U/D/L/R/S)。留空则使用官方自动战斗。" />
+                                <TextBlock Text="战斗动作脚本"
+                                           FontSize="{StaticResource HaaFontBody}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                                <controls:HelpBadge HelpText="仅允许严格格式 JSON：pos 定义 1~4 号位相对队长坐标 [x, y]；action 定义步序 &quot;0&quot;,&quot;1&quot;... 及循环 &quot;loop&quot;，每步含 char (1~4) 与方向数组 (U/D/L/R/S)。" />
                             </StackPanel>
-
-                            <!-- Context Action Buttons -->
-                            <StackPanel DockPanel.Dock="Right"
-                                        Orientation="Horizontal"
-                                        VerticalAlignment="Center"
-                                        Visibility="{Binding IsAdvancedFightTab, Converter={StaticResource BoolToVis}}">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Content="默认模板" Command="{Binding FillFightTemplateCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Padding="8,3" Margin="0,0,4,0" />
                                 <Button Content="格式化" Command="{Binding FormatFightScriptCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Padding="8,3" Margin="0,0,4,0" />
                                 <Button Content="清空" Command="{Binding ClearFightScriptCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Padding="8,3" />
                             </StackPanel>
+                        </DockPanel>
+
+                        <TextBox Text="{Binding FightScriptText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                 AutomationProperties.Name="作战动作脚本"
+                                 PreviewMouseWheel="OnCodeBoxPreviewMouseWheel"
+                                 AcceptsReturn="True"
+                                 TextWrapping="NoWrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 Height="210"
+                                 FontFamily="Consolas, Microsoft YaHei UI"
+                                 FontSize="{StaticResource HaaFontCaption}"
+                                 VerticalContentAlignment="Top"
+                                 Padding="8" />
+                        <TextBlock Text="{Binding FightScriptError}"
+                                   infra:LiveRegionBehavior.Setting="Assertive"
+                                   Visibility="{Binding HasFightScriptError, Converter={StaticResource BoolToVis}}"
+                                   FontSize="{StaticResource HaaFontCaption}"
+                                   Foreground="{DynamicResource HaaDangerTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,6,0,0" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- ==================== COLLAPSIBLE INDEPENDENT JSON PREVIEW ==================== -->
+                <Expander x:Name="JsonPreviewExpander"
+                          Header="JSON 预览"
+                          Style="{StaticResource HaaSettingsExpanderStyle}"
+                          BorderThickness="0"
+                          Margin="0,4,0,0"
+                          Expanded="OnSectionExpanded"
+                          IsExpanded="{Binding IsJsonPreviewExpanded, Mode=TwoWay}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
                             <Button DockPanel.Dock="Right"
                                     Content="复制"
                                     Command="{Binding CopyDiagnosticsCommand}"
-                                    Visibility="{Binding IsAdvancedJsonTab, Converter={StaticResource BoolToVis}}"
                                     Style="{StaticResource HaaSubtleButtonStyle}"
-                                    Padding="8,3"
-                                    VerticalAlignment="Center" />
+                                    Padding="8,3" />
                         </DockPanel>
-
-                        <!-- Single Active Code Pane: Fight Script Editor -->
-                        <StackPanel Visibility="{Binding IsAdvancedFightTab, Converter={StaticResource BoolToVis}}">
-                            <TextBox Text="{Binding FightScriptText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
-                                     AutomationProperties.Name="作战动作脚本"
-                                     PreviewMouseWheel="OnCodeBoxPreviewMouseWheel"
-                                     AcceptsReturn="True"
-                                     TextWrapping="NoWrap"
-                                     VerticalScrollBarVisibility="Auto"
-                                     HorizontalScrollBarVisibility="Auto"
-                                     Height="180"
-                                     FontFamily="Consolas, Microsoft YaHei UI"
-                                     FontSize="{StaticResource HaaFontCaption}"
-                                     VerticalContentAlignment="Top"
-                                     Padding="8" />
-                            <TextBlock Text="{Binding FightScriptError}"
-                                       infra:LiveRegionBehavior.Setting="Assertive"
-                                       Visibility="{Binding HasFightScriptError, Converter={StaticResource BoolToVis}}"
-                                       FontSize="{StaticResource HaaFontCaption}"
-                                       Foreground="{DynamicResource HaaDangerTextBrush}"
-                                       TextWrapping="Wrap"
-                                       Margin="0,6,0,0" />
-                        </StackPanel>
-
-                        <!-- Single Active Code Pane: Raw JSON Preview -->
-                        <TextBox Visibility="{Binding IsAdvancedJsonTab, Converter={StaticResource BoolToVis}}"
-                                 Text="{Binding RawJsonPreview, Mode=OneWay}"
+                        <TextBox Text="{Binding RawJsonPreview, Mode=OneWay}"
                                  AutomationProperties.Name="JSON 预览"
                                  PreviewMouseWheel="OnCodeBoxPreviewMouseWheel"
                                  IsReadOnly="True"
@@ -829,7 +873,7 @@
                                  TextWrapping="NoWrap"
                                  VerticalScrollBarVisibility="Auto"
                                  HorizontalScrollBarVisibility="Auto"
-                                 Height="210"
+                                 Height="200"
                                  FontFamily="Consolas, Microsoft YaHei UI"
                                  FontSize="{StaticResource HaaFontCaption}"
                                  VerticalContentAlignment="Top"

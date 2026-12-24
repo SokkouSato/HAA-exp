@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using GongSolutions.Wpf.DragDrop;
 using Haa.Core.Config;
+using Haa.Core.Formation;
 using Haa.Core.Interface;
 using Haa.Core.Maa;
 using Haa.Core.Primitives;
@@ -514,6 +515,8 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     public ObservableCollection<TaskItemViewModel> Tasks { get; } = [];
     public ObservableCollection<OptionFieldViewModel> ActiveOptionFields { get; } = [];
+    public ObservableCollection<NamedOption> FormationPresetChoices { get; } = [];
+    public ObservableCollection<NamedOption> SupportPresetChoices { get; } = [];
     public ObservableCollection<NamedOption> CombatPresetChoices { get; } = [];
     public ObservableCollection<NamedOption> CombatScriptChoices { get; } = [];
     public ObservableCollection<LogItemViewModel> VisibleLogs { get; } = [];
@@ -522,6 +525,9 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
     public bool HasLogs => VisibleLogs.Count > 0;
     public IReadOnlyList<InterfaceTaskConfig> TaskTemplates => _interfaceDoc.Tasks;
     private List<string> _presetFileNames = [];
+    private bool _isCustomFormationEnabled;
+    private string _selectedFormationPresetFile = "";
+    private string _selectedSupportPresetFile = "";
     private string _selectedCombatPresetFile = "";
     private string _selectedCombatScript = "";
     private bool _syncingCombatPreset;
@@ -691,6 +697,41 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         private set => SetProperty(ref _hasAdvancedOptions, value);
     }
 
+    public bool IsCustomFormationEnabled
+    {
+        get => _isCustomFormationEnabled;
+        set
+        {
+            if (!SetProperty(ref _isCustomFormationEnabled, value) || _syncingCombatPreset)
+                return;
+            ApplyCustomFormationEnabledToTask(value);
+        }
+    }
+
+    public string SelectedFormationPresetFile
+    {
+        get => _selectedFormationPresetFile;
+        set
+        {
+            var next = value ?? "";
+            if (!SetProperty(ref _selectedFormationPresetFile, next) || _syncingCombatPreset)
+                return;
+            ApplySelectedFormationPresetToTask(next);
+        }
+    }
+
+    public string SelectedSupportPresetFile
+    {
+        get => _selectedSupportPresetFile;
+        set
+        {
+            var next = value ?? "";
+            if (!SetProperty(ref _selectedSupportPresetFile, next) || _syncingCombatPreset)
+                return;
+            ApplySelectedSupportPresetToTask(next);
+        }
+    }
+
     public string SelectedCombatPresetFile
     {
         get => _selectedCombatPresetFile;
@@ -717,27 +758,45 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     public void RefreshCombatPresetChoices()
     {
-        var list = PresetRepository.ListPresets(_appRoot);
-        _presetFileNames = list.Select(p => p.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var allList = PresetRepository.ListPresets(_appRoot);
+        var formationList = PresetRepository.ListPresetsByDomain(_appRoot, PresetDomainKind.Formation);
+        var supportList = PresetRepository.ListPresetsByDomain(_appRoot, PresetDomainKind.Support);
+        var combatList = PresetRepository.ListPresetsByDomain(_appRoot, PresetDomainKind.Combat);
+        _presetFileNames = allList.Select(p => p.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         _syncingCombatPreset = true;
         try
         {
+            FormationPresetChoices.Clear();
+            FormationPresetChoices.Add(new NamedOption("", "请选择编队预设"));
+            foreach (var p in formationList)
+            {
+                var tag = p.IsUserCustom ? "[自建]" : "[内置]";
+                FormationPresetChoices.Add(new NamedOption(p.RelativePath, $"{tag} {p.FileName} / {p.SummaryText}"));
+            }
+
+            SupportPresetChoices.Clear();
+            SupportPresetChoices.Add(new NamedOption("", "默认（最高 ATK）"));
+            foreach (var p in supportList)
+            {
+                var tag = p.IsUserCustom ? "[自建]" : "[内置]";
+                SupportPresetChoices.Add(new NamedOption(p.RelativePath, $"{tag} {p.FileName} / {p.SummaryText}"));
+            }
+
             CombatPresetChoices.Clear();
             CombatPresetChoices.Add(new NamedOption("", "不使用"));
-            foreach (var p in list)
+            foreach (var p in allList)
             {
                 var tag = p.IsUserCustom ? "[自建]" : "[内置]";
                 CombatPresetChoices.Add(new NamedOption(p.RelativePath, $"{tag} [{p.Category}] {p.FileName} / {p.SummaryText}"));
             }
 
             CombatScriptChoices.Clear();
-            CombatScriptChoices.Add(new NamedOption("", "跟随配队方案"));
-            CombatScriptChoices.Add(new NamedOption("__official__", "仅官方自动作战"));
-            foreach (var p in list.Where(p => p.ActionStepCount > 0))
+            CombatScriptChoices.Add(new NamedOption("", "官方自动作战"));
+            foreach (var p in combatList)
             {
                 var tag = p.IsUserCustom ? "[自建]" : "[内置]";
-                CombatScriptChoices.Add(new NamedOption(p.RelativePath, $"{tag} [{p.Category}] {p.FileName} / 动作 {p.ActionStepCount}"));
+                CombatScriptChoices.Add(new NamedOption(p.RelativePath, $"{tag} {p.FileName} / {p.SummaryText}"));
             }
 
             foreach (var field in ActiveOptionFields)
@@ -753,32 +812,82 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     private void SyncSelectedCombatPresetFromTask()
     {
-        var file = "";
+        var formationEnabled = false;
+        var formationFile = "";
+        var supportFile = "";
+        var legacyFile = "";
         var script = "";
         var capabilities = GetTaskCapabilities(SelectedTask);
         if (SelectedTask is not null)
         {
-            if (capabilities.SupportsFormation &&
-                SelectedTask.Model.Options.TryGetValue(OptionCompiler.CombatPresetOptionKey, out var presetOpt) &&
-                !string.IsNullOrWhiteSpace(presetOpt.Value))
+            var opts = SelectedTask.Model.Options;
+            if (capabilities.SupportsFormation)
             {
-                file = presetOpt.Value.Trim();
+                if (opts.TryGetValue(OptionCompiler.CombatPresetOptionKey, out var legacyOpt) &&
+                    !string.IsNullOrWhiteSpace(legacyOpt.Value))
+                {
+                    legacyFile = legacyOpt.Value.Trim();
+                }
+
+                if (opts.TryGetValue(OptionCompiler.CombatFormationPresetOptionKey, out var formOpt) &&
+                    !string.IsNullOrWhiteSpace(formOpt.Value))
+                {
+                    formationFile = formOpt.Value.Trim();
+                }
+                else if (!string.IsNullOrEmpty(legacyFile))
+                {
+                    formationFile = legacyFile;
+                }
+
+                if (opts.TryGetValue(OptionCompiler.CombatFormationEnabledOptionKey, out var enOpt) &&
+                    !string.IsNullOrWhiteSpace(enOpt.Value))
+                {
+                    formationEnabled = string.Equals(enOpt.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    formationEnabled = !string.IsNullOrEmpty(formationFile);
+                }
+
+                if (opts.TryGetValue(OptionCompiler.CombatSupportPresetOptionKey, out var supOpt) &&
+                    !string.IsNullOrWhiteSpace(supOpt.Value))
+                {
+                    supportFile = supOpt.Value.Trim();
+                }
+                else if (!opts.ContainsKey(OptionCompiler.CombatSupportPresetOptionKey) && !string.IsNullOrEmpty(legacyFile))
+                {
+                    supportFile = legacyFile;
+                }
             }
 
             if (capabilities.SupportsCombatScript &&
-                SelectedTask.Model.Options.TryGetValue(OptionCompiler.CombatScriptOptionKey, out var sc) &&
+                opts.TryGetValue(OptionCompiler.CombatScriptOptionKey, out var sc) &&
                 !string.IsNullOrWhiteSpace(sc.Value))
             {
-                script = sc.Value.Trim();
+                var val = sc.Value.Trim();
+                script = string.Equals(val, "__official__", StringComparison.Ordinal) ? "" : val;
             }
         }
 
         _syncingCombatPreset = true;
         try
         {
-            if (!string.IsNullOrEmpty(file) && !CombatPresetChoices.Any(c => string.Equals(c.Key, file, StringComparison.OrdinalIgnoreCase)))
-                CombatPresetChoices.Add(new NamedOption(file, file));
-            _selectedCombatPresetFile = file;
+            _isCustomFormationEnabled = formationEnabled;
+            OnPropertyChanged(nameof(IsCustomFormationEnabled));
+
+            if (!string.IsNullOrEmpty(formationFile) && !FormationPresetChoices.Any(c => string.Equals(c.Key, formationFile, StringComparison.OrdinalIgnoreCase)))
+                FormationPresetChoices.Add(new NamedOption(formationFile, formationFile));
+            _selectedFormationPresetFile = formationFile;
+            OnPropertyChanged(nameof(SelectedFormationPresetFile));
+
+            if (!string.IsNullOrEmpty(supportFile) && !SupportPresetChoices.Any(c => string.Equals(c.Key, supportFile, StringComparison.OrdinalIgnoreCase)))
+                SupportPresetChoices.Add(new NamedOption(supportFile, supportFile));
+            _selectedSupportPresetFile = supportFile;
+            OnPropertyChanged(nameof(SelectedSupportPresetFile));
+
+            if (!string.IsNullOrEmpty(legacyFile) && !CombatPresetChoices.Any(c => string.Equals(c.Key, legacyFile, StringComparison.OrdinalIgnoreCase)))
+                CombatPresetChoices.Add(new NamedOption(legacyFile, legacyFile));
+            _selectedCombatPresetFile = !string.IsNullOrEmpty(legacyFile) ? legacyFile : formationFile;
             OnPropertyChanged(nameof(SelectedCombatPresetFile));
 
             if (!string.IsNullOrEmpty(script) && !CombatScriptChoices.Any(c => string.Equals(c.Key, script, StringComparison.OrdinalIgnoreCase)))
@@ -790,6 +899,95 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         {
             _syncingCombatPreset = false;
         }
+    }
+
+    private void ApplyCustomFormationEnabledToTask(bool enabled)
+    {
+        if (SelectedTask is null)
+            return;
+
+        var capabilities = GetTaskCapabilities(SelectedTask);
+        if (!capabilities.SupportsFormation)
+            return;
+
+        foreach (var hiddenKey in capabilities.EffectiveReplacedHiddenOptions)
+            SelectedTask.Model.Options.Remove(hiddenKey);
+        SelectedTask.Model.Options.Remove(OptionCompiler.CombatPresetOptionKey);
+
+        SelectedTask.Model.Options[OptionCompiler.CombatFormationEnabledOptionKey] = new OptionValue
+        {
+            Value = enabled ? "true" : "false"
+        };
+
+        if (enabled && !string.IsNullOrWhiteSpace(_selectedFormationPresetFile))
+        {
+            SelectedTask.Model.Options[OptionCompiler.CombatFormationPresetOptionKey] = new OptionValue
+            {
+                Value = _selectedFormationPresetFile.Trim()
+            };
+        }
+
+        _configStore.ScheduleSave();
+    }
+
+    private void ApplySelectedFormationPresetToTask(string presetPath)
+    {
+        if (SelectedTask is null)
+            return;
+
+        var capabilities = GetTaskCapabilities(SelectedTask);
+        if (!capabilities.SupportsFormation)
+            return;
+
+        foreach (var hiddenKey in capabilities.EffectiveReplacedHiddenOptions)
+            SelectedTask.Model.Options.Remove(hiddenKey);
+        SelectedTask.Model.Options.Remove(OptionCompiler.CombatPresetOptionKey);
+
+        if (string.IsNullOrWhiteSpace(presetPath))
+        {
+            SelectedTask.Model.Options.Remove(OptionCompiler.CombatFormationPresetOptionKey);
+        }
+        else
+        {
+            SelectedTask.Model.Options[OptionCompiler.CombatFormationPresetOptionKey] = new OptionValue { Value = presetPath.Trim() };
+            if (!SelectedTask.Model.Options.ContainsKey(OptionCompiler.CombatFormationEnabledOptionKey))
+            {
+                SelectedTask.Model.Options[OptionCompiler.CombatFormationEnabledOptionKey] = new OptionValue { Value = "true" };
+                _syncingCombatPreset = true;
+                try
+                {
+                    _isCustomFormationEnabled = true;
+                    OnPropertyChanged(nameof(IsCustomFormationEnabled));
+                }
+                finally
+                {
+                    _syncingCombatPreset = false;
+                }
+            }
+        }
+
+        _configStore.ScheduleSave();
+    }
+
+    private void ApplySelectedSupportPresetToTask(string presetPath)
+    {
+        if (SelectedTask is null)
+            return;
+
+        var capabilities = GetTaskCapabilities(SelectedTask);
+        if (!capabilities.SupportsFormation)
+            return;
+
+        foreach (var hiddenKey in capabilities.EffectiveReplacedHiddenOptions)
+            SelectedTask.Model.Options.Remove(hiddenKey);
+        SelectedTask.Model.Options.Remove(OptionCompiler.CombatPresetOptionKey);
+
+        if (string.IsNullOrWhiteSpace(presetPath))
+            SelectedTask.Model.Options.Remove(OptionCompiler.CombatSupportPresetOptionKey);
+        else
+            SelectedTask.Model.Options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = presetPath.Trim() };
+
+        _configStore.ScheduleSave();
     }
 
     private void ApplySelectedCombatPresetToTask(string presetPath)
@@ -807,12 +1005,20 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         if (string.IsNullOrWhiteSpace(presetPath))
         {
             SelectedTask.Model.Options.Remove(OptionCompiler.CombatPresetOptionKey);
+            SelectedTask.Model.Options.Remove(OptionCompiler.CombatFormationEnabledOptionKey);
+            SelectedTask.Model.Options.Remove(OptionCompiler.CombatFormationPresetOptionKey);
+            SelectedTask.Model.Options.Remove(OptionCompiler.CombatSupportPresetOptionKey);
         }
         else
         {
-            SelectedTask.Model.Options[OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = presetPath.Trim() };
+            var trimmed = presetPath.Trim();
+            SelectedTask.Model.Options[OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = trimmed };
+            SelectedTask.Model.Options[OptionCompiler.CombatFormationEnabledOptionKey] = new OptionValue { Value = "true" };
+            SelectedTask.Model.Options[OptionCompiler.CombatFormationPresetOptionKey] = new OptionValue { Value = trimmed };
+            SelectedTask.Model.Options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = trimmed };
         }
 
+        SyncSelectedCombatPresetFromTask();
         _configStore.ScheduleSave();
     }
 

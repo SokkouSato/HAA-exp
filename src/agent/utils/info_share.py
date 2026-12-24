@@ -45,10 +45,12 @@ def _resolve_owner(context) -> object | None:
 
 
 def _native_handle_key(owner: object) -> int | None:
-    """Return non-zero native pointer value for MaaFramework ctypes handles."""
+    """Return non-zero native pointer value for MaaFramework Tasker handles."""
     handle = getattr(owner, "_handle", None)
     if isinstance(handle, ctypes.c_void_p) and handle.value:
         return int(handle.value)
+    if isinstance(handle, int) and not isinstance(handle, bool) and handle > 0:
+        return handle
     return None
 
 
@@ -92,6 +94,9 @@ class SessionState:
     current_quest_name: str = ""
     show_support: bool = False
     counter: int = 1
+    completed_runs: int = 0
+    stage_ap_cost: int = 0
+    consumed_ap: int = 0
     leader_pos: list = field(default_factory=list)
     IGNORE_LIST: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE_LIST))
     drink_times: dict[str, int] = field(default_factory=_default_drink_times)
@@ -102,6 +107,9 @@ class SessionState:
         self.auto_combat_mode = False
         self.leader_pos = []
         self.counter = 1
+        self.completed_runs = 0
+        self.stage_ap_cost = 0
+        self.consumed_ap = 0
         self.drink_times = _default_drink_times()
 
     def reset_all(self) -> None:
@@ -112,6 +120,9 @@ class SessionState:
         self.current_quest_name = ""
         self.show_support = False
         self.counter = 1
+        self.completed_runs = 0
+        self.stage_ap_cost = 0
+        self.consumed_ap = 0
         self.leader_pos = []
         self.drink_times = _default_drink_times()
 

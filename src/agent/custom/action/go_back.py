@@ -26,12 +26,71 @@ class GoBack(CustomAction):
     HOMEPAGE_ICON_ROI = (757, 604, 92, 83)
     HOMEPAGE_YELLOW_MIN_PIXELS = 100
     MAX_BACK_CLICKS = 15
-    MAX_MODAL_DISMISS_ATTEMPTS = 4
+    MAX_MODAL_DISMISS_ATTEMPTS = 8
     MAX_SETTLE_RECHECKS = 2
     POST_CLICK_SETTLE_SECONDS = 0.6
     RECONFIRM_SETTLE_SECONDS = 0.25
     BLANK_TRANSITION_RECHECK_SECONDS = 0.35
     ANNOUNCEMENT_KEYWORDS = ("公告", "お知らせ", "notice", "news")
+    REVIVE_GUARD_KEYWORDS = (
+        "复活",
+        "復活",
+        "转光石",
+        "轉光石",
+        "転光石",
+        "transient",
+        "stone",
+    )
+    DEFEAT_PROMPT_EXPECTED = [
+        "全队已被打倒",
+        "全隊已被打倒",
+        "已被打倒",
+        "全滅しました",
+        r"GAME\s*OVER",
+        "DEFEAT",
+        "转光石",
+        "轉光石",
+        "転光石",
+        r"Transient\s*Stone",
+        "复活",
+        "復活",
+    ]
+    DEFEAT_RETREAT_EXPECTED = [
+        r"撤退.*",
+        r"放弃.*",
+        r"放棄.*",
+        r"リタイア.*",
+        r"あきらめる.*",
+        r"Give\s*Up.*",
+        r"Retire.*",
+        r"Quit.*",
+    ]
+    SETTLEMENT_RETURN_EXPECTED = [
+        "回任务画面",
+        "回任務畫面",
+        "返回任务画面",
+        "クエスト画面",
+        "クエスト一覧へ",
+        r"Return\s*to\s*Quests?",
+        r"To\s*Quests?",
+    ]
+    TOUCH_SCREEN_EXPECTED = [
+        "TOUCH SCREEN",
+        "TOUCHSCREEN",
+        "TOUCH",
+    ]
+    GENERIC_DISMISS_EXPECTED = [
+        "^关闭$",
+        "^關閉$",
+        "^閉じる$",
+        "^CLOSE$",
+        "^Close$",
+        "^取消$",
+        "^Cancel$",
+        "^继续$",
+        "^繼續$",
+        "^Continue$",
+    ]
     MODAL_RECOVERY_NODES = (
         "Global.LoginReward.Ok",
         "Global.LoginReward",
@@ -41,6 +100,11 @@ class GoBack(CustomAction):
         "Global.AnnouncementListCollapse",
         "Global.NetworkError",
         "Global.GoHomePage",
+    )
+    COMBAT_EXIT_RECOVERY_NODES = (
+        "Global.AutoCombat.FirstClearBonus",
+        "Global.AutoCombat.FirstClearExit",
+        "Global.AutoCombat.BackSupport",
     )
 
     @staticmethod
@@ -165,6 +229,98 @@ class GoBack(CustomAction):
             box = getattr(res, "box", None)
         return box if box is not None else [0, 0, 0, 0]
 
+    def _ocr_box(self, context: Context, image, roi: list[int], expected: list[str]):
+        return context.run_recognition(
+            "UtilsOCR",
+            image,
+            pipeline_override={
+                "UtilsOCR": {
+                    "recognition": {"param": {"roi": roi, "expected": expected}}
+                }
+            },
+        )
+
+    def _click_box(self, context: Context, box) -> bool:
+        action_res = context.run_action(
+            "UtilsClick",
+            box,
+            pipeline_override={"UtilsClick": {"action": {"param": {"target": box}}}},
+        )
+        return bool(action_res is not None and getattr(action_res, "success", False))
+
+    @classmethod
+    def _contains_revive_keyword(cls, text: str) -> bool:
+        low = str(text or "").strip().lower()
+        return any(kw in low for kw in cls.REVIVE_GUARD_KEYWORDS)
+
+    def _recover_non_home_page(self, context: Context, image):
+        """通用页面识别与脱困：处理全灭撤退弹窗、战斗结算页、TOUCH SCREEN 与一般关闭弹窗。"""
+        # 1. 全灭/转光石复活弹窗优先处理：绝不点击转光石复活，仅允许点击撤退/放弃。
+        defeat_prompt = self._ocr_box(
+            context, image, [120, 80, 1040, 420], self.DEFEAT_PROMPT_EXPECTED
+        )
+        if getattr(defeat_prompt, "best_result", None) is not None:
+            retreat_res = self._ocr_box(
+                context, image, [160, 280, 960, 400], self.DEFEAT_RETREAT_EXPECTED
+            )
+            best_retreat = getattr(retreat_res, "best_result", None)
+            if best_retreat is not None and getattr(best_retreat, "box", None):
+                txt = str(getattr(best_retreat, "text", "") or "")
+                if not self._contains_revive_keyword(txt):
+                    logger.info(f"GoBack 检测到全灭弹窗，安全点击撤退: {txt}")
+                    return "GoBack.DefeatRetreat", self._click_box(
+                        context, best_retreat.box
+                    )
+            logger.warning("GoBack 检测到复活弹窗但未定位撤退按钮，跳过点击以防误耗转光石")
+            return None, False
+
+        # 2. 战斗结算页右下角「回任务画面 / Return to Quests / クエスト画面」（绝不点再次挑战）
+        settlement_res = self._ocr_box(
+            context, image, [960, 540, 320, 180], self.SETTLEMENT_RETURN_EXPECTED
+        )
+        best_settle = getattr(settlement_res, "best_result", None)
+        if best_settle is not None and getattr(best_settle, "box", None):
+            logger.info(
+                f"GoBack 检测到结算页返回按钮: {getattr(best_settle, 'text', '')}，正在退出结算页"
+            )
+            return "GoBack.SettlementReturn", self._click_box(context, best_settle.box)
+
+        # 3. 胜利/掉落过场 TOUCH SCREEN
+        touch_res = self._ocr_box(
+            context, image, [380, 610, 520, 110], self.TOUCH_SCREEN_EXPECTED
+        )
+        best_touch = getattr(touch_res, "best_result", None)
+        if best_touch is not None and getattr(best_touch, "box", None):
+            logger.info("GoBack 检测到结算 TOUCH SCREEN，点击继续推进")
+            return "GoBack.TouchScreen", self._click_box(context, best_touch.box)
+
+        # 4. 首通奖励 / 绿色退出 / 战友申请取消节点
+        for node_name in self.COMBAT_EXIT_RECOVERY_NODES:
+            if getattr(getattr(context, "tasker", None), "stopping", False):
+                return None, False
+            rec = context.run_recognition(node_name, image)
+            if not self._is_recognition_hit(rec):
+                continue
+            action_res = context.run_action(node_name, self._extract_hit_box(rec))
+            return node_name, bool(
+                action_res is not None and getattr(action_res, "success", False)
+            )
+
+        # 5. 常规关闭/取消/继续弹窗（已前置排除转光石复活弹窗）
+        dismiss_res = self._ocr_box(
+            context, image, [160, 340, 960, 340], self.GENERIC_DISMISS_EXPECTED
+        )
+        best_dismiss = getattr(dismiss_res, "best_result", None)
+        if best_dismiss is not None and getattr(best_dismiss, "box", None):
+            txt = str(getattr(best_dismiss, "text", "") or "")
+            if not self._contains_revive_keyword(txt):
+                logger.info(f"GoBack 检测到可关闭弹窗按钮: {txt}")
+                return "GoBack.GenericDismiss", self._click_box(
+                    context, best_dismiss.box
+                )
+
+        return None, False
+
     def _dismiss_known_modal(self, context: Context, image):
         for node_name in self.MODAL_RECOVERY_NODES:
             if getattr(getattr(context, "tasker", None), "stopping", False):
@@ -193,7 +349,7 @@ class GoBack(CustomAction):
             return node_name, bool(
                 action_res is not None and getattr(action_res, "success", False)
             )
-        return None, False
+        return self._recover_non_home_page(context, image)
 
     def run(
         self,

@@ -109,7 +109,11 @@ public partial class App : Application
         {
             OnCloseSoftware = _smokeUiMode
                 ? null
-                : () => dispatcher.BeginInvoke(() => Shutdown()),
+                : () => dispatcher.BeginInvoke(() =>
+                {
+                    (MainWindow as MainWindow)?.MarkExplicitExit();
+                    Shutdown();
+                }),
             OnSwitchProfileWithResult = _smokeUiMode
                 ? null
                 : targetProfileId => _mainViewModel is not null
@@ -148,6 +152,7 @@ public partial class App : Application
         var window = new MainWindow(_mainViewModel);
         var tWinMs = swStartup.ElapsedMilliseconds;
         MainWindow = window;
+        SessionEnding += (_, _) => window.MarkExplicitExit();
 
         _singleInstanceGuard?.StartActivationListener(
             onActivationRequested: () => Dispatcher.BeginInvoke(() => _mainViewModel?.RequestBringToFront()),

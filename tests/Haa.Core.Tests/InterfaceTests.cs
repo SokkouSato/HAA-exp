@@ -19,7 +19,7 @@ public static class InterfaceTests
             Assert.Equal("HAA", zh.Name);
             Assert.Equal(5, zh.Tasks.Count);
             Assert.Equal(4, zh.Resources.Count);
-            Assert.Equal(24, zh.Options.Count);
+            Assert.Equal(25, zh.Options.Count);
             Assert.NotNull(zh.Agent);
             Assert.Equal("HAA", zh.Agent!.Identifier);
             // $start_game must expand via interface_zh.json
@@ -34,8 +34,12 @@ public static class InterfaceTests
             {
                 var locDoc = loader.Load(assetsDir, lang);
                 Assert.False(locDoc.Tasks[0].Label.StartsWith('$'), $"Unexpanded task label in {lang}");
-                Assert.False(locDoc.Options["use_AP_potion"].Label.StartsWith('$'), $"Unexpanded use_AP_potion label in {lang}");
+                Assert.False(locDoc.Options["challenge_goal"].Label.StartsWith('$'), $"Unexpanded challenge_goal label in {lang}");
+                Assert.False(locDoc.Options["challenge_goal_ap_value"].Label.StartsWith('$'), $"Unexpanded challenge_goal_ap_value label in {lang}");
+                Assert.False(locDoc.Options["challenge_goal_count_value"].Label.StartsWith('$'), $"Unexpanded challenge_goal_count_value label in {lang}");
                 Assert.False(locDoc.Options["claim_event_missions"].Label.StartsWith('$'), $"Unexpanded claim_event_missions label in {lang}");
+                Assert.False(locDoc.Options.ContainsKey("select_support_fast"), $"Deleted select_support_fast option must not exist in {lang}");
+                Assert.False(locDoc.Options.ContainsKey("use_AP_potion"), $"Replaced use_AP_potion option must not exist in {lang}");
                 Assert.False(locDoc.Options.ContainsKey("check_special_daily"), $"Obsolete check_special_daily option must be removed in {lang}");
             }
 
@@ -57,19 +61,15 @@ public static class InterfaceTests
                 {
                     Inputs = new Dictionary<string, string> { ["兑换物种类"] = "花朵", ["难度"] = "高难" }
                 },
-                ["play_times"] = new OptionValue
+                ["challenge_goal"] = new OptionValue { Value = "consume_ap" },
+                ["challenge_goal_ap_value"] = new OptionValue
                 {
-                    Inputs = new Dictionary<string, string> { ["挑战次数"] = "12" }
-                },
-                ["use_AP_potion"] = new OptionValue
-                {
-                    Inputs = new Dictionary<string, string> { ["目标补充体力"] = "120" }
+                    Inputs = new Dictionary<string, string> { ["challenge_goal_value"] = "120" }
                 },
                 ["select_team"] = new OptionValue
                 {
                     Inputs = new Dictionary<string, string> { ["输入队伍ID"] = "5" }
                 },
-                ["select_support_fast"] = new OptionValue { Value = "No" },
                 ["json_load"] = new OptionValue
                 {
                     Value = "自定义选择组合",
@@ -153,20 +153,39 @@ public static class InterfaceTests
             Assert.Equal("金币", customDailyRes.PipelineOverride["DailyRes.Custom.Entry"]?["action"]?["param"]?["custom_action_param"]?["name"]?.GetValue<string>());
             Assert.Equal("n2", customDailyRes.PipelineOverride["DailyRes.Custom.Entry"]?["action"]?["param"]?["custom_action_param"]?["difficulty"]?.GetValue<string>());
 
-            // Check int pipeline_type conversion (挑战次数=12 -> JSON number 12, not string "12")
+            // Check consume_ap mode contract: Count=999, PreDrink/Drink1 receive challenge_goal_mode + challenge_goal_value + target_ap
             var countParam = result.PipelineOverride["Global.AutoCombat.Count"]?["action"]?["param"]?["custom_action_param"];
             Assert.NotNull(countParam);
-            Assert.Equal(12, countParam!.GetValue<int>());
+            Assert.Equal(999, countParam!.GetValue<int>());
 
-            // Check target_ap int override from use_AP_potion
-            var preDrinkTargetAp = result.PipelineOverride["Global.AutoCombat.PreDrink"]?["action"]?["param"]?["custom_action_param"]?["target_ap"];
-            var drink1TargetAp = result.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["target_ap"];
-            Assert.NotNull(preDrinkTargetAp);
-            Assert.NotNull(drink1TargetAp);
-            Assert.Equal(120, preDrinkTargetAp!.GetValue<int>());
-            Assert.Equal(120, drink1TargetAp!.GetValue<int>());
+            var preDrinkParam = result.PipelineOverride["Global.AutoCombat.PreDrink"]?["action"]?["param"]?["custom_action_param"];
+            var drink1Param = result.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"];
+            Assert.NotNull(preDrinkParam);
+            Assert.NotNull(drink1Param);
+            Assert.Equal("consume_ap", preDrinkParam!["challenge_goal_mode"]?.GetValue<string>());
+            Assert.Equal(120, preDrinkParam["challenge_goal_value"]!.GetValue<int>());
+            Assert.Equal(120, preDrinkParam["target_ap"]!.GetValue<int>());
+            Assert.Equal("consume_ap", drink1Param!["challenge_goal_mode"]?.GetValue<string>());
+            Assert.Equal(120, drink1Param["challenge_goal_value"]!.GetValue<int>());
+            Assert.Equal(120, drink1Param["target_ap"]!.GetValue<int>());
 
-            // Legacy saved AP potion keys (全体力/半体力/小体力) must safely fall back to target_ap=0 without errors
+            // Check challenge_count mode contract: Count=12, PreDrink/Drink1 receive challenge_goal_mode="challenge_count" + challenge_goal_value=12
+            var countModeSaved = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_AP"] = new OptionValue { Value = "金币n3" },
+                ["challenge_goal"] = new OptionValue { Value = "challenge_count" },
+                ["challenge_goal_count_value"] = new OptionValue
+                {
+                    Inputs = new Dictionary<string, string> { ["challenge_goal_value"] = "12" }
+                },
+            };
+            var countModeRes = OptionCompiler.CompileTaskOverride(doc, "体力作战", countModeSaved);
+            Assert.Equal(0, countModeRes.ValidationErrors.Count, string.Join("; ", countModeRes.ValidationErrors));
+            Assert.Equal(12, countModeRes.PipelineOverride["Global.AutoCombat.Count"]?["action"]?["param"]?["custom_action_param"]?.GetValue<int>());
+            Assert.Equal("challenge_count", countModeRes.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["challenge_goal_mode"]?.GetValue<string>());
+            Assert.Equal(12, countModeRes.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["challenge_goal_value"]?.GetValue<int>());
+
+            // Legacy saved AP potion keys (全体力/半体力/小体力) must safely fall back to consume_ap target_ap=0 without errors
             var legacySaved = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
             {
                 ["choose_stage_AP"] = new OptionValue { Value = "金币n3" },
@@ -181,9 +200,41 @@ public static class InterfaceTests
             Assert.NotNull(legacyTargetAp);
             Assert.Equal(0, legacyTargetAp!.GetValue<int>());
 
-            // Check bool override from select_support_fast = No
-            var fastParam = result.PipelineOverride["Global.AutoCombat.SelectSupportInfo"]?["action"]?["param"]?["custom_action_param"]?["select_support_fast"];
-            Assert.Equal(false, fastParam!.GetValue<bool>());
+            // Legacy play_times on Combat.Entry must fall back to challenge_count mode
+            var legacyPlayTimesSaved = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_AP"] = new OptionValue { Value = "金币n3" },
+                ["play_times"] = new OptionValue
+                {
+                    Inputs = new Dictionary<string, string> { ["挑战次数"] = "7" }
+                },
+            };
+            var legacyTimesRes = OptionCompiler.CompileTaskOverride(doc, "体力作战", legacyPlayTimesSaved);
+            Assert.Equal(0, legacyTimesRes.ValidationErrors.Count, string.Join("; ", legacyTimesRes.ValidationErrors));
+            Assert.Equal(7, legacyTimesRes.PipelineOverride["Global.AutoCombat.Count"]?["action"]?["param"]?["custom_action_param"]?.GetValue<int>());
+            Assert.Equal("challenge_count", legacyTimesRes.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["challenge_goal_mode"]?.GetValue<string>());
+            Assert.Equal(7, legacyTimesRes.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"]?["challenge_goal_value"]?.GetValue<int>());
+
+            // Decoupled formation/support/combat keys compile independently and respect haa_formation_enabled gate
+            var decoupledDisabledFormation = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_AP"] = new OptionValue { Value = "金币n3" },
+                [OptionCompiler.CombatFormationEnabledOptionKey] = new OptionValue { Value = "false" },
+                [OptionCompiler.CombatFormationPresetOptionKey] = new OptionValue { Value = "formations/team_a.json" },
+                [OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = "supports/sup_b.json" },
+                [OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = "combats/fight_c.json" },
+            };
+            var decResOff = OptionCompiler.CompileTaskOverride(doc, "Combat.Entry", decoupledDisabledFormation);
+            Assert.Equal(0, decResOff.ValidationErrors.Count);
+            Assert.True(decResOff.PipelineOverride["Global.AutoCombat.Formation"] is null, "Disabled custom formation must not emit Formation override.");
+            Assert.Equal("supports/sup_b.json", decResOff.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.Equal("combats/fight_c.json", decResOff.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+
+            decoupledDisabledFormation[OptionCompiler.CombatFormationEnabledOptionKey] = new OptionValue { Value = "true" };
+            var decResOn = OptionCompiler.CompileTaskOverride(doc, "Combat.Entry", decoupledDisabledFormation);
+            Assert.Equal("formations/team_a.json", decResOn.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.Equal("supports/sup_b.json", decResOn.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.Equal("combats/fight_c.json", decResOn.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
         });
 
         runner.Add("Interface.OptionCompiler_InvalidRegexProducesValidationError", () =>

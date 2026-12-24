@@ -554,7 +554,7 @@ public sealed class TeamPresetDocument
         return root.ToJsonString(options);
     }
 
-    private static void FillSlot(TeamSlotConfig slot, JsonObject obj)
+    internal static void FillSlot(TeamSlotConfig slot, JsonObject obj)
     {
         slot.CharacterKey = obj["name"]?.GetValue<string>()?.Trim() ?? "";
         slot.LowStarElement = obj["element"]?.GetValue<string>()?.Trim() ?? "";
@@ -566,7 +566,7 @@ public sealed class TeamPresetDocument
         slot.ArId = obj["AR"]?.GetValue<string>()?.Trim() ?? "";
     }
 
-    private static JsonObject SerializeCharacterSlot(TeamSlotConfig slot)
+    internal static JsonObject SerializeCharacterSlot(TeamSlotConfig slot)
     {
         var obj = new JsonObject
         {
@@ -585,7 +585,7 @@ public sealed class TeamPresetDocument
         return obj;
     }
 
-    private static JsonObject SerializeSupportSlot(SupportRuleConfig rule, int position = 6)
+    internal static JsonObject SerializeSupportSlot(SupportRuleConfig rule, int position = 6)
     {
         var obj = new JsonObject
         {
@@ -682,7 +682,7 @@ public sealed class TeamPresetDocument
         return obj;
     }
 
-    private static SupportRuleConfig ParseSupportRule(JsonObject supportObj)
+    internal static SupportRuleConfig ParseSupportRule(JsonObject supportObj)
     {
         if (supportObj["rule"] is JsonObject r)
         {

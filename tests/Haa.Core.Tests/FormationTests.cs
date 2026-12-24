@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Haa.Core.Formation;
+using Haa.Core.Interface;
 
 namespace Haa.Core.Tests;
 
@@ -25,6 +26,9 @@ internal static class FormationTests
         runner.Add("Formation.CatalogIconIndexMatchesOriginalParserItemForItem", () => CatalogIconIndexMatchesOriginalParserItemForItem(repoRoot));
         runner.Add("Formation.CatalogIconIndexFallbackOnMissingOrPartialMiss", CatalogIconIndexFallbackOnMissingOrPartialMiss);
         runner.Add("Formation.CatalogLoadLatencyP95Under30Ms", () => CatalogLoadLatencyP95Under30Ms(repoRoot));
+        runner.Add("Formation.ThreeIndependentDomains_SerializeStrictValidateAndRoundTrip", ThreeIndependentDomains_SerializeStrictValidateAndRoundTrip);
+        runner.Add("Formation.StrictImportValidator_RejectsWrongTypeBadVersionMissingFieldsAndIllegalValues", StrictImportValidator_RejectsWrongTypeBadVersionMissingFieldsAndIllegalValues);
+        runner.Add("Formation.LegacyPresetMigration_SplitsCoupledFileIntoThreeDomainsIdempotently", LegacyPresetMigration_SplitsCoupledFileIntoThreeDomainsIdempotently);
     }
 
     private static void CatalogLoadsRealCharactersAndAr(string repoRoot)
@@ -1074,5 +1078,172 @@ internal static class FormationTests
             $"chars={last!.Characters.Count} ar={last.ArCards.Count} indexHits={last.LoadStats.IndexHits} fallbackScans={last.LoadStats.FallbackScans}");
 
         Assert.True(p95 <= 30.0, $"Expected FormationCatalog.Load p95 <= 30.0 ms, got p95={p95:F2} ms (p50={p50:F2} ms, max={max:F2} ms)");
+    }
+
+    private static void ThreeIndependentDomains_SerializeStrictValidateAndRoundTrip()
+    {
+        // 1. Formation domain
+        var form = FormationPresetDocument.CreateDefault("火系速刷编队");
+        form.Description = "队长+替补";
+        form.Community = "summoners";
+        form.Slots[0].CharacterKey = "moritaka";
+        form.Slots[0].VariantId = 4;
+        form.Slots[0].ArId = "ar_andvari_alberich";
+        form.SetSupportPosition(3);
+
+        var formCode = PresetShareCodec.EncodeFormation(form);
+        Assert.True(formCode.StartsWith(FormationPresetDocument.SharePrefix, StringComparison.Ordinal));
+        var decodedForm = PresetShareCodec.DecodeFormation(formCode);
+        Assert.Equal("火系速刷编队", decodedForm.Name);
+        Assert.Equal("summoners", decodedForm.Community);
+        Assert.Equal("moritaka", decodedForm.Slots[0].CharacterKey);
+        Assert.True(decodedForm.Slots[2].IsSupport);
+
+        // 2. Support strategy domain (emits Python-compatible team.SUPPORT.rule)
+        var sup = SupportStrategyDocument.CreateDefault("高攻助战策略");
+        sup.SupportRule.SearchLevelCount = 6;
+        sup.SupportRule.MaxPagesPerTab = 4;
+        sup.SupportRule.Filters.Add(new SupportFilterBlock { Field = "ATK", Op = "gte", Value = "8000" });
+        sup.SupportRule.SortMode = "expression";
+        sup.SupportRule.SortExpression = "0.4 * HP + 0.6 * ATK";
+
+        var supCode = PresetShareCodec.EncodeSupport(sup);
+        Assert.True(supCode.StartsWith(SupportStrategyDocument.SharePrefix, StringComparison.Ordinal));
+        var decodedSup = PresetShareCodec.DecodeSupport(supCode);
+        Assert.Equal("高攻助战策略", decodedSup.Name);
+        Assert.Equal(6, decodedSup.SupportRule.SearchLevelCount);
+        Assert.Equal(4, decodedSup.SupportRule.MaxPagesPerTab);
+        Assert.Equal(1, decodedSup.SupportRule.Filters.Count);
+        Assert.Contains("\"SUPPORT\"", decodedSup.ToJson());
+
+        // 3. Auto combat domain (both official and custom script modes)
+        var official = CombatStrategyDocument.CreateDefault("官方自动四倍速");
+        official.Mode = "official";
+        official.AutoSkill = true;
+        official.Speed4x = true;
+        var officialJson = official.ToJson();
+        Assert.False(officialJson.Contains("\"fight\""), "Official combat mode must omit fight node so Python enters official auto.");
+        var decodedOfficial = PresetShareCodec.DecodeCombat(PresetShareCodec.EncodeCombat(official));
+        Assert.Equal("official", decodedOfficial.Mode);
+        Assert.True(decodedOfficial.AutoSkill);
+        Assert.True(decodedOfficial.Speed4x);
+
+        var scriptDoc = CombatStrategyDocument.CreateDefault("脚本速刷");
+        scriptDoc.Mode = "script";
+        scriptDoc.FightNode = FightActionValidator.Validate(FightActionValidator.DefaultTemplate).ParsedNode;
+        var decodedScript = PresetShareCodec.DecodeCombat(PresetShareCodec.EncodeCombat(scriptDoc));
+        Assert.Equal("script", decodedScript.Mode);
+        Assert.NotNull(decodedScript.FightNode);
+    }
+
+    private static void StrictImportValidator_RejectsWrongTypeBadVersionMissingFieldsAndIllegalValues()
+    {
+        var formJson = FormationPresetDocument.CreateDefault("编队A").ToJson();
+        var supJson = SupportStrategyDocument.CreateDefault("助战B").ToJson();
+        var cmbJson = CombatStrategyDocument.CreateDefault("战斗C").ToJson();
+
+        // Cross-domain JSON & share code mismatches must fail with clear Chinese errors
+        var cross1 = PresetShareCodec.ValidateImport(PresetDomainKind.Support, formJson);
+        Assert.False(cross1.IsValid);
+        Assert.Contains("类型不匹配", cross1.Error);
+
+        var cross2 = PresetShareCodec.ValidateImport(PresetDomainKind.Combat, supJson);
+        Assert.False(cross2.IsValid);
+        Assert.Contains("类型不匹配", cross2.Error);
+
+        var cross3 = PresetShareCodec.ValidateImport(PresetDomainKind.Formation, cmbJson);
+        Assert.False(cross3.IsValid);
+        Assert.Contains("类型不匹配", cross3.Error);
+
+        var crossCode = PresetShareCodec.ValidateImport(
+            PresetDomainKind.Formation,
+            PresetShareCodec.EncodeSupport(SupportStrategyDocument.CreateDefault("错配分享码")));
+        Assert.False(crossCode.IsValid);
+        Assert.Contains("类型不匹配", crossCode.Error);
+
+        // Missing meta.type, unsupported version, empty name, unknown top-level key
+        Assert.False(PresetShareCodec.ValidateImport(PresetDomainKind.Formation, """{"meta":{"schema_version":3,"name":"x"},"team":{}}""").IsValid);
+        Assert.False(PresetShareCodec.ValidateImport(PresetDomainKind.Formation, """{"meta":{"type":"formation","schema_version":99,"name":"x"},"team":{}}""").IsValid);
+        Assert.False(PresetShareCodec.ValidateImport(PresetDomainKind.Formation, """{"meta":{"type":"formation","schema_version":3,"name":""},"team":{}}""").IsValid);
+        Assert.False(PresetShareCodec.ValidateImport(PresetDomainKind.Formation, """{"meta":{"type":"formation","schema_version":3,"name":"x"},"team":{},"extra":1}""").IsValid);
+
+        // Illegal support values (out-of-range search_level / bad regex / bad sort mode)
+        Assert.False(PresetShareCodec.ValidateImport(PresetDomainKind.Support, """
+            {"meta":{"type":"support","schema_version":3,"name":"bad"},"team":{"SUPPORT":{"rule":{"search_level":99}}}}
+            """).IsValid);
+        Assert.False(PresetShareCodec.ValidateImport(PresetDomainKind.Support, """
+            {"meta":{"type":"support","schema_version":3,"name":"bad"},"team":{"SUPPORT":{"rule":{"custom_filter":true,"filter_expression":"CHAR ~= \"[bad\""}}}}
+            """).IsValid);
+
+        // Illegal combat values (script mode without fight, invalid combat mode)
+        Assert.False(PresetShareCodec.ValidateImport(PresetDomainKind.Combat, """
+            {"meta":{"type":"combat","schema_version":3,"name":"bad"},"combat":{"mode":"script"}}
+            """).IsValid);
+        Assert.False(PresetShareCodec.ValidateImport(PresetDomainKind.Combat, """
+            {"meta":{"type":"combat","schema_version":3,"name":"bad"},"combat":{"mode":"unknown_mode"}}
+            """).IsValid);
+    }
+
+    private static void LegacyPresetMigration_SplitsCoupledFileIntoThreeDomainsIdempotently()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"haa-legacy-split-{Guid.NewGuid():N}");
+        try
+        {
+            var autoDir = Path.Combine(tmp, "data", "auto_combat");
+            Directory.CreateDirectory(autoDir);
+            var legacyPath = Path.Combine(autoDir, "legacy_farm.json");
+            File.WriteAllText(legacyPath, """
+            {
+              "meta": { "name": "旧版混合方案", "schema_version": 2 },
+              "team": {
+                "LEADER": { "name": "moritaka", "id": 4 },
+                "SUPPORT": {
+                  "position": 4,
+                  "rule": {
+                    "search_level": 4,
+                    "max_pages_per_tab": 5,
+                    "filters": [{ "indent": 0, "or": false, "not": false, "field": "ATK", "op": "gte", "value": 7500 }],
+                    "sort": { "mode": "atk", "descending": true },
+                    "fallback": "highest_atk"
+                  }
+                }
+              },
+              "fight": {
+                "pos": { "1": [0, 0] },
+                "action": { "0": { "char": 1, "action": ["U"] } }
+              }
+            }
+            """);
+
+            var first = PresetRepository.MigrateLegacyPresets(tmp);
+            Assert.Equal(1, first.MigratedFormationCount);
+            Assert.Equal(1, first.MigratedSupportCount);
+            Assert.Equal(1, first.MigratedCombatCount);
+            Assert.True(File.Exists(legacyPath), "Original legacy file must never be deleted.");
+            Assert.True(File.Exists(Path.Combine(autoDir, "formations", "legacy_farm.json")));
+            Assert.True(File.Exists(Path.Combine(autoDir, "supports", "legacy_farm.json")));
+            Assert.True(File.Exists(Path.Combine(autoDir, "combats", "legacy_farm.json")));
+
+            // Second run is strictly idempotent (0 new migrations)
+            var second = PresetRepository.MigrateLegacyPresets(tmp);
+            Assert.Equal(0, second.MigratedFormationCount);
+            Assert.Equal(0, second.MigratedSupportCount);
+            Assert.Equal(0, second.MigratedCombatCount);
+
+            // Domain listing deduplicates migrated legacy file so each domain lists exactly 1 item
+            var formList = PresetRepository.ListPresetsByDomain(tmp, PresetDomainKind.Formation);
+            var supList = PresetRepository.ListPresetsByDomain(tmp, PresetDomainKind.Support);
+            var cmbList = PresetRepository.ListPresetsByDomain(tmp, PresetDomainKind.Combat);
+            Assert.Equal(1, formList.Count);
+            Assert.Equal("formations/legacy_farm.json", formList[0].RelativePath);
+            Assert.Equal(1, supList.Count);
+            Assert.Equal("supports/legacy_farm.json", supList[0].RelativePath);
+            Assert.Equal(1, cmbList.Count);
+            Assert.Equal("combats/legacy_farm.json", cmbList[0].RelativePath);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
+        }
     }
 }

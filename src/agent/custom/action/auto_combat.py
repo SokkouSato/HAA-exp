@@ -13,11 +13,22 @@ from utils import (
 import random
 import time
 
+try:
+    import numpy as np
+except (ImportError, ModuleNotFoundError):
+    np = None
+
 # TODO: 修复无法识别skill的问题
 
 
 @AgentServer.custom_action("AutoCombat")
 class AutoCombat(CustomAction):
+    # 正常战斗时左上角 MENU 按钮呈高亮灰白（实测 mean 约 155-171，p90 约 221-240）；
+    # 全灭/复活等弹窗的半透明暗遮罩会将其亮度压低至 mean < 115 或 p90 < 175。
+    MENU_BRIGHT_MEAN_MIN = 115.0
+    MENU_BRIGHT_P90_MIN = 175.0
+    MENU_BRIGHT_PAD_PX = 4
+
     def __init__(self):
         super().__init__()
         self.toolbar_roi = [0, 0, 640, 66]
@@ -220,8 +231,65 @@ class AutoCombat(CustomAction):
             return True
         return False
 
+    @staticmethod
+    def _is_real_image(image) -> bool:
+        shape = getattr(image, "shape", None)
+        return (
+            image is not None
+            and isinstance(shape, tuple)
+            and len(shape) >= 3
+            and shape[0] >= 100
+            and shape[1] >= 100
+        )
+
+    @classmethod
+    def _is_menu_region_bright(cls, image, box) -> bool:
+        """校验 MENU 区域亮度，防止全灭/弹窗暗遮罩下仍把 MENU 当成正常战斗而跳过战败识别。"""
+        if not cls._is_real_image(image):
+            return True
+        if not box or len(box) < 4:
+            return False
+        try:
+            x, y, w, h = int(box[0]), int(box[1]), int(box[2]), int(box[3])
+        except (TypeError, ValueError):
+            return False
+        if w <= 0 or h <= 0:
+            return False
+        img_h, img_w = int(image.shape[0]), int(image.shape[1])
+        pad = cls.MENU_BRIGHT_PAD_PX
+        x1 = max(0, x - pad)
+        y1 = max(0, y - pad)
+        x2 = min(img_w, x + w + pad)
+        y2 = min(img_h, y + h + pad)
+        if x2 <= x1 or y2 <= y1:
+            return False
+        patch = image[y1:y2, x1:x2]
+        if np is not None:
+            arr = np.asarray(patch, dtype=np.float32)
+            if arr.ndim < 3 or arr.shape[2] < 3 or arr.size == 0:
+                return False
+            # MaaFramework cached_image 为 BGR 顺序
+            lum = 0.114 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.299 * arr[:, :, 2]
+            mean_lum = float(lum.mean())
+            p90_lum = float(np.percentile(lum, 90))
+        else:
+            values = [
+                0.114 * float(px[0]) + 0.587 * float(px[1]) + 0.299 * float(px[2])
+                for row in patch
+                for px in row
+            ]
+            if not values:
+                return False
+            values.sort()
+            mean_lum = sum(values) / len(values)
+            p90_lum = values[min(len(values) - 1, int(0.9 * (len(values) - 1)))]
+        return (
+            mean_lum >= cls.MENU_BRIGHT_MEAN_MIN
+            and p90_lum >= cls.MENU_BRIGHT_P90_MIN
+        )
+
     def _is_menu_visible(self, context, current_image) -> bool:
-        """检查战斗顶部工具栏的 MENU 按钮是否可见（42,240px 轻量 OCR）。"""
+        """检查战斗顶部工具栏的 MENU 按钮是否高亮可见（遮罩变暗时返回 False，绝不跳过战败检测）。"""
         menu_res = context.run_recognition(
             "UtilsOCR",
             current_image,
@@ -235,10 +303,18 @@ class AutoCombat(CustomAction):
         )
         if menu_res is None:
             raise RuntimeError("MENU 识别返回 None")
-        return bool(getattr(menu_res, "best_result", None))
+        best = getattr(menu_res, "best_result", None)
+        if not best:
+            return False
+        if not self._is_menu_region_bright(current_image, getattr(best, "box", None)):
+            logger.debug(
+                "检测到 MENU 文字但区域亮度偏低（疑似全灭/弹窗暗遮罩），不跳过战败检测"
+            )
+            return False
+        return True
 
     def _detect_defeat(self, context, current_image) -> bool:
-        """检测战斗失败（GAME OVER/败北/复活弹窗）。"""
+        """检测战斗失败（GAME OVER/败北/全灭复活弹窗）。"""
         defeat_res = context.run_recognition(
             "UtilsOCR",
             current_image,
@@ -251,6 +327,11 @@ class AutoCombat(CustomAction):
                                 r"GAME\s*OVER",
                                 "DEFEAT",
                                 r"QUEST\s*FAILED",
+                                "全队已被打倒",
+                                "全隊已被打倒",
+                                "已被打倒",
+                                "全滅しました",
+                                r"party.*defeated",
                                 "败北",
                                 "敗北",
                                 "全灭",
@@ -263,7 +344,10 @@ class AutoCombat(CustomAction):
                                 "復活",
                                 r"Transient\s*Stone",
                                 "转光石",
+                                "轉光石",
                                 "転光石",
+                                r"撤退.*失去",
+                                r"撤退.*[（(].*AP",
                                 r"Give\s*Up",
                                 "Retire",
                                 "リタイア",
@@ -372,7 +456,15 @@ class AutoCombat(CustomAction):
             return False
 
         logger.info("战斗失败，尝试自动点击撤退并返回...")
-        revive_keywords = ("复活", "復活", "转光石", "転光石", "Transient", "Stone")
+        revive_keywords = (
+            "复活",
+            "復活",
+            "转光石",
+            "轉光石",
+            "転光石",
+            "Transient",
+            "Stone",
+        )
         retreated = False
 
         for step in range(max_steps):
@@ -385,7 +477,7 @@ class AutoCombat(CustomAction):
                 logger.warning(f"战败撤退截图失败: {e}")
                 break
 
-            # 1. 优先识别战败弹窗中的「撤退 / 放弃 / Give Up / Retire」按钮（位于弹窗下半区，绝不点复活）
+            # 1. 优先识别战败弹窗中的「撤退 / 放弃 / Give Up / Retire」按钮（绝不点转光石复活）
             retreat_res = context.run_recognition(
                 "UtilsOCR",
                 img,
@@ -393,7 +485,7 @@ class AutoCombat(CustomAction):
                     "UtilsOCR": {
                         "recognition": {
                             "param": {
-                                "roi": [180, 340, 920, 320],
+                                "roi": [160, 280, 960, 400],
                                 "expected": [
                                     r"撤退.*",
                                     r"放弃.*",
@@ -753,8 +845,38 @@ class AutoCombat(CustomAction):
 
         return current_pos_data
 
-    def _enable_options(self, context, node_name):
+    @staticmethod
+    def _parse_combat_options(raw_data) -> tuple[bool, bool]:
+        """解析战斗策略中的 auto_skill 与 speed_4x 配置，缺失时默认均启用以保持向后兼容。"""
+        if not isinstance(raw_data, dict):
+            return True, True
+        combat_cfg = raw_data.get("combat")
+        if not isinstance(combat_cfg, dict):
+            return True, True
+
+        def _parse_bool(val, default: bool = True) -> bool:
+            if val is None:
+                return default
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, str):
+                low = val.strip().lower()
+                if low in ("false", "0", "no", "off"):
+                    return False
+                if low in ("true", "1", "yes", "on"):
+                    return True
+            return bool(val)
+
+        return (
+            _parse_bool(combat_cfg.get("auto_skill"), True),
+            _parse_bool(combat_cfg.get("speed_4x"), True),
+        )
+
+    def _enable_options(self, context, node_name, *, auto_skill: bool = True):
         """确认菜单、设置内容和返回战斗三个状态，不把点击成功当成页面已切换。"""
+        if not auto_skill:
+            logger.info("当前战斗配置已关闭自动技能，跳过战斗菜单自动技能配置")
+            return True
         deadline = time.monotonic() + 45
         closing = False
         clicked_options = set()
@@ -862,11 +984,16 @@ class AutoCombat(CustomAction):
                 menu = recognize(image, self.toolbar_roi, ["^MENU$"])
                 if menu is None:
                     return False
-                if menu:
+                bright_menu = [
+                    item
+                    for item in menu
+                    if self._is_menu_region_bright(image, getattr(item, "box", None))
+                ]
+                if bright_menu:
                     if closing:
                         logger.info("已确认返回战斗画面")
                         return running()
-                    if not click(menu[0].box):
+                    if not click(bright_menu[0].box):
                         return False
                 elif not closing and self._detect_complete(context):
                     if self.detect_complete_error or self.if_failed:
@@ -1059,29 +1186,30 @@ class AutoCombat(CustomAction):
 
             if param:
                 raw_data = data_io.find_target_files(self.DATA_PATH, param)
-            else:
-                auto_mode = True
-            fight_data = raw_data.get("fight", {}) if raw_data else {}
-            pos_data = fight_data.get("pos", {})
-            action_data = fight_data.get("action", {})
-            auto_mode = not fight_data
+            fight_data = raw_data.get("fight", {}) if isinstance(raw_data, dict) else {}
+            pos_data = fight_data.get("pos", {}) if isinstance(fight_data, dict) else {}
+            action_data = (
+                fight_data.get("action", {}) if isinstance(fight_data, dict) else {}
+            )
+            auto_skill, speed_4x = self._parse_combat_options(raw_data)
+            combat_cfg = raw_data.get("combat") if isinstance(raw_data, dict) else None
+            combat_mode = (
+                str(combat_cfg.get("mode", "")).strip().lower()
+                if isinstance(combat_cfg, dict)
+                else ""
+            )
+            auto_mode = (not fight_data) or (combat_mode == "official")
 
-            if not session.combat_set and not session.auto_combat_mode:
-                if not self._enable_options(context, argv.node_name):
-                    return False
-                if self.if_complete:
-                    return True
-                ensure_speed_4x()
-                session.combat_set = True
-
-            elif not session.combat_set and session.auto_combat_mode:
-                if not disable_auto_combat() or not self._enable_options(
-                    context, argv.node_name
-                ):
-                    return False
-                if self.if_complete:
-                    return True
-                ensure_speed_4x()
+            if not session.combat_set:
+                if auto_skill:
+                    if session.auto_combat_mode and not disable_auto_combat():
+                        return False
+                    if not self._enable_options(context, argv.node_name):
+                        return False
+                    if self.if_complete:
+                        return True
+                if speed_4x:
+                    ensure_speed_4x()
                 session.combat_set = True
 
             if auto_mode:
@@ -1172,12 +1300,23 @@ class AutoCombat(CustomAction):
             result = main()
             if self._defeat_detected and not context.tasker.stopping:
                 self._handle_defeat_retreat(context)
-            return (
+            succeeded = (
                 result
                 and not self.if_failed
                 and not self.detect_complete_error
                 and not context.tasker.stopping
             )
+            if succeeded and self.if_complete:
+                if hasattr(session, "completed_runs"):
+                    session.completed_runs = int(
+                        getattr(session, "completed_runs", 0) or 0
+                    ) + 1
+                stage_cost = int(getattr(session, "stage_ap_cost", 0) or 0)
+                if stage_cost > 0 and hasattr(session, "consumed_ap"):
+                    session.consumed_ap = (
+                        int(getattr(session, "consumed_ap", 0) or 0) + stage_cost
+                    )
+            return succeeded
         finally:
             session.leader_pos = []
             self.detect_complete_error = False

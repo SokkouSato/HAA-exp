@@ -566,7 +566,10 @@ public sealed class SupportRuleRowViewModel : ObservableObject
 }
 
 /// <summary>
-/// Clean MAA-style visual "战斗配队" (2-Row Square Formation + Simple/Custom-Regex Support Rules + Validated Fight Script).
+/// Clean MAA-style visual "编队与策略" decoupled into 3 independent JSON configuration domains:
+/// 1. 自定义编队 (formations/*.json)
+/// 2. 助战策略 (supports/*.json)
+/// 3. 自动战斗 (combats/*.json)
 /// </summary>
 public sealed class CopilotViewModel : ValidatableObservableObject
 {
@@ -592,6 +595,12 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         new("fail", "停止并报错"),
     ];
 
+    public static readonly IReadOnlyList<NamedOption> CombatModeOptions =
+    [
+        new("official", "官方自动作战"),
+        new("script", "自定义战斗脚本"),
+    ];
+
     private readonly string _appRoot;
     private readonly IDialogService _dialogs;
     private readonly ICharacterCatalogService _catalogService;
@@ -599,13 +608,26 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     private readonly Action? _onPresetsChanged;
     private readonly ObservableCollection<CommunityOptionViewModel> _communityOptions = [];
 
-    private PresetSummary? _selectedPreset;
-    private TeamPresetDocument _workingDoc = TeamPresetDocument.CreateDefault();
-    private string _currentFileName = "my_team.json";
+    private PresetDomainKind _activeDomain = PresetDomainKind.Formation;
+
+    // Independent per-domain working documents & selections
+    private FormationPresetDocument _formationDoc = FormationPresetDocument.CreateDefault();
+    private SupportStrategyDocument _supportDoc = SupportStrategyDocument.CreateDefault();
+    private CombatStrategyDocument _combatDoc = CombatStrategyDocument.CreateDefault();
+
+    private PresetSummary? _selectedFormationPreset;
+    private PresetSummary? _selectedSupportPreset;
+    private PresetSummary? _selectedCombatPreset;
+
+    private string _formationFileName = "my_formation.json";
+    private string _supportFileName = "my_support.json";
+    private string _combatFileName = "my_combat.json";
+
     private string _statusMessage = "";
     private bool _isTeamSectionExpanded = true;
     private bool _isSupportRuleExpanded;
     private bool _isAdvancedSectionExpanded;
+    private bool _isJsonPreviewExpanded;
     private bool _isLoadingDoc;
     private string _rawJsonPreview = "";
     private string _selectedCommunityId = "";
@@ -622,10 +644,24 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     private bool _sortDescending = true;
     private Dictionary<string, double> _sortWeights = new(StringComparer.OrdinalIgnoreCase);
     private string _noMatchFallbackMode = "highest_atk";
+    private string _combatMode = "official";
+    private bool _combatAutoSkill = true;
+    private bool _combatSpeed4x = true;
     private string _fightScriptText = "";
     private string _fightScriptError = "";
 
-    public ObservableCollection<PresetSummary> Presets { get; } = [];
+    public ObservableCollection<PresetSummary> FormationPresets { get; } = [];
+    public ObservableCollection<PresetSummary> SupportPresets { get; } = [];
+    public ObservableCollection<PresetSummary> CombatPresets { get; } = [];
+
+    /// <summary>Active domain's preset collection (bound by toolbar ComboBox and kept compatible with legacy callers).</summary>
+    public ObservableCollection<PresetSummary> Presets => _activeDomain switch
+    {
+        PresetDomainKind.Support => SupportPresets,
+        PresetDomainKind.Combat => CombatPresets,
+        _ => FormationPresets
+    };
+
     public ObservableCollection<TeamSlotViewModel> FrontSlots { get; } = [];
     public ObservableCollection<TeamSlotViewModel> SubSlots { get; } = [];
     public ObservableCollection<CommunityOptionViewModel> CommunityOptions
@@ -718,42 +754,257 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     public RelayCommand FormatFightScriptCommand { get; }
     public RelayCommand ClearFightScriptCommand { get; }
 
-    public PresetSummary? SelectedPreset
+    public PresetDomainKind ActiveDomain
     {
-        get => _selectedPreset;
+        get => _activeDomain;
         set
         {
-            if (!SetProperty(ref _selectedPreset, value)) return;
+            if (!SetProperty(ref _activeDomain, value)) return;
+            OnPropertyChanged(nameof(IsFormationDomain));
+            OnPropertyChanged(nameof(IsSupportDomain));
+            OnPropertyChanged(nameof(IsCombatDomain));
+            OnPropertyChanged(nameof(ActiveDomainLabel));
+            OnPropertyChanged(nameof(Presets));
+            OnPropertyChanged(nameof(SelectedPreset));
+            OnPropertyChanged(nameof(PresetName));
+            OnPropertyChanged(nameof(PresetDescription));
+            DeletePresetCommand.RaiseCanExecuteChanged();
+            RefreshDerivedPreviews();
+        }
+    }
+
+    public bool IsFormationDomain
+    {
+        get => _activeDomain == PresetDomainKind.Formation;
+        set { if (value) ActiveDomain = PresetDomainKind.Formation; }
+    }
+
+    public bool IsSupportDomain
+    {
+        get => _activeDomain == PresetDomainKind.Support;
+        set { if (value) ActiveDomain = PresetDomainKind.Support; }
+    }
+
+    public bool IsCombatDomain
+    {
+        get => _activeDomain == PresetDomainKind.Combat;
+        set { if (value) ActiveDomain = PresetDomainKind.Combat; }
+    }
+
+    public string ActiveDomainLabel => _activeDomain switch
+    {
+        PresetDomainKind.Formation => "编队方案",
+        PresetDomainKind.Support => "助战方案",
+        PresetDomainKind.Combat => "战斗方案",
+        _ => "方案"
+    };
+
+    public PresetSummary? SelectedFormationPreset
+    {
+        get => _selectedFormationPreset;
+        set
+        {
+            if (!SetProperty(ref _selectedFormationPreset, value)) return;
+            if (_activeDomain == PresetDomainKind.Formation)
+            {
+                OnPropertyChanged(nameof(SelectedPreset));
+                DeletePresetCommand.RaiseCanExecuteChanged();
+            }
+            if (value is not null)
+                LoadFormationPresetSummary(value);
+        }
+    }
+
+    public PresetSummary? SelectedSupportPreset
+    {
+        get => _selectedSupportPreset;
+        set
+        {
+            if (!SetProperty(ref _selectedSupportPreset, value)) return;
+            if (_activeDomain == PresetDomainKind.Support)
+            {
+                OnPropertyChanged(nameof(SelectedPreset));
+                DeletePresetCommand.RaiseCanExecuteChanged();
+            }
+            if (value is not null)
+                LoadSupportPresetSummary(value);
+        }
+    }
+
+    public PresetSummary? SelectedCombatPreset
+    {
+        get => _selectedCombatPreset;
+        set
+        {
+            if (!SetProperty(ref _selectedCombatPreset, value)) return;
+            if (_activeDomain == PresetDomainKind.Combat)
+            {
+                OnPropertyChanged(nameof(SelectedPreset));
+                DeletePresetCommand.RaiseCanExecuteChanged();
+            }
+            if (value is not null)
+                LoadCombatPresetSummary(value);
+        }
+    }
+
+    public PresetSummary? SelectedPreset
+    {
+        get => _activeDomain switch
+        {
+            PresetDomainKind.Support => _selectedSupportPreset,
+            PresetDomainKind.Combat => _selectedCombatPreset,
+            _ => _selectedFormationPreset
+        };
+        set
+        {
+            switch (_activeDomain)
+            {
+                case PresetDomainKind.Support:
+                    SelectedSupportPreset = value;
+                    break;
+                case PresetDomainKind.Combat:
+                    SelectedCombatPreset = value;
+                    break;
+                default:
+                    SelectedFormationPreset = value;
+                    break;
+            }
             CopyDiagnosticsCommand.RaiseCanExecuteChanged();
             DeletePresetCommand.RaiseCanExecuteChanged();
-            if (value is not null)
-                LoadPresetSummary(value);
+        }
+    }
+
+    public string FormationName
+    {
+        get => _formationDoc.Name;
+        set
+        {
+            var v = value ?? "";
+            if (_formationDoc.Name == v) return;
+            _formationDoc.Name = v;
+            OnPropertyChanged();
+            if (_activeDomain == PresetDomainKind.Formation) OnPropertyChanged(nameof(PresetName));
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
+    public string FormationDescription
+    {
+        get => _formationDoc.Description;
+        set
+        {
+            var v = value ?? "";
+            if (_formationDoc.Description == v) return;
+            _formationDoc.Description = v;
+            OnPropertyChanged();
+            if (_activeDomain == PresetDomainKind.Formation) OnPropertyChanged(nameof(PresetDescription));
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
+    public string SupportName
+    {
+        get => _supportDoc.Name;
+        set
+        {
+            var v = value ?? "";
+            if (_supportDoc.Name == v) return;
+            _supportDoc.Name = v;
+            OnPropertyChanged();
+            if (_activeDomain == PresetDomainKind.Support) OnPropertyChanged(nameof(PresetName));
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
+    public string SupportDescription
+    {
+        get => _supportDoc.Description;
+        set
+        {
+            var v = value ?? "";
+            if (_supportDoc.Description == v) return;
+            _supportDoc.Description = v;
+            OnPropertyChanged();
+            if (_activeDomain == PresetDomainKind.Support) OnPropertyChanged(nameof(PresetDescription));
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
+    public string CombatName
+    {
+        get => _combatDoc.Name;
+        set
+        {
+            var v = value ?? "";
+            if (_combatDoc.Name == v) return;
+            _combatDoc.Name = v;
+            OnPropertyChanged();
+            if (_activeDomain == PresetDomainKind.Combat) OnPropertyChanged(nameof(PresetName));
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
+    public string CombatDescription
+    {
+        get => _combatDoc.Description;
+        set
+        {
+            var v = value ?? "";
+            if (_combatDoc.Description == v) return;
+            _combatDoc.Description = v;
+            OnPropertyChanged();
+            if (_activeDomain == PresetDomainKind.Combat) OnPropertyChanged(nameof(PresetDescription));
+            MarkDirtyAndRefreshPreview();
         }
     }
 
     public string PresetName
     {
-        get => _workingDoc.Name;
+        get => _activeDomain switch
+        {
+            PresetDomainKind.Support => SupportName,
+            PresetDomainKind.Combat => CombatName,
+            _ => FormationName
+        };
         set
         {
-            var v = value ?? "";
-            if (_workingDoc.Name == v) return;
-            _workingDoc.Name = v;
-            OnPropertyChanged();
-            MarkDirtyAndRefreshPreview();
+            switch (_activeDomain)
+            {
+                case PresetDomainKind.Support:
+                    SupportName = value;
+                    break;
+                case PresetDomainKind.Combat:
+                    CombatName = value;
+                    break;
+                default:
+                    FormationName = value;
+                    break;
+            }
         }
     }
 
     public string PresetDescription
     {
-        get => _workingDoc.Description;
+        get => _activeDomain switch
+        {
+            PresetDomainKind.Support => SupportDescription,
+            PresetDomainKind.Combat => CombatDescription,
+            _ => FormationDescription
+        };
         set
         {
-            var v = value ?? "";
-            if (_workingDoc.Description == v) return;
-            _workingDoc.Description = v;
-            OnPropertyChanged();
-            MarkDirtyAndRefreshPreview();
+            switch (_activeDomain)
+            {
+                case PresetDomainKind.Support:
+                    SupportDescription = value;
+                    break;
+                case PresetDomainKind.Combat:
+                    CombatDescription = value;
+                    break;
+                default:
+                    FormationDescription = value;
+                    break;
+            }
         }
     }
 
@@ -786,7 +1037,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         }
     }
 
-    /// <summary>Numeric search level 1..12 (1 = FREE only, N = first N tabs, 12 = all 12 attribute tabs).</summary>
+    /// <summary>检索页数 1..12 (1 = 仅 FREE，N = 前 N 个属性页签，12 = 全部 12 个属性页签)。</summary>
     public int SearchLevelCount
     {
         get => _searchLevelCount;
@@ -924,6 +1175,52 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         }
     }
 
+    public string CombatMode
+    {
+        get => _combatMode;
+        set
+        {
+            var next = string.Equals(value, "script", StringComparison.OrdinalIgnoreCase) ? "script" : "official";
+            if (!SetProperty(ref _combatMode, next)) return;
+            OnPropertyChanged(nameof(IsOfficialCombatMode));
+            OnPropertyChanged(nameof(IsScriptCombatMode));
+            ValidateFightScript(_fightScriptText);
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
+    public bool IsOfficialCombatMode
+    {
+        get => string.Equals(_combatMode, "official", StringComparison.OrdinalIgnoreCase);
+        set { if (value) CombatMode = "official"; }
+    }
+
+    public bool IsScriptCombatMode
+    {
+        get => string.Equals(_combatMode, "script", StringComparison.OrdinalIgnoreCase);
+        set { if (value) CombatMode = "script"; }
+    }
+
+    public bool CombatAutoSkill
+    {
+        get => _combatAutoSkill;
+        set
+        {
+            if (!SetProperty(ref _combatAutoSkill, value)) return;
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
+    public bool CombatSpeed4x
+    {
+        get => _combatSpeed4x;
+        set
+        {
+            if (!SetProperty(ref _combatSpeed4x, value)) return;
+            MarkDirtyAndRefreshPreview();
+        }
+    }
+
     public string FightScriptText
     {
         get => _fightScriptText;
@@ -931,6 +1228,13 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         {
             var next = value ?? "";
             if (!SetProperty(ref _fightScriptText, next)) return;
+            if (!string.IsNullOrWhiteSpace(next) && !IsScriptCombatMode)
+            {
+                _combatMode = "script";
+                OnPropertyChanged(nameof(CombatMode));
+                OnPropertyChanged(nameof(IsOfficialCombatMode));
+                OnPropertyChanged(nameof(IsScriptCombatMode));
+            }
             ValidateFightScript(next);
             MarkDirtyAndRefreshPreview();
         }
@@ -977,6 +1281,12 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             OnPropertyChanged(nameof(ShowFightEditor));
             OnPropertyChanged(nameof(ShowRawJson));
         }
+    }
+
+    public bool IsJsonPreviewExpanded
+    {
+        get => _isJsonPreviewExpanded;
+        set => SetProperty(ref _isJsonPreviewExpanded, value);
     }
 
     private bool _isAdvancedJsonTab;
@@ -1028,48 +1338,119 @@ public sealed class CopilotViewModel : ValidatableObservableObject
 
     public void Refresh()
     {
-        var previousId = SelectedPreset?.Id;
-        var list = PresetRepository.ListPresets(_appRoot);
+        PresetRepository.MigrateLegacyPresets(_appRoot);
 
-        Presets.Clear();
-        foreach (var p in list)
-            Presets.Add(p);
+        RefreshDomainList(
+            PresetDomainKind.Formation,
+            FormationPresets,
+            ref _selectedFormationPreset,
+            nameof(SelectedFormationPreset),
+            LoadFormationPresetSummary,
+            () => LoadFormationDocument(FormationPresetDocument.CreateDefault("我的编队"), "my_formation.json"));
 
-        var next = Presets.FirstOrDefault(p => string.Equals(p.Id, previousId, StringComparison.OrdinalIgnoreCase))
-                   ?? Presets.FirstOrDefault();
+        RefreshDomainList(
+            PresetDomainKind.Support,
+            SupportPresets,
+            ref _selectedSupportPreset,
+            nameof(SelectedSupportPreset),
+            LoadSupportPresetSummary,
+            () => LoadSupportDocument(SupportStrategyDocument.CreateDefault("我的助战策略"), "my_support.json"));
 
-        _selectedPreset = null;
+        RefreshDomainList(
+            PresetDomainKind.Combat,
+            CombatPresets,
+            ref _selectedCombatPreset,
+            nameof(SelectedCombatPreset),
+            LoadCombatPresetSummary,
+            () => LoadCombatDocument(CombatStrategyDocument.CreateDefault("我的自动战斗"), "my_combat.json"));
+
+        OnPropertyChanged(nameof(Presets));
         OnPropertyChanged(nameof(SelectedPreset));
-        SelectedPreset = next;
+        DeletePresetCommand.RaiseCanExecuteChanged();
+        RefreshDerivedPreviews();
+    }
 
-        if (next is null)
-            LoadDocument(TeamPresetDocument.CreateDefault("我的配队"), "my_team.json");
+    private void RefreshDomainList(
+        PresetDomainKind domain,
+        ObservableCollection<PresetSummary> targetCollection,
+        ref PresetSummary? selectedBacking,
+        string selectedPropName,
+        Action<PresetSummary> loader,
+        Action fallbackLoader)
+    {
+        var previousId = selectedBacking?.Id;
+        var list = PresetRepository.ListPresetsByDomain(_appRoot, domain);
+
+        targetCollection.Clear();
+        foreach (var p in list)
+            targetCollection.Add(p);
+
+        var next = targetCollection.FirstOrDefault(p => string.Equals(p.Id, previousId, StringComparison.OrdinalIgnoreCase))
+                   ?? targetCollection.FirstOrDefault();
+
+        selectedBacking = next;
+        OnPropertyChanged(selectedPropName);
+
+        if (next is not null)
+            loader(next);
+        else
+            fallbackLoader();
     }
 
     private IEnumerable<TeamSlotViewModel> AllSlots => FrontSlots.Concat(SubSlots);
 
-    private void LoadPresetSummary(PresetSummary summary)
+    private void LoadFormationPresetSummary(PresetSummary summary)
     {
         try
         {
             var raw = File.ReadAllText(summary.FullPath);
-            var doc = TeamPresetDocument.FromJson(raw, Path.GetFileNameWithoutExtension(summary.FileName));
-            LoadDocument(doc, summary.FileName);
+            var doc = FormationPresetDocument.FromJsonLenient(raw, Path.GetFileNameWithoutExtension(summary.FileName));
+            LoadFormationDocument(doc, summary.FileName);
             StatusMessage = "";
         }
         catch (Exception ex)
         {
-            StatusMessage = $"载入失败：{ex.Message}";
+            StatusMessage = $"载入编队失败：{ex.Message}";
         }
     }
 
-    public void LoadDocument(TeamPresetDocument doc, string fileName)
+    private void LoadSupportPresetSummary(PresetSummary summary)
+    {
+        try
+        {
+            var raw = File.ReadAllText(summary.FullPath);
+            var doc = SupportStrategyDocument.FromJsonLenient(raw, Path.GetFileNameWithoutExtension(summary.FileName));
+            LoadSupportDocument(doc, summary.FileName);
+            StatusMessage = "";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"载入助战策略失败：{ex.Message}";
+        }
+    }
+
+    private void LoadCombatPresetSummary(PresetSummary summary)
+    {
+        try
+        {
+            var raw = File.ReadAllText(summary.FullPath);
+            var doc = CombatStrategyDocument.FromJsonLenient(raw, Path.GetFileNameWithoutExtension(summary.FileName));
+            LoadCombatDocument(doc, summary.FileName);
+            StatusMessage = "";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"载入自动战斗失败：{ex.Message}";
+        }
+    }
+
+    public void LoadFormationDocument(FormationPresetDocument doc, string fileName)
     {
         _isLoadingDoc = true;
         try
         {
-            _workingDoc = doc;
-            _currentFileName = string.IsNullOrWhiteSpace(fileName) ? "my_team.json" : fileName;
+            _formationDoc = doc;
+            _formationFileName = string.IsNullOrWhiteSpace(fileName) ? "my_formation.json" : fileName;
 
             foreach (var slotVm in AllSlots)
             {
@@ -1079,6 +1460,31 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             }
 
             _selectedCommunityId = doc.Community ?? "";
+            OnPropertyChanged(nameof(FormationName));
+            OnPropertyChanged(nameof(FormationDescription));
+            OnPropertyChanged(nameof(SelectedCommunityId));
+            if (_activeDomain == PresetDomainKind.Formation)
+            {
+                OnPropertyChanged(nameof(PresetName));
+                OnPropertyChanged(nameof(PresetDescription));
+            }
+        }
+        finally
+        {
+            _isLoadingDoc = false;
+        }
+
+        RefreshDerivedPreviews();
+    }
+
+    public void LoadSupportDocument(SupportStrategyDocument doc, string fileName)
+    {
+        _isLoadingDoc = true;
+        try
+        {
+            _supportDoc = doc;
+            _supportFileName = string.IsNullOrWhiteSpace(fileName) ? "my_support.json" : fileName;
+
             var rule = doc.SupportRule ?? new SupportRuleConfig();
             _searchLevel = rule.SearchLevel;
             _isNumericSearchLevel = rule.IsNumericSearchLevel;
@@ -1094,8 +1500,6 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             _sortWeights = new Dictionary<string, double>(rule.SortWeights, StringComparer.OrdinalIgnoreCase);
             _noMatchFallbackMode = TeamPresetDocument.NormalizeFallbackMode(rule.FallbackMode);
 
-            _fightScriptText = FightActionValidator.FormatNode(doc.FightNode);
-            ValidateFightScript(_fightScriptText);
             SyncFilterExpressionValidation();
             SyncSortExpressionValidation();
 
@@ -1109,9 +1513,13 @@ public sealed class CopilotViewModel : ValidatableObservableObject
                 RuleRows.Add(row);
             }
 
-            OnPropertyChanged(nameof(PresetName));
-            OnPropertyChanged(nameof(PresetDescription));
-            OnPropertyChanged(nameof(SelectedCommunityId));
+            OnPropertyChanged(nameof(SupportName));
+            OnPropertyChanged(nameof(SupportDescription));
+            if (_activeDomain == PresetDomainKind.Support)
+            {
+                OnPropertyChanged(nameof(PresetName));
+                OnPropertyChanged(nameof(PresetDescription));
+            }
             OnPropertyChanged(nameof(SearchLevel));
             OnPropertyChanged(nameof(SearchLevelCount));
             OnPropertyChanged(nameof(MaxPagesPerTab));
@@ -1129,6 +1537,43 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             OnPropertyChanged(nameof(IsFormulaValid));
             OnPropertyChanged(nameof(FormulaErrorMessage));
             OnPropertyChanged(nameof(HasFormulaError));
+        }
+        finally
+        {
+            _isLoadingDoc = false;
+        }
+
+        RefreshDerivedPreviews();
+    }
+
+    public void LoadCombatDocument(CombatStrategyDocument doc, string fileName)
+    {
+        _isLoadingDoc = true;
+        try
+        {
+            _combatDoc = doc;
+            _combatFileName = string.IsNullOrWhiteSpace(fileName) ? "my_combat.json" : fileName;
+
+            _combatMode = string.Equals(doc.Mode, "script", StringComparison.OrdinalIgnoreCase) && doc.FightNode is not null
+                ? "script"
+                : "official";
+            _combatAutoSkill = doc.AutoSkill;
+            _combatSpeed4x = doc.Speed4x;
+            _fightScriptText = FightActionValidator.FormatNode(doc.FightNode);
+            ValidateFightScript(_fightScriptText);
+
+            OnPropertyChanged(nameof(CombatName));
+            OnPropertyChanged(nameof(CombatDescription));
+            if (_activeDomain == PresetDomainKind.Combat)
+            {
+                OnPropertyChanged(nameof(PresetName));
+                OnPropertyChanged(nameof(PresetDescription));
+            }
+            OnPropertyChanged(nameof(CombatMode));
+            OnPropertyChanged(nameof(IsOfficialCombatMode));
+            OnPropertyChanged(nameof(IsScriptCombatMode));
+            OnPropertyChanged(nameof(CombatAutoSkill));
+            OnPropertyChanged(nameof(CombatSpeed4x));
             OnPropertyChanged(nameof(FightScriptText));
         }
         finally
@@ -1137,6 +1582,14 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         }
 
         RefreshDerivedPreviews();
+    }
+
+    /// <summary>Legacy compatibility helper: loads all 3 parts of a combined TeamPresetDocument.</summary>
+    public void LoadDocument(TeamPresetDocument doc, string fileName)
+    {
+        LoadFormationDocument(FormationPresetDocument.FromTeamPreset(doc), fileName);
+        LoadSupportDocument(SupportStrategyDocument.FromTeamPreset(doc), fileName);
+        LoadCombatDocument(CombatStrategyDocument.FromTeamPreset(doc), fileName);
     }
 
     private static string NormalizeTieBreakerMode(string? mode)
@@ -1152,15 +1605,45 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         return m is "prefer_friend" or "only_friend" or "any" ? m : "prefer_friend";
     }
 
-    public TeamPresetDocument BuildDocumentFromUi()
+    public FormationPresetDocument BuildFormationDocumentFromUi()
     {
-        _workingDoc.Slots = AllSlots.Select(s => s.ToModel()).ToList();
-        _workingDoc.Community = SelectedCommunityId;
-        _workingDoc.SupportRule = BuildRuleFromUi();
+        _formationDoc.Slots = AllSlots.Select(s => s.ToModel()).ToList();
+        _formationDoc.Community = SelectedCommunityId;
+        return _formationDoc;
+    }
+
+    public SupportStrategyDocument BuildSupportDocumentFromUi()
+    {
+        _supportDoc.SupportRule = BuildRuleFromUi();
+        return _supportDoc;
+    }
+
+    public CombatStrategyDocument BuildCombatDocumentFromUi()
+    {
+        _combatDoc.Mode = _combatMode;
+        _combatDoc.AutoSkill = _combatAutoSkill;
+        _combatDoc.Speed4x = _combatSpeed4x;
         var fightRes = FightActionValidator.Validate(_fightScriptText);
         if (fightRes.IsValid)
-            _workingDoc.FightNode = fightRes.ParsedNode?.DeepClone();
-        return _workingDoc;
+            _combatDoc.FightNode = IsScriptCombatMode ? fightRes.ParsedNode?.DeepClone() : null;
+        return _combatDoc;
+    }
+
+    /// <summary>Legacy combined view built from the 3 independent domain editors.</summary>
+    public TeamPresetDocument BuildDocumentFromUi()
+    {
+        var form = BuildFormationDocumentFromUi();
+        var sup = BuildSupportDocumentFromUi();
+        var cmb = BuildCombatDocumentFromUi();
+        return new TeamPresetDocument
+        {
+            Name = PresetName,
+            Description = PresetDescription,
+            Slots = form.Slots,
+            Community = form.Community,
+            SupportRule = sup.SupportRule,
+            FightNode = cmb.FightNode?.DeepClone(),
+        };
     }
 
     public SupportRuleConfig BuildRuleFromUi()
@@ -1193,7 +1676,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
         return rule;
     }
 
-    /// <summary>Adds a plain AND condition row (defaults to ATK ≥ 7000).</summary>
+    /// <summary>Adds a plain AND condition row (defaults to ATK >= 7000).</summary>
     public void AddRuleRow()
     {
         var row = new SupportRuleRowViewModel(
@@ -1258,6 +1741,7 @@ public sealed class CopilotViewModel : ValidatableObservableObject
 
     private void FillFightTemplate()
     {
+        CombatMode = "script";
         FightScriptText = FightActionValidator.DefaultTemplate;
     }
 
@@ -1305,7 +1789,12 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             }
         }
 
-        RawJsonPreview = BuildDocumentFromUi().ToJson(indented: true);
+        RawJsonPreview = _activeDomain switch
+        {
+            PresetDomainKind.Support => BuildSupportDocumentFromUi().ToJson(indented: true),
+            PresetDomainKind.Combat => BuildCombatDocumentFromUi().ToJson(indented: true),
+            _ => BuildFormationDocumentFromUi().ToJson(indented: true)
+        };
         OnPropertyChanged(nameof(InfoViewHint));
     }
 
@@ -1358,81 +1847,138 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     private void OnSetSlotAsSupport(TeamSlotViewModel target)
     {
         if (target.IsLeader || target.IsSupport) return;
-        var doc = BuildDocumentFromUi();
+        var doc = BuildFormationDocumentFromUi();
         doc.SetSupportPosition(target.Position);
-        LoadDocument(doc, _currentFileName);
+        LoadFormationDocument(doc, _formationFileName);
     }
 
     private void CreateNewPreset()
     {
-        var name = _dialogs.PromptText("新建配队", "配队名称", "新配队");
+        var label = PresetSchemaValidator.GetDomainLabelZh(_activeDomain);
+        var defaultName = _activeDomain switch
+        {
+            PresetDomainKind.Support => "新助战策略",
+            PresetDomainKind.Combat => "新自动战斗",
+            _ => "新编队"
+        };
+        var name = _dialogs.PromptText($"新建{label}", "名称", defaultName);
         if (string.IsNullOrWhiteSpace(name)) return;
         var fileName = TeamPresetDocument.SanitizePresetFileName(name);
-        var doc = TeamPresetDocument.CreateDefault(name.Trim());
-        LoadDocument(doc, fileName);
+        switch (_activeDomain)
+        {
+            case PresetDomainKind.Support:
+                LoadSupportDocument(SupportStrategyDocument.CreateDefault(name.Trim()), fileName);
+                break;
+            case PresetDomainKind.Combat:
+                LoadCombatDocument(CombatStrategyDocument.CreateDefault(name.Trim()), fileName);
+                break;
+            default:
+                LoadFormationDocument(FormationPresetDocument.CreateDefault(name.Trim()), fileName);
+                break;
+        }
         StatusMessage = "";
     }
 
-    private bool ValidateBeforeExportOrSave()
+    private bool ValidateActiveDomainBeforeSaveOrExport()
     {
-        if (!IsFilterExpressionValid)
+        switch (_activeDomain)
         {
-            _dialogs.Alert("自定义规则错误", FilterExpressionError, isError: true);
-            return false;
+            case PresetDomainKind.Support:
+                if (!IsFilterExpressionValid)
+                {
+                    _dialogs.Alert("自定义规则错误", FilterExpressionError, isError: true);
+                    return false;
+                }
+                if (!IsFormulaValid)
+                {
+                    _dialogs.Alert("公式错误", FormulaErrorMessage, isError: true);
+                    return false;
+                }
+                return true;
+
+            case PresetDomainKind.Combat:
+                ValidateFightScript(_fightScriptText);
+                if (!IsFightScriptValid)
+                {
+                    _dialogs.Alert("自动战斗脚本错误", FightScriptError, isError: true);
+                    return false;
+                }
+                if (IsScriptCombatMode && string.IsNullOrWhiteSpace(_fightScriptText))
+                {
+                    _dialogs.Alert("自动战斗脚本错误", "自定义战斗脚本模式下脚本内容不能为空，请填写脚本或切换为官方自动作战", isError: true);
+                    return false;
+                }
+                return true;
+
+            default:
+                return true;
         }
-        if (!IsFormulaValid)
-        {
-            _dialogs.Alert("公式错误", FormulaErrorMessage, isError: true);
-            return false;
-        }
-        if (!IsFightScriptValid)
-        {
-            _dialogs.Alert("作战动作格式错误", FightScriptError, isError: true);
-            return false;
-        }
-        return true;
     }
+
+    private string GetCurrentDomainFileName() => _activeDomain switch
+    {
+        PresetDomainKind.Support => _supportFileName,
+        PresetDomainKind.Combat => _combatFileName,
+        _ => _formationFileName
+    };
 
     private void SaveCurrentPreset()
     {
-        if (!ValidateBeforeExportOrSave()) return;
+        if (!ValidateActiveDomainBeforeSaveOrExport()) return;
 
-        var targetFile = _currentFileName;
+        var targetFile = GetCurrentDomainFileName();
+        var domainLabel = PresetSchemaValidator.GetDomainLabelZh(_activeDomain);
         if (SelectedPreset is { IsUserCustom: false } || string.IsNullOrWhiteSpace(targetFile))
         {
-            var suggested = string.IsNullOrWhiteSpace(PresetName) ? "custom_team" : PresetName;
-            var prompted = _dialogs.PromptText("保存配队", "文件名", suggested);
+            var suggested = string.IsNullOrWhiteSpace(PresetName) ? "custom_preset" : PresetName;
+            var prompted = _dialogs.PromptText($"保存{domainLabel}", "文件名", suggested);
             if (string.IsNullOrWhiteSpace(prompted)) return;
             targetFile = prompted;
         }
 
-        PersistPreset(targetFile);
+        PersistActiveDomainPreset(targetFile);
     }
 
     private void SaveAsNewPreset()
     {
-        if (!ValidateBeforeExportOrSave()) return;
+        if (!ValidateActiveDomainBeforeSaveOrExport()) return;
 
-        var suggested = Path.GetFileNameWithoutExtension(_currentFileName);
+        var suggested = Path.GetFileNameWithoutExtension(GetCurrentDomainFileName());
         var prompted = _dialogs.PromptText("另存为", "文件名", string.IsNullOrWhiteSpace(suggested) ? PresetName : suggested);
         if (string.IsNullOrWhiteSpace(prompted)) return;
-        PersistPreset(prompted);
+        PersistActiveDomainPreset(prompted);
     }
 
-    private void PersistPreset(string rawFileName)
+    private void PersistActiveDomainPreset(string rawFileName)
     {
         try
         {
-            var doc = BuildDocumentFromUi();
-            var savedPath = TeamPresetDocument.SaveUserPreset(_appRoot, rawFileName, doc);
+            string savedPath;
+            switch (_activeDomain)
+            {
+                case PresetDomainKind.Support:
+                    savedPath = SupportStrategyDocument.SaveUserPreset(_appRoot, rawFileName, BuildSupportDocumentFromUi());
+                    break;
+                case PresetDomainKind.Combat:
+                    savedPath = CombatStrategyDocument.SaveUserPreset(_appRoot, rawFileName, BuildCombatDocumentFromUi());
+                    break;
+                default:
+                    savedPath = FormationPresetDocument.SaveUserPreset(_appRoot, rawFileName, BuildFormationDocumentFromUi());
+                    break;
+            }
+
             var savedName = Path.GetFileName(savedPath);
+            var expectedRel = $"{PresetSchemaValidator.GetDomainSubdirectory(_activeDomain)}/{savedName}";
             Refresh();
-            var match = Presets.FirstOrDefault(p => string.Equals(p.FileName, savedName, StringComparison.OrdinalIgnoreCase) && p.IsUserCustom);
+
+            var match = Presets.FirstOrDefault(p =>
+                string.Equals(p.RelativePath, expectedRel, StringComparison.OrdinalIgnoreCase) && p.IsUserCustom);
             if (match is not null)
                 SelectedPreset = match;
+
             _onPresetsChanged?.Invoke();
             StatusMessage = "";
-            _dialogs.ShowToast("HAA", $"已保存配队：{savedName}", systemNotify: false);
+            _dialogs.ShowToast("HAA", $"已保存{PresetSchemaValidator.GetDomainLabelZh(_activeDomain)}：{savedName}", systemNotify: false);
         }
         catch (Exception ex)
         {
@@ -1443,7 +1989,8 @@ public sealed class CopilotViewModel : ValidatableObservableObject
     private void DeleteSelectedPreset()
     {
         if (SelectedPreset is not { IsUserCustom: true } target) return;
-        if (!_dialogs.Confirm("删除配队", $"确定删除「{target.RelativePath}」？"))
+        var label = PresetSchemaValidator.GetDomainLabelZh(_activeDomain);
+        if (!_dialogs.Confirm($"删除{label}", $"确定删除「{target.RelativePath}」？"))
             return;
 
         if (TeamPresetDocument.DeleteUserPreset(_appRoot, target.FullPath))
@@ -1451,32 +1998,119 @@ public sealed class CopilotViewModel : ValidatableObservableObject
             Refresh();
             _onPresetsChanged?.Invoke();
             StatusMessage = "";
-            _dialogs.ShowToast("HAA", $"已删除配队：{target.RelativePath}", systemNotify: false);
+            _dialogs.ShowToast("HAA", $"已删除{label}：{target.RelativePath}", systemNotify: false);
         }
     }
 
     private void OpenShareDialog()
     {
-        if (!ValidateBeforeExportOrSave()) return;
-        var doc = BuildDocumentFromUi();
-        _dialogs.ShowTeamShareDialog(doc, _currentFileName);
+        if (!ValidateActiveDomainBeforeSaveOrExport()) return;
+
+        switch (_activeDomain)
+        {
+            case PresetDomainKind.Support:
+                {
+                    var doc = BuildSupportDocumentFromUi();
+                    _dialogs.ShowDomainShareDialog(
+                        PresetDomainKind.Support,
+                        doc.Name,
+                        PresetShareCodec.EncodeSupport(doc),
+                        doc.ToJson(indented: true),
+                        _supportFileName);
+                    break;
+                }
+            case PresetDomainKind.Combat:
+                {
+                    var doc = BuildCombatDocumentFromUi();
+                    _dialogs.ShowDomainShareDialog(
+                        PresetDomainKind.Combat,
+                        doc.Name,
+                        PresetShareCodec.EncodeCombat(doc),
+                        doc.ToJson(indented: true),
+                        _combatFileName);
+                    break;
+                }
+            default:
+                {
+                    var doc = BuildFormationDocumentFromUi();
+                    _dialogs.ShowDomainShareDialog(
+                        PresetDomainKind.Formation,
+                        doc.Name,
+                        PresetShareCodec.EncodeFormation(doc),
+                        doc.ToJson(indented: true),
+                        _formationFileName);
+                    break;
+                }
+        }
     }
 
     private void OpenImportDialog()
     {
-        var imported = _dialogs.ShowTeamImportDialog();
-        if (imported is null) return;
-        var suggestedFile = TeamPresetDocument.SanitizePresetFileName(string.IsNullOrWhiteSpace(imported.Name) ? "imported_team" : imported.Name);
-        LoadDocument(imported, suggestedFile);
+        var imported = _dialogs.ShowDomainImportDialog(_activeDomain);
+        if (string.IsNullOrWhiteSpace(imported))
+            return;
+
+        if (!TryImportFromText(_activeDomain, imported, out var error))
+        {
+            _dialogs.Alert("导入校验失败", error, isError: true);
+            return;
+        }
+
+        _dialogs.ShowToast("HAA", $"已导入{PresetSchemaValidator.GetDomainLabelZh(_activeDomain)}：{PresetName}", systemNotify: false);
+    }
+
+    /// <summary>
+    /// Strictly validates and imports raw share code or JSON into the specified domain.
+    /// Rejects invalid payloads with a clear Chinese error without mutating any current configuration.
+    /// </summary>
+    public bool TryImportFromText(PresetDomainKind domain, string rawText, out string error)
+    {
+        var validation = PresetShareCodec.ValidateImport(domain, rawText);
+        if (!validation.IsValid)
+        {
+            error = validation.Error;
+            StatusMessage = $"导入失败：{validation.Error}";
+            return false;
+        }
+
+        switch (domain)
+        {
+            case PresetDomainKind.Formation:
+                {
+                    var doc = FormationPresetDocument.FromJsonStrict(validation.NormalizedJson);
+                    var suggested = TeamPresetDocument.SanitizePresetFileName(string.IsNullOrWhiteSpace(doc.Name) ? "imported_formation" : doc.Name);
+                    LoadFormationDocument(doc, suggested);
+                    break;
+                }
+            case PresetDomainKind.Support:
+                {
+                    var doc = SupportStrategyDocument.FromJsonStrict(validation.NormalizedJson);
+                    var suggested = TeamPresetDocument.SanitizePresetFileName(string.IsNullOrWhiteSpace(doc.Name) ? "imported_support" : doc.Name);
+                    LoadSupportDocument(doc, suggested);
+                    break;
+                }
+            case PresetDomainKind.Combat:
+                {
+                    var doc = CombatStrategyDocument.FromJsonStrict(validation.NormalizedJson);
+                    var suggested = TeamPresetDocument.SanitizePresetFileName(string.IsNullOrWhiteSpace(doc.Name) ? "imported_combat" : doc.Name);
+                    LoadCombatDocument(doc, suggested);
+                    break;
+                }
+            default:
+                error = "未知的配置模块类型";
+                return false;
+        }
+
         StatusMessage = "";
-        _dialogs.ShowToast("HAA", $"已导入配队：{imported.Name}", systemNotify: false);
+        error = "";
+        return true;
     }
 
     private void CopyDiagnostics()
     {
         var text = SelectedPreset is not null
             ? $"预设：{SelectedPreset.RelativePath}\n来源：{(SelectedPreset.IsUserCustom ? "用户自定义" : "内置")}\n路径：{SelectedPreset.FullPath}\n\n{RawJsonPreview}"
-            : $"预设：{_currentFileName}（未保存）\n\n{RawJsonPreview}";
+            : $"预设：{GetCurrentDomainFileName()}（未保存）\n\n{RawJsonPreview}";
         _dialogs.CopyToClipboard(text);
         _dialogs.ShowToast("HAA", "已复制 JSON 到剪贴板", systemNotify: false);
     }

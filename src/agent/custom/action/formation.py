@@ -22,7 +22,15 @@ except (ImportError, ModuleNotFoundError):
 try:
     from utils import avatar_identifier
 except (ImportError, ModuleNotFoundError):
-    avatar_identifier = None
+    import importlib.util as _ilu_ai
+
+    _ai_path = Path(__file__).resolve().parents[2] / "utils" / "avatar_identifier.py"
+    if _ai_path.is_file():
+        _ai_spec = _ilu_ai.spec_from_file_location("haa_avatar_identifier", _ai_path)
+        avatar_identifier = _ilu_ai.module_from_spec(_ai_spec)
+        _ai_spec.loader.exec_module(avatar_identifier)
+    else:
+        avatar_identifier = None
 
 try:
     from utils import tiny_ocr_ctypes
@@ -862,6 +870,468 @@ class Formation(CustomAction):
         logger.error("尚未进入编队界面（未检测到编队消耗或槽位标题），已中止编队")
         return False, None
 
+    @staticmethod
+    def _get_support_target_pos(team_info: dict) -> int:
+        for key, val in team_info.items():
+            if str(key).upper() == "SUPPORT" and isinstance(val, dict):
+                explicit_pos = val.get("position")
+                if isinstance(explicit_pos, int) and 1 <= explicit_pos <= 6:
+                    return explicit_pos
+                if isinstance(explicit_pos, str) and explicit_pos.isdigit():
+                    p = int(explicit_pos)
+                    if 1 <= p <= 6:
+                        return p
+        pos = 1
+        for key in team_info.keys():
+            if key in ["LEADER", "community"]:
+                continue
+            if str(key).isdigit() and 2 <= int(key) <= 6:
+                pos = max(pos + 1, int(key))
+                continue
+            pos += 1
+            if str(key).upper() == "SUPPORT":
+                return min(6, max(2, pos))
+        return 6
+
+    @staticmethod
+    def _build_target_role_map(team_info: dict, support_pos_hint: int) -> dict[int, str]:
+        role_map: dict[int, str] = {}
+        leader_val = team_info.get("LEADER")
+        if isinstance(leader_val, dict) and str(leader_val.get("name", "")).strip():
+            role_map[1] = "LEADER"
+        role_map[support_pos_hint] = "SUPPORT"
+
+        seq_pos = 1
+        for key, val in team_info.items():
+            if key in ("LEADER", "community") or str(key).upper() == "SUPPORT":
+                if str(key).upper() == "SUPPORT":
+                    seq_pos = max(seq_pos + 1, support_pos_hint)
+                continue
+            if not isinstance(val, dict) or not str(val.get("name", "")).strip():
+                continue
+            key_str = str(key).strip()
+            if key_str.isdigit() and 2 <= int(key_str) <= 6:
+                target_pos = int(key_str)
+                seq_pos = max(seq_pos + 1, target_pos)
+            else:
+                seq_pos += 1
+                while seq_pos in role_map and seq_pos < 6:
+                    seq_pos += 1
+                target_pos = min(6, seq_pos)
+            role_map[target_pos] = key_str
+        return role_map
+
+    @staticmethod
+    def _build_combat_role_plan(
+        target_map: dict[int, str],
+        support_source: int | None,
+        support_target: int,
+        total_slots: int,
+    ) -> dict[int, tuple[int, str]]:
+        """返回 {当前屏幕槽位 current_pos: (最终逻辑槽位 final_pos, role_key)}，确保空前排不会把替补位前移。"""
+
+        def _runtime_pos_to_final_pos(pos: int) -> int:
+            if not support_source or support_source == support_target:
+                return pos
+            if support_source < support_target:
+                if support_source < pos <= support_target:
+                    return pos - 1
+                return pos
+            if support_target <= pos < support_source:
+                return pos + 1
+            return pos
+
+        plan: dict[int, tuple[int, str]] = {}
+        for pos in range(1, total_slots + 1):
+            if support_source and pos == support_source:
+                continue
+            final_pos = _runtime_pos_to_final_pos(pos)
+            role_key = target_map.get(final_pos)
+            if not role_key or role_key == "SUPPORT":
+                continue
+            plan[pos] = (final_pos, role_key)
+        return plan
+
+    @staticmethod
+    def _is_real_nonblank_image(image) -> bool:
+        shape = getattr(image, "shape", None)
+        if image is None or not isinstance(shape, tuple) or len(shape) < 3:
+            return False
+        if np is not None and isinstance(image, np.ndarray):
+            return float(image.std()) >= 1.0
+        return True
+
+    @staticmethod
+    def _extract_slot_portrait_crops(image, col_x: int, col_w: int) -> list:
+        """从编队槽位卡片区域截取居中正方形头像裁剪块，供 avatar_identifier 快速匹配。"""
+        if np is None or not isinstance(image, np.ndarray) or image.ndim < 3:
+            return []
+        img_h, img_w = image.shape[:2]
+        box_size = max(48, min(116, col_w - 24))
+        x0 = max(0, min(img_w - box_size, col_x + (col_w - box_size) // 2))
+        x1 = min(img_w, x0 + box_size)
+        crops = []
+        for y0 in (170, 210, 250):
+            if y0 + box_size > img_h:
+                continue
+            crop = image[y0 : y0 + box_size, x0:x1]
+            if crop.shape[0] >= 32 and crop.shape[1] >= 32:
+                crops.append(crop)
+        return crops
+
+    @staticmethod
+    def _avatar_v2_ready() -> bool:
+        return (
+            avatar_identifier is not None
+            and hasattr(avatar_identifier, "load_v2_index")
+            and avatar_identifier.load_v2_index() is not None
+        )
+
+    def _verify_slot_character(
+        self, context: Context, current_image, col_x: int, col_w: int, character: dict
+    ) -> bool:
+        """校验单个编队槽位卡片是否匹配目标角色；优先 avatar_identifier 快识，未确认时回退 TraverseMatch。"""
+        if not isinstance(character, dict):
+            return False
+        expected_name = str(character.get("name", "")).strip().lower()
+        if not expected_name:
+            return False
+        expected_id = self._normalize_character_id(character.get("id"))
+        expected_id_int = int(expected_id) if expected_id.isdigit() else 0
+        expected_elem = str(character.get("element", "")).strip().lower()
+
+        if self._avatar_v2_ready() and self._is_real_nonblank_image(current_image):
+            for crop in self._extract_slot_portrait_crops(current_image, col_x, col_w):
+                try:
+                    hit = avatar_identifier.identify_avatar_fast(crop)
+                except Exception as exc:
+                    logger.debug(f"编队槽位 avatar_identifier 校验异常: {exc}")
+                    hit = None
+                if not hit or not hit.get("matched"):
+                    continue
+                got_name = str(hit.get("character_name") or "").strip().lower()
+                got_id = int(hit.get("character_id") or 0)
+                got_elem = str(hit.get("element") or "").strip().lower()
+                elem_unknown = bool(hit.get("element_unknown"))
+                if got_name != expected_name:
+                    return False
+                if expected_id_int > 0:
+                    if got_id == 0:
+                        break
+                    if got_id != expected_id_int:
+                        return False
+                if expected_elem:
+                    if elem_unknown:
+                        break
+                    if got_elem != expected_elem:
+                        return False
+                return True
+
+        slot_roi = [col_x, 145, col_w, 440]
+        choose_finish = context.run_recognition(
+            "TraverseMatch",
+            current_image,
+            pipeline_override={
+                "TraverseMatch": {
+                    "recognition": {
+                        "type": "Custom",
+                        "param": {
+                            "custom_recognition": "TraverseMatch",
+                            "custom_recognition_param": {
+                                "name": expected_name,
+                                "id": expected_id,
+                                "element": expected_elem,
+                                "roi": slot_roi,
+                                "single_target": True,
+                            },
+                        },
+                    }
+                }
+            },
+        )
+        choose_results = list(getattr(choose_finish, "filtered_results", []) or [])
+        if len(choose_results) == 1:
+            cand_box = getattr(choose_results[0], "box", None)
+            if (
+                cand_box
+                and len(cand_box) >= 4
+                and cand_box[2] >= 20
+                and cand_box[3] >= 20
+                and not (
+                    cand_box[0] == 0
+                    and cand_box[1] == 0
+                    and cand_box[2] == 1
+                    and cand_box[3] == 1
+                )
+            ):
+                return True
+        return False
+
+    def _verify_slot_ar(
+        self, context: Context, current_image, col_x: int, col_w: int, ar_name: str
+    ) -> bool:
+        """校验单个编队槽位底部装备的 AR 卡是否与目标一致。"""
+        ar_data = self.AR_DATA.get(ar_name, "")
+        if not isinstance(ar_data, dict):
+            return False
+        ar_path = self._normalize_template_path(ar_data.get("path"))
+        if not ar_path:
+            return False
+
+        if (
+            self._avatar_v2_ready()
+            and hasattr(avatar_identifier, "identify_ar_fast")
+            and self._is_real_nonblank_image(current_image)
+            and np is not None
+            and isinstance(current_image, np.ndarray)
+        ):
+            img_h, img_w = current_image.shape[:2]
+            x0 = max(0, col_x + 15)
+            x1 = min(img_w, col_x + max(40, col_w - 15))
+            y0, y1 = 585, min(img_h, 681)
+            if x1 - x0 >= 32 and y1 - y0 >= 32:
+                try:
+                    ar_hit = avatar_identifier.identify_ar_fast(
+                        current_image[y0:y1, x0:x1]
+                    )
+                    if ar_hit and ar_hit.get("matched"):
+                        return str(ar_hit.get("ar_key") or "") == ar_name
+                except Exception as exc:
+                    logger.debug(f"编队槽位 AR 快识异常: {exc}")
+
+        ar_res = context.run_recognition(
+            "UtilsFeatureMatch",
+            current_image,
+            pipeline_override={
+                "UtilsFeatureMatch": {
+                    "recognition": {
+                        "param": {
+                            "template": str(ar_path),
+                            "roi": [col_x, 585, col_w, 96],
+                        }
+                    }
+                }
+            },
+        )
+        return bool(
+            ar_res
+            and (getattr(ar_res, "hit", False) or getattr(ar_res, "best_result", None))
+        )
+
+    def _check_slot_has_extra_member(
+        self, current_image, col_x: int, col_w: int, bottom_ocr_items: list
+    ) -> bool:
+        """检查预期为空的槽位是否存在多余角色（底栏 OCR 按钮/数值或头像识别命中）。"""
+        for item in bottom_ocr_items:
+            box = getattr(item, "box", None)
+            if not box or len(box) < 4:
+                continue
+            cx = box[0] + box[2] / 2
+            if col_x <= cx <= col_x + col_w:
+                txt = str(getattr(item, "text", "") or "").strip().lower()
+                if txt in ("ar", "lv", "hp", "atk") or any(
+                    tok in txt for tok in ("ar", "lv", "hp", "atk")
+                ):
+                    return True
+
+        if self._avatar_v2_ready() and self._is_real_nonblank_image(current_image):
+            for crop in self._extract_slot_portrait_crops(current_image, col_x, col_w):
+                try:
+                    hit = avatar_identifier.identify_avatar_fast(crop)
+                    if hit and hit.get("matched"):
+                        return True
+                except Exception:
+                    continue
+        return False
+
+    def _is_current_team_matching(
+        self,
+        context: Context,
+        team_data: dict,
+        pre_cost: tuple[int, int] | None,
+    ) -> bool:
+        """在解散旧队伍前检验当前展示队伍是否已与目标配队完全一致（槽位匹配且无多余成员）。"""
+        if pre_cost is not None and pre_cost[0] == 0:
+            return False
+
+        ctrl = getattr(getattr(context, "tasker", None), "controller", None)
+        current_image = getattr(ctrl, "cached_image", None) if ctrl is not None else None
+        if not self._is_real_nonblank_image(current_image):
+            return False
+
+        raw_title = context.run_recognition(
+            "UtilsOCR",
+            current_image,
+            pipeline_override={
+                "UtilsOCR": {
+                    "recognition": {"param": {"threshold": 0.75, "roi": self.TITLE_ROI}}
+                }
+            },
+        )
+        raw_results = (
+            (
+                getattr(raw_title, "filtered_results", None)
+                or getattr(raw_title, "all_results", None)
+                or []
+            )
+            if raw_title
+            else []
+        )
+        if not raw_results:
+            return False
+
+        title_results = self._normalize_title_boxes(list(raw_results), min_slots=6)
+        if len(title_results) < 6:
+            return False
+
+        support_source_pos = None
+        for idx, title in enumerate(title_results):
+            if match_mgr.fuzzy_match(title.text, "SUPPORT"):
+                support_source_pos = idx + 1
+                break
+        if support_source_pos is None:
+            return False
+
+        support_target_pos = self._get_support_target_pos(team_data)
+        if support_source_pos != support_target_pos:
+            logger.info(
+                f"当前队伍助战槽位(#{support_source_pos})与目标(#{support_target_pos})不一致，准备重新编队"
+            )
+            return False
+
+        target_role_map = self._build_target_role_map(team_data, support_target_pos)
+        own_slots = sorted(
+            pos for pos, rkey in target_role_map.items() if rkey != "SUPPORT"
+        )
+        empty_slots = [pos for pos in range(1, 7) if pos not in target_role_map]
+
+        img_w = current_image.shape[1]
+        col_bounds: dict[int, tuple[int, int]] = {}
+        half_w = 82
+        for idx, title in enumerate(title_results[:6]):
+            cx = int(title.box[0] + title.box[2] // 2)
+            col_x = max(0, cx - half_w)
+            col_w = min(img_w - col_x, 2 * half_w)
+            col_bounds[idx + 1] = (col_x, col_w)
+
+        if empty_slots:
+            bottom_ocr = context.run_recognition(
+                "UtilsOCR",
+                current_image,
+                pipeline_override={
+                    "UtilsOCR": {
+                        "recognition": {
+                            "param": {
+                                "roi": [20, 420, 1035, 265],
+                                "expected": [""],
+                            }
+                        }
+                    }
+                },
+            )
+            bottom_items = (
+                (
+                    getattr(bottom_ocr, "all_results", None)
+                    or getattr(bottom_ocr, "filtered_results", None)
+                    or []
+                )
+                if bottom_ocr
+                else []
+            )
+            # 确认底部状态栏 OCR 对当前已知占位槽位有响应，否则无法安全判定空位无多余成员
+            has_own_evidence = False
+            for pos in own_slots:
+                ox, ow = col_bounds[pos]
+                for item in bottom_items:
+                    box = getattr(item, "box", None)
+                    if not box or len(box) < 4:
+                        continue
+                    cx = box[0] + box[2] / 2
+                    if ox <= cx <= ox + ow:
+                        txt = str(getattr(item, "text", "") or "").strip().lower()
+                        if any(tok in txt for tok in ("ar", "lv", "hp", "atk")):
+                            has_own_evidence = True
+                            break
+                if has_own_evidence:
+                    break
+            if not has_own_evidence:
+                logger.debug("无法确认空槽位状态，回退标准编队流程")
+                return False
+
+            for pos in empty_slots:
+                ex, ew = col_bounds[pos]
+                if self._check_slot_has_extra_member(
+                    current_image, ex, ew, bottom_items
+                ):
+                    logger.info(
+                        f"当前队伍{self._format_slot_label(pos)}存在多余成员，准备重新编队"
+                    )
+                    return False
+
+        for pos in own_slots:
+            col_x, col_w = col_bounds[pos]
+            role_key = target_role_map[pos]
+            current_char = (
+                team_data.get("LEADER")
+                if role_key == "LEADER"
+                else team_data.get(role_key)
+            )
+            if not self._verify_slot_character(
+                context, current_image, col_x, col_w, current_char
+            ):
+                char_disp = (
+                    self._format_character_display(current_char)
+                    if isinstance(current_char, dict)
+                    else str(role_key)
+                )
+                logger.info(
+                    f"当前队伍{self._format_slot_label(pos)}与目标角色「{char_disp}」不一致，准备重新编队"
+                )
+                return False
+            ar_name = (
+                current_char.get("AR") if isinstance(current_char, dict) else None
+            )
+            if ar_name and not self._verify_slot_ar(
+                context, current_image, col_x, col_w, ar_name
+            ):
+                logger.info(
+                    f"当前队伍{self._format_slot_label(pos)}装备 AR 与目标「{ar_name}」不一致，准备重新编队"
+                )
+                return False
+
+        team_community = team_data.get("community")
+        if team_community:
+            community_path = self._get_community_template_path(team_community)
+            if not community_path:
+                return False
+            comm_res = context.run_recognition(
+                "UtilsFeatureMatch",
+                current_image,
+                pipeline_override={
+                    "UtilsFeatureMatch": {
+                        "recognition": {
+                            "param": {
+                                "roi": [1086, 87, 189, 400],
+                                "template": str(community_path),
+                            }
+                        }
+                    }
+                },
+            )
+            if not (
+                comm_res
+                and (
+                    getattr(comm_res, "hit", False)
+                    or getattr(comm_res, "best_result", None)
+                )
+            ):
+                logger.info(
+                    f"当前队伍工会与目标「{team_community}」不一致，准备重新编队"
+                )
+                return False
+
+        return True
+
     def _run_impl(
         self,
         context: Context,
@@ -913,6 +1383,13 @@ class Formation(CustomAction):
         if not ready:
             timeout_mgr.stop_monitoring(argv.node_name)
             return False
+
+        if self._is_current_team_matching(context, team_data, pre_cost):
+            logger.success(
+                f"当前队伍与目标配队一致（{param}），跳过解散与重编，直接选择该队伍进入战斗"
+            )
+            self._ensure_auto_combat_disabled(context)
+            return True
 
         lang_mode = self._detect_lang_once(
             context,
@@ -1040,87 +1517,8 @@ class Formation(CustomAction):
             timeout_mgr.stop_monitoring(argv.node_name)
             return False
 
-        def _get_support_target_pos(team_info: dict) -> int:
-            for key, val in team_info.items():
-                if str(key).upper() == "SUPPORT" and isinstance(val, dict):
-                    explicit_pos = val.get("position")
-                    if isinstance(explicit_pos, int) and 1 <= explicit_pos <= 6:
-                        return explicit_pos
-                    if isinstance(explicit_pos, str) and explicit_pos.isdigit():
-                        p = int(explicit_pos)
-                        if 1 <= p <= 6:
-                            return p
-            pos = 1
-            for key in team_info.keys():
-                if key in ["LEADER", "community"]:
-                    continue
-                if str(key).isdigit() and 2 <= int(key) <= 6:
-                    pos = max(pos + 1, int(key))
-                    continue
-                pos += 1
-                if str(key).upper() == "SUPPORT":
-                    return min(6, max(2, pos))
-            return 6
-
-        def _build_target_role_map(team_info: dict, support_pos_hint: int) -> dict:
-            role_map: dict[int, str] = {}
-            leader_val = team_info.get("LEADER")
-            if isinstance(leader_val, dict) and str(leader_val.get("name", "")).strip():
-                role_map[1] = "LEADER"
-            role_map[support_pos_hint] = "SUPPORT"
-
-            seq_pos = 1
-            for key, val in team_info.items():
-                if key in ("LEADER", "community") or str(key).upper() == "SUPPORT":
-                    if str(key).upper() == "SUPPORT":
-                        seq_pos = max(seq_pos + 1, support_pos_hint)
-                    continue
-                if not isinstance(val, dict) or not str(val.get("name", "")).strip():
-                    continue
-                key_str = str(key).strip()
-                if key_str.isdigit() and 2 <= int(key_str) <= 6:
-                    target_pos = int(key_str)
-                    seq_pos = max(seq_pos + 1, target_pos)
-                else:
-                    seq_pos += 1
-                    while seq_pos in role_map and seq_pos < 6:
-                        seq_pos += 1
-                    target_pos = min(6, seq_pos)
-                role_map[target_pos] = key_str
-            return role_map
-
-        def _build_combat_role_plan(
-            target_map: dict[int, str],
-            support_source: int | None,
-            support_target: int,
-            total_slots: int,
-        ) -> dict[int, tuple[int, str]]:
-            """返回 {当前屏幕槽位 current_pos: (最终逻辑槽位 final_pos, role_key)}，确保空前排不会把替补位前移。"""
-
-            def _runtime_pos_to_final_pos(pos: int) -> int:
-                if not support_source or support_source == support_target:
-                    return pos
-                if support_source < support_target:
-                    if support_source < pos <= support_target:
-                        return pos - 1
-                    return pos
-                if support_target <= pos < support_source:
-                    return pos + 1
-                return pos
-
-            plan: dict[int, tuple[int, str]] = {}
-            for pos in range(1, total_slots + 1):
-                if support_source and pos == support_source:
-                    continue
-                final_pos = _runtime_pos_to_final_pos(pos)
-                role_key = target_map.get(final_pos)
-                if not role_key or role_key == "SUPPORT":
-                    continue
-                plan[pos] = (final_pos, role_key)
-            return plan
-
-        support_target_pos = _get_support_target_pos(team_data)
-        target_role_map = _build_target_role_map(team_data, support_target_pos)
+        support_target_pos = self._get_support_target_pos(team_data)
+        target_role_map = self._build_target_role_map(team_data, support_target_pos)
         max_required_slot = max(target_role_map.keys(), default=1)
 
         title_results = self._normalize_title_boxes(
@@ -1140,7 +1538,7 @@ class Formation(CustomAction):
             timeout_mgr.stop_monitoring(argv.node_name)
             return False
 
-        combat_role_plan = _build_combat_role_plan(
+        combat_role_plan = self._build_combat_role_plan(
             target_role_map,
             support_source_pos,
             support_target_pos,

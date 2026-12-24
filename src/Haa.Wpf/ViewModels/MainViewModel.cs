@@ -338,6 +338,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public bool ShowTrayIcon => _configStore.Current.Ui.ShowTrayIcon;
     public bool MinimizeToTray => _configStore.Current.Ui.MinimizeToTray;
+    public bool CloseToTray => _configStore.Current.Ui.CloseToTray;
     public bool DisableToastAutoDismiss => _configStore.Current.Ui.DisableToastAutoDismiss;
     public double InfoToastDurationSeconds => ToastTimingController.ClampInfoDurationSeconds(_configStore.Current.Ui.InfoToastDurationSeconds);
 
@@ -374,6 +375,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(ShowTrayIcon));
             OnPropertyChanged(nameof(MinimizeToTray));
+            OnPropertyChanged(nameof(CloseToTray));
             TrayPreferencesChanged?.Invoke();
         }
 

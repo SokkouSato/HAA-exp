@@ -328,6 +328,128 @@ class GoBackTests(unittest.TestCase):
         self.assertTrue(self.run_action(screen))
         self.assertEqual([a[0] for a in screen.actions], ["UtilsClick"])
 
+    def test_real_frame_recovers_from_settlement_page_via_return_to_quests_not_replay(
+        self,
+    ):
+        settlement_frame = _make_bgr_frame(homepage=False)
+        quest_list_frame = _make_bgr_frame(homepage=False)
+        home_frame = _make_bgr_frame(homepage=True)
+        state = {"stage": "settlement"}
+
+        def recognize_ocr(image, override):
+            expected = override["UtilsOCR"]["recognition"]["param"]["expected"]
+            if isinstance(expected, str):
+                expected = [expected]
+            if state["stage"] == "settlement":
+                if any("回任务画面" in pat for pat in expected):
+                    return SimpleNamespace(
+                        best_result=SimpleNamespace(
+                            box=[1030, 605, 210, 75], text="回任务画面"
+                        )
+                    )
+                return SimpleNamespace(best_result=None)
+            if state["stage"] == "quest_list":
+                if any("返回" in pat for pat in expected):
+                    return SimpleNamespace(
+                        best_result=SimpleNamespace(box=[32, 45, 64, 36], text="返回")
+                    )
+                return SimpleNamespace(best_result=None)
+            return SimpleNamespace(best_result=None)
+
+        screen = RealFrameScreen([settlement_frame], recognitions={"UtilsOCR": recognize_ocr})
+
+        def on_click(s):
+            box = s.actions[-1][1]
+            if list(box) == [1030, 605, 210, 75]:
+                state["stage"] = "quest_list"
+                s.frames[0] = quest_list_frame
+            elif list(box) == [32, 45, 64, 36]:
+                state["stage"] = "home"
+                s.frames[0] = home_frame
+
+        screen.action_transitions["UtilsClick"] = on_click
+        self.assertTrue(self.run_action(screen))
+        self.assertEqual(
+            [list(a[1]) for a in screen.actions],
+            [[1030, 605, 210, 75], [32, 45, 64, 36]],
+        )
+
+    def test_real_frame_recovers_from_touch_screen_then_settlement_to_home(self):
+        touch_frame = _make_bgr_frame(homepage=False)
+        settlement_frame = _make_bgr_frame(homepage=False)
+        home_frame = _make_bgr_frame(homepage=True)
+        state = {"stage": "touch"}
+
+        def recognize_ocr(image, override):
+            expected = override["UtilsOCR"]["recognition"]["param"]["expected"]
+            if isinstance(expected, str):
+                expected = [expected]
+            if state["stage"] == "touch" and any("TOUCH" in pat for pat in expected):
+                return SimpleNamespace(
+                    best_result=SimpleNamespace(
+                        box=[480, 640, 260, 45], text="TOUCH SCREEN"
+                    )
+                )
+            if state["stage"] == "settlement" and any(
+                "回任务画面" in pat for pat in expected
+            ):
+                return SimpleNamespace(
+                    best_result=SimpleNamespace(
+                        box=[1030, 605, 210, 75], text="回任务画面"
+                    )
+                )
+            return SimpleNamespace(best_result=None)
+
+        screen = RealFrameScreen([touch_frame], recognitions={"UtilsOCR": recognize_ocr})
+
+        def on_click(s):
+            box = s.actions[-1][1]
+            if list(box) == [480, 640, 260, 45]:
+                state["stage"] = "settlement"
+                s.frames[0] = settlement_frame
+            elif list(box) == [1030, 605, 210, 75]:
+                state["stage"] = "home"
+                s.frames[0] = home_frame
+
+        screen.action_transitions["UtilsClick"] = on_click
+        self.assertTrue(self.run_action(screen))
+        self.assertEqual(len(screen.actions), 2)
+
+    def test_real_frame_defeat_modal_clicks_retreat_never_transient_stone_revive(self):
+        defeat_frame = _make_bgr_frame(homepage=False)
+        home_frame = _make_bgr_frame(homepage=True)
+        state = {"stage": "defeat"}
+
+        def recognize_ocr(image, override):
+            expected = override["UtilsOCR"]["recognition"]["param"]["expected"]
+            if isinstance(expected, str):
+                expected = [expected]
+            if state["stage"] == "defeat":
+                if any("全队已被打倒" in pat for pat in expected):
+                    return SimpleNamespace(
+                        best_result=SimpleNamespace(
+                            box=[320, 210, 620, 40],
+                            text="我方全队已被打倒。要使用转光石复活吗？",
+                        )
+                    )
+                if any("撤退" in pat for pat in expected):
+                    return SimpleNamespace(
+                        best_result=SimpleNamespace(
+                            box=[440, 455, 360, 45], text="撤退（将失去AP）"
+                        )
+                    )
+            return SimpleNamespace(best_result=None)
+
+        screen = RealFrameScreen([defeat_frame], recognitions={"UtilsOCR": recognize_ocr})
+
+        def on_click(s):
+            state["stage"] = "home"
+            s.frames[0] = home_frame
+
+        screen.action_transitions["UtilsClick"] = on_click
+        self.assertTrue(self.run_action(screen))
+        self.assertEqual([list(a[1]) for a in screen.actions], [[440, 455, 360, 45]])
+
 
 if __name__ == "__main__":
     unittest.main()

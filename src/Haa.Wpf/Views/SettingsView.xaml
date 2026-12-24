@@ -776,15 +776,11 @@
 
                         <!-- Tray Section -->
                         <ContentControl Style="{StaticResource HaaLabeledDividerStyle}" Content="托盘" />
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="16" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <CheckBox Grid.Column="0" IsChecked="{Binding ShowTrayIcon}" Content="显示托盘图标" />
-                            <CheckBox Grid.Column="2" IsChecked="{Binding MinimizeToTray}" Content="最小化时隐藏至托盘" />
-                        </Grid>
+                        <WrapPanel Margin="0,0,0,4">
+                            <CheckBox IsChecked="{Binding ShowTrayIcon}" Content="显示托盘图标" Margin="0,0,20,6" />
+                            <CheckBox IsChecked="{Binding MinimizeToTray}" Content="最小化时隐藏至托盘" Margin="0,0,20,6" />
+                            <CheckBox IsChecked="{Binding CloseToTray}" Content="关闭窗口时隐藏到托盘" Margin="0,0,0,6" />
+                        </WrapPanel>
 
                         <!-- Toast Notification Timing Section -->
                         <ContentControl Style="{StaticResource HaaLabeledDividerStyle}" Content="通知提示" />

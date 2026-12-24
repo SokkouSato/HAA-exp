@@ -3,13 +3,22 @@
 import re
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+import numpy as np
 
 from agent_modules import load_agent_module
 
 
 def _ocr_area(roi):
     return roi[2] * roi[3]
+
+
+def _make_menu_frame(*, menu_bgr=(220, 220, 220), bg_bgr=(30, 30, 30)) -> np.ndarray:
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    frame[:, :] = bg_bgr
+    frame[10:56, 12:124] = menu_bgr
+    return frame
 
 
 class CombatMenuGatingTests(unittest.TestCase):
@@ -227,6 +236,71 @@ class CombatMenuGatingTests(unittest.TestCase):
         self.assertTrue(self.action.detect_complete_error)
         self.assertFalse(self.action.if_complete)
         self.assertFalse(self.action.if_failed)
+
+    def test_bright_menu_real_frame_keeps_single_toolbar_ocr_gating(self):
+        self.ctx.tasker.controller.cached_image = _make_menu_frame(
+            menu_bgr=(215, 215, 215)
+        )
+        self.screen_items = [("MENU", [30, 16, 80, 30])]
+
+        self.assertFalse(self.action._detect_complete(self.ctx))
+        self.assertFalse(self.action.if_failed)
+        self.assertFalse(self.action._defeat_detected)
+        self.assertEqual(len(self.ocr_calls), 1)
+        self.assertEqual(self.ocr_calls[0]["roi"], [0, 0, 640, 66])
+
+    def test_dimmed_menu_under_defeat_modal_detects_wipe_and_clicks_retreat_not_revive(
+        self,
+    ):
+        # Simulate Unity dark modal scrim over MENU button (mean ~45, p90 ~45)
+        self.ctx.tasker.controller.cached_image = _make_menu_frame(
+            menu_bgr=(45, 45, 45), bg_bgr=(15, 15, 15)
+        )
+        self.screen_items = [
+            ("MENU", [30, 16, 80, 30]),
+            ("我方全队已被打倒。要使用转光石复活吗？", [320, 210, 620, 40]),
+            ("用转光石×1复活", [440, 360, 360, 45]),
+            ("撤退（将失去AP）", [440, 455, 360, 45]),
+        ]
+
+        self.assertTrue(self.action._detect_complete(self.ctx))
+        self.assertFalse(self.action.if_complete)
+        self.assertTrue(self.action.if_failed)
+        self.assertTrue(self.action._defeat_detected)
+        self.assertIn([120, 80, 1040, 560], [c["roi"] for c in self.ocr_calls])
+
+        # Retreat handler must click ONLY 撤退（将失去AP） and never 用转光石×1复活
+        def retreat_click(name, box=None, pipeline_override=None):
+            res = self._click(name, box=box, pipeline_override=pipeline_override)
+            # After retreat click, transition to top-left 返回 screen
+            self.screen_items = [("返回", [20, 20, 70, 40])]
+            return res
+
+        self.ctx.run_action = Mock(side_effect=retreat_click)
+        with patch.object(self.module.ActionContext, "sleep_probe", return_value=True):
+            self.assertTrue(self.action._handle_defeat_retreat(self.ctx, max_steps=4))
+
+        self.assertEqual(self.clicks, [("UtilsClick", [440, 455, 360, 45])])
+        self.assertNotIn(("UtilsClick", [440, 360, 360, 45]), self.clicks)
+
+    def test_dimmed_menu_during_enable_options_detects_defeat_without_clicking_menu(
+        self,
+    ):
+        self.ctx.tasker.controller.cached_image = _make_menu_frame(
+            menu_bgr=(40, 40, 40), bg_bgr=(12, 12, 12)
+        )
+        self.screen_items = [
+            ("MENU", [30, 16, 80, 30]),
+            ("我方全队已被打倒。要使用转光石复活吗？", [320, 210, 620, 40]),
+        ]
+
+        with patch.object(self.module.ActionContext, "sleep_probe", return_value=True):
+            ok = self.action._enable_options(self.ctx, "Global.AutoCombat")
+
+        self.assertFalse(ok)
+        self.assertTrue(self.action.if_failed)
+        self.assertTrue(self.action._defeat_detected)
+        self.assertEqual(self.clicks, [])
 
 
 if __name__ == "__main__":

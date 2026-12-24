@@ -824,11 +824,11 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <!-- Combat Team / Preset / Auto-Combat Group -->
+                            <!-- Combat Formation / Support / Auto-Combat Group -->
                             <StackPanel Visibility="{Binding IsCombatTaskSelected, Converter={StaticResource BoolToVis}}"
                                         Margin="0,2,0,8">
                                 <ContentControl Style="{StaticResource HaaLabeledDividerStyle}"
-                                                Content="配队与战斗"
+                                                Content="编队与策略"
                                                 Margin="0,4,0,10" />
 
                                 <StackPanel DataContext="{Binding CombatTeamField}"
@@ -840,7 +840,7 @@
                                                    FontWeight="Medium"
                                                    Foreground="{DynamicResource HaaTextPrimaryBrush}"
                                                    VerticalAlignment="Center" />
-                                        <controls:HelpBadge HelpText="实机顺序：借助战 → 切换至此处指定的队伍（留空则沿用当前队伍）→ 再按下方「战斗配队方案」重编队伍。" />
+                                        <controls:HelpBadge HelpText="先按助战策略选助战，再切换至此处指定的队伍（留空则沿用当前队伍）。" />
                                     </StackPanel>
                                     <ItemsControl ItemsSource="{Binding InputItems}">
                                         <ItemsControl.ItemTemplate>
@@ -871,34 +871,61 @@
                                     </ItemsControl>
                                 </StackPanel>
 
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                    <TextBlock Text="战斗配队方案"
-                                               FontSize="{StaticResource HaaFontBody}"
-                                               FontWeight="Medium"
-                                               Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-                                    <controls:HelpBadge HelpText="选用在顶部「战斗配队」页面保存的方案（会在选择队伍后重编角色、助战与 AR）；选择「不使用」则直接沿用上方所选队伍。" />
+                                <!-- 1. 自定义编队 (preset ComboBox visible ONLY when checked) -->
+                                <StackPanel Visibility="{Binding SupportsFormationSelected, Converter={StaticResource BoolToVis}}"
+                                            Margin="0,0,0,10">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <CheckBox IsChecked="{Binding IsCustomFormationEnabled, Mode=TwoWay}"
+                                                  Content="自定义编队"
+                                                  FontSize="{StaticResource HaaFontBody}"
+                                                  FontWeight="Medium"
+                                                  Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                  VerticalAlignment="Center" />
+                                        <controls:HelpBadge HelpText="勾选后按所选编队方案重编角色与 AR；未勾选则直接沿用当前队伍。" />
+                                    </StackPanel>
+                                    <ComboBox ItemsSource="{Binding FormationPresetChoices}"
+                                              SelectedValue="{Binding SelectedFormationPresetFile, Mode=TwoWay}"
+                                              SelectedValuePath="Key"
+                                              DisplayMemberPath="Label"
+                                              AutomationProperties.Name="自定义编队预设"
+                                              Visibility="{Binding IsCustomFormationEnabled, Converter={StaticResource BoolToVis}}"
+                                              Margin="0,2,0,0" />
                                 </StackPanel>
-                                <ComboBox ItemsSource="{Binding CombatPresetChoices}"
-                                          SelectedValue="{Binding SelectedCombatPresetFile, Mode=TwoWay}"
-                                          SelectedValuePath="Key"
-                                          DisplayMemberPath="Label"
-                                          AutomationProperties.Name="战斗配队方案"
-                                          Margin="0,0,0,10" />
 
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                    <TextBlock Text="自动战斗"
-                                               FontSize="{StaticResource HaaFontBody}"
-                                               FontWeight="Medium"
-                                               Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                               VerticalAlignment="Center" />
-                                    <controls:HelpBadge HelpText="已支持 Python Agent 自动战斗。默认跟随配队方案：若方案在「战斗配队 / 高级」中配置了战斗动作脚本则由 Python Agent 执行，否则开启游戏官方自动作战；也可强制官方自动或单独指定脚本。" />
+                                <!-- 2. 助战策略 -->
+                                <StackPanel Visibility="{Binding SupportsFormationSelected, Converter={StaticResource BoolToVis}}"
+                                            Margin="0,0,0,10">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <TextBlock Text="助战策略"
+                                                   FontSize="{StaticResource HaaFontBody}"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <controls:HelpBadge HelpText="选用在顶部「编队与策略」保存的助战策略；选择默认则自动选最高 ATK 助战。" />
+                                    </StackPanel>
+                                    <ComboBox ItemsSource="{Binding SupportPresetChoices}"
+                                              SelectedValue="{Binding SelectedSupportPresetFile, Mode=TwoWay}"
+                                              SelectedValuePath="Key"
+                                              DisplayMemberPath="Label"
+                                              AutomationProperties.Name="助战策略" />
                                 </StackPanel>
-                                <ComboBox ItemsSource="{Binding CombatScriptChoices}"
-                                          SelectedValue="{Binding SelectedCombatScript, Mode=TwoWay}"
-                                          SelectedValuePath="Key"
-                                          DisplayMemberPath="Label"
-                                          AutomationProperties.Name="自动战斗" />
+
+                                <!-- 3. 自动战斗 -->
+                                <StackPanel Visibility="{Binding SupportsCombatScriptSelected, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <TextBlock Text="自动战斗"
+                                                   FontSize="{StaticResource HaaFontBody}"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <controls:HelpBadge HelpText="默认使用游戏官方自动作战；可选用在顶部「编队与策略」保存的自动战斗方案。" />
+                                    </StackPanel>
+                                    <ComboBox ItemsSource="{Binding CombatScriptChoices}"
+                                              SelectedValue="{Binding SelectedCombatScript, Mode=TwoWay}"
+                                              SelectedValuePath="Key"
+                                              DisplayMemberPath="Label"
+                                              AutomationProperties.Name="自动战斗" />
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
 

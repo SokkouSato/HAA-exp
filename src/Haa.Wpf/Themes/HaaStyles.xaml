@@ -751,6 +751,44 @@
         </Setter>
     </Style>
 
+    <Style x:Key="HaaSegmentedMiddleRadioStyle" TargetType="RadioButton">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
+        <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />
+        <Setter Property="Foreground" Value="{DynamicResource HaaTextPrimaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Height" Value="32" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Bd"
+                            Background="{DynamicResource HaaSurfaceBrush}"
+                            BorderBrush="{DynamicResource HaaControlBorderBrush}"
+                            BorderThickness="0.5,1,0.5,1"
+                            CornerRadius="0"
+                            Padding="10,0">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="1.5" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HaaSurfaceBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
+                            <Setter Property="FontWeight" Value="Medium" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="HaaSegmentedRightRadioStyle" TargetType="RadioButton">
         <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="FontSize" Value="{StaticResource HaaFontBody}" />

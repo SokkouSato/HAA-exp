@@ -30,6 +30,10 @@ public interface IDialogService
 
     TeamPresetDocument? ShowTeamImportDialog() => null;
 
+    void ShowDomainShareDialog(PresetDomainKind domain, string presetName, string shareCode, string formattedJson, string defaultFileName) { }
+
+    string? ShowDomainImportDialog(PresetDomainKind domain) => null;
+
     /// <summary>
     /// Shows a toast notification.
     /// durationSeconds: 0 = persistent until manually dismissed; positive = explicit override;
@@ -130,6 +134,12 @@ public sealed class WpfDialogService : IDialogService
 
     public TeamPresetDocument? ShowTeamImportDialog()
         => Views.Controls.TeamShareImportDialog.ShowImport(Application.Current?.MainWindow);
+
+    public void ShowDomainShareDialog(PresetDomainKind domain, string presetName, string shareCode, string formattedJson, string defaultFileName)
+        => Views.Controls.TeamShareImportDialog.ShowDomainShare(domain, presetName, shareCode, formattedJson, defaultFileName, Application.Current?.MainWindow);
+
+    public string? ShowDomainImportDialog(PresetDomainKind domain)
+        => Views.Controls.TeamShareImportDialog.ShowDomainImport(domain, Application.Current?.MainWindow);
 
     public void ShowToast(string title, string message, bool isError = false, bool systemNotify = true, double? durationSeconds = null)
     {

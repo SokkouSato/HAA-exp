@@ -27,6 +27,7 @@
       "Global.HomePage",
       "Global.GoHomePage",
       "Global.GoBackToHomePage",
+      "Global.RecoverToHomePage",
       "Global.LoginReward.Ok",
       "Global.LoginReward",
       "Global.LoginReward.Header",
@@ -311,6 +312,115 @@
       "Global.AnnouncementWebClose"
     ]
   },
+  "Global.RecoverToHomePage": {
+    "max_hit": 6,
+    "timeout": 3000,
+    "recognition": {
+      "type": "Or",
+      "param": {
+        "any_of": [
+          {
+            "recognition": "OCR",
+            "roi": [
+              240,
+              40,
+              800,
+              660
+            ],
+            "expected": [
+              "GET\\s*COIN",
+              "GET\\s*ITEM",
+              "RESULTS",
+              "TOUCH\\s*SCREEN",
+              "TOUCHSCREEN",
+              "1st\\s*CLEAR",
+              "CLEAR\\s*BONUS",
+              "GAME\\s*OVER",
+              "DEFEAT",
+              "Transient\\s*Stone",
+              "Give\\s*Up",
+              "Retire",
+              "AP[^A-Za-z0-9]?$"
+            ]
+          },
+          {
+            "recognition": "ColorMatch",
+            "roi": [
+              1020,
+              490,
+              240,
+              95
+            ],
+            "count": 800,
+            "lower": [
+              [
+                210,
+                145,
+                0
+              ]
+            ],
+            "upper": [
+              [
+                255,
+                255,
+                85
+              ]
+            ]
+          },
+          {
+            "recognition": "ColorMatch",
+            "roi": [
+              1004,
+              584,
+              272,
+              133
+            ],
+            "count": 500,
+            "lower": [
+              [
+                100,
+                180,
+                120
+              ]
+            ],
+            "upper": [
+              [
+                175,
+                255,
+                195
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    "action": {
+      "type": "Custom",
+      "param": {
+        "custom_action": "GoBack",
+        "custom_action_param": [
+          "返回",
+          "戻る",
+          "Back"
+        ]
+      }
+    },
+    "next": [
+      "Global.HomePage",
+      "Global.GoHomePage",
+      "Global.GoBackToHomePage",
+      "Global.RecoverToHomePage",
+      "Global.LoginReward.Ok",
+      "Global.LoginReward",
+      "Global.LoginReward.Header",
+      "Global.AnnouncementListCollapse",
+      "Global.AnnouncementShutdown",
+      "Global.AnnouncementWebClose"
+    ],
+    "on_error": [
+      "Startup.Entry"
+    ]
+  },
   "Global.Entry": {
     "next": [
       "Global.HomePage",
@@ -325,6 +435,7 @@
       "Global.AnnouncementListCollapse",
       "Global.AnnouncementShutdown",
       "Global.AnnouncementWebClose",
+      "Global.RecoverToHomePage",
       "Startup.OpenGame"
     ]
   },

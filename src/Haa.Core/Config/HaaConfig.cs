@@ -39,6 +39,7 @@ public sealed class UiPreferences
     public int LogRetentionDays { get; set; } = 1;
     public int MaxDebugImages { get; set; } = 200;
     public bool MinimizeToTray { get; set; } = false;
+    public bool CloseToTray { get; set; } = false;
     public bool ShowTrayIcon { get; set; } = false;
     public bool AutoStartWithWindows { get; set; } = false;
     public bool StartMinimized { get; set; } = false;

@@ -402,6 +402,173 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         self.assertEqual(ctx.run_recognition.call_count, 2)
         self.assertEqual(inv_cn["Half"]["remaining"], 2)
 
+    def test_parse_stage_ap_cost_multilingual_and_excludes_restore_or_ratio(self):
+        self.assertEqual(self.module.parse_stage_ap_cost("消耗体力：45 敌人等级：50"), 45)
+        self.assertEqual(self.module.parse_stage_ap_cost("消耗體力：25"), 25)
+        self.assertEqual(self.module.parse_stage_ap_cost("消費スタミナ:30"), 30)
+        self.assertEqual(self.module.parse_stage_ap_cost("Stamina Cost: 40"), 40)
+        self.assertIsNone(self.module.parse_stage_ap_cost("使用半体力补充液，体力+36"))
+        self.assertIsNone(self.module.parse_stage_ap_cost("体力 36/72"))
+
+    def test_try_detect_stage_ap_cost_tiny_reads_cost_and_falls_back_safely(self):
+        fake_engine = Mock()
+        fake_engine.recognize_batch_bgr.return_value = [
+            ("消耗体力：15", 0.95),
+            ("消耗体力：25", 0.94),
+            ("消耗体力：45", 0.96),
+        ]
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.assertEqual(
+            self.module.try_detect_stage_ap_cost_tiny(
+                frame, lang="cn", engine=fake_engine
+            ),
+            45,
+        )
+        # Low confidence or non-CN returns None cleanly
+        fake_engine.recognize_batch_bgr.return_value = [("消耗体力：45", 0.20)]
+        self.assertIsNone(
+            self.module.try_detect_stage_ap_cost_tiny(
+                frame, lang="cn", engine=fake_engine
+            )
+        )
+        self.assertIsNone(
+            self.module.try_detect_stage_ap_cost_tiny(
+                frame, lang="jp", engine=fake_engine
+            )
+        )
+
+    def test_consume_ap_goal_mode_persists_across_ephemeral_int_handle_wrappers(self):
+        info_mod = load_agent_module("agent/utils/info_share.py")
+        real_shared = info_mod.InfoShare()
+        mod = load_agent_module(
+            "agent/custom/action/combat_drink.py",
+            info_share=real_shared,
+            proj_path=NS(AUTO_COMBAT_DIR="unused"),
+            act_mgr=Mock(
+                detect_lang=Mock(return_value="cn"),
+                task_succeeded=lambda task: task.status.succeeded,
+            ),
+        )
+        action = mod.CombatDrink()
+
+        def make_ephemeral_ctx(handle_addr: int):
+            ctx = Mock()
+            ctx.tasker = NS(
+                _handle=handle_addr,
+                _own=False,
+                stopping=False,
+                controller=Mock(cached_image=None),
+            )
+            ctx.run_action.return_value = NS(success=True)
+            ctx.run_task.return_value = NS(status=NS(succeeded=True))
+            ctx.run_recognition.side_effect = (
+                lambda entry, image, pipeline_override: (
+                    _dialog_ocr_results(mini=0, half=3, full=8, stone=90)
+                    if pipeline_override[entry]["recognition"]["param"].get("expected")
+                    == [""]
+                    else NS(best_result=_ocr_box("确定", [540, 400, 100, 40]))
+                )
+            )
+            return ctx
+
+        argv = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps(
+                {
+                    "challenge_goal_mode": "consume_ap",
+                    "challenge_goal_value": 50,
+                    "target_ap": 50,
+                    "stage_ap_cost": 45,
+                }
+            ),
+        )
+
+        # 1st Drink1 with ephemeral Tasker wrapper #1 -> drinks Half (+36 -> 36/50)
+        ctx1 = make_ephemeral_ctx(0x21D12345678)
+        self.assertTrue(action.run(ctx1, argv))
+        del ctx1
+
+        # 2nd Drink1 with brand-new ephemeral wrapper #2 (same int handle) -> MUST see 36/50, NOT 0/50!
+        ctx2 = make_ephemeral_ctx(0x21D12345678)
+        self.assertTrue(action.run(ctx2, argv))
+        self.assertEqual(real_shared.session_for(ctx2).drink_times["RestoredAP"], 72)
+        del ctx2
+
+        # 3rd Drink1 with ephemeral wrapper #3 -> 72 >= 50 -> stops drinking!
+        ctx3 = make_ephemeral_ctx(0x21D12345678)
+        self.assertFalse(action.run(ctx3, argv))
+        ctx3.run_action.assert_not_called()
+        real_shared.clear_all_sessions()
+
+    def test_consume_ap_goal_mode_respects_consumed_ap_from_completed_runs(self):
+        self.shared.stage_ap_cost = 45
+        self.shared.consumed_ap = 90  # 2 runs completed with natural AP
+        argv = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps(
+                {
+                    "challenge_goal_mode": "consume_ap",
+                    "challenge_goal_value": 90,
+                    "target_ap": 90,
+                }
+            ),
+        )
+        # Already consumed 90/90 -> stops without drinking any potion
+        self.assertFalse(self.action.run(self.context, argv))
+        self.context.run_action.assert_not_called()
+
+    def test_challenge_count_goal_mode_drinks_mini_half_all_until_count_reached(self):
+        self.shared.counter = 1
+        self.shared.completed_runs = 0
+        stock = {"mini": 1, "half": 1, "full": 1}
+
+        def fake_recognition(entry, image, pipeline_override):
+            expected = pipeline_override[entry]["recognition"]["param"].get("expected")
+            if expected == [""]:
+                return _dialog_ocr_results(**stock)
+            if expected == "确定":
+                return NS(best_result=_ocr_box("确定", [540, 400, 100, 40]))
+            return NS(best_result=None, filtered_results=[])
+
+        def fake_action(entry, box, pipeline_override):
+            if list(box) == [440, 514, 430, 32]:
+                stock["mini"] -= 1
+            elif list(box) == [445, 428, 410, 32]:
+                stock["half"] -= 1
+            elif list(box) == [445, 342, 410, 32]:
+                stock["full"] -= 1
+            return NS(success=True)
+
+        self.context.run_recognition.side_effect = fake_recognition
+        self.context.run_action.side_effect = fake_action
+
+        argv = NS(
+            node_name="Global.AutoCombat.Drink1",
+            custom_action_param=json.dumps(
+                {
+                    "challenge_goal_mode": "challenge_count",
+                    "challenge_goal_value": 2,
+                }
+            ),
+        )
+
+        # 0/2 completed -> drinks Mini
+        self.assertTrue(self.action.run(self.context, argv))
+        self.assertEqual(self.shared.drink_times["Mini"], 1)
+
+        # 1/2 completed -> Mini exhausted -> drinks Half
+        self.shared.completed_runs = 1
+        self.shared.counter = 2
+        self.assertTrue(self.action.run(self.context, argv))
+        self.assertEqual(self.shared.drink_times["Half"], 1)
+
+        # 2/2 completed -> stops drinking, closes popup
+        self.shared.completed_runs = 2
+        self.shared.counter = 3
+        self.context.run_action.reset_mock()
+        self.assertFalse(self.action.run(self.context, argv))
+        self.context.run_action.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

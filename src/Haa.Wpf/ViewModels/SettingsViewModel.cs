@@ -296,7 +296,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         Categories.Add(new SettingsCategoryItem("Startup", "启动设置", "启动 开机自启 自动运行 最小化 等待模拟器 附加命令"));
         Categories.Add(new SettingsCategoryItem("Resource", "运行设置", "运行 游戏 客户端 简中 日服 繁中 英服 脚本 限制时长 截图 调试 阻止休眠"));
         Categories.Add(new SettingsCategoryItem("Schedule", "定时执行", "定时 计划任务 唤醒 通知 强制定时 每天"));
-        Categories.Add(new SettingsCategoryItem("UiAndLog", "界面设置", "界面 主题 主题色 颜色 配色 浅色 深色 过渡动画 标题栏 托盘 通知 提示 弹窗 自动关闭 停留 时长 卡片 日志 缩略图 日期格式 悬停 右键 背景 模糊 不透明度"));
+        Categories.Add(new SettingsCategoryItem("UiAndLog", "界面设置", "界面 主题 主题色 颜色 配色 浅色 深色 过渡动画 标题栏 托盘 关闭 隐藏 通知 提示 弹窗 自动关闭 停留 时长 卡片 日志 缩略图 日期格式 悬停 右键 背景 模糊 不透明度"));
         Categories.Add(new SettingsCategoryItem("Update", "更新设置", "更新 版本 ota 完整包 渠道 canary beta stable 金丝雀 公测 代理 自动安装 检查"));
         Categories.Add(new SettingsCategoryItem("Feedback", "调试反馈", "日志 压缩包 文件夹 调试清理 截图"));
         Categories.Add(new SettingsCategoryItem("About", "关于", "关于 版本 公告 许可 开源 maa haa"));
@@ -578,6 +578,19 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (_configStore.Current.Ui.MinimizeToTray == value) return;
             _configStore.Current.Ui.MinimizeToTray = value;
             OnPropertyChanged(nameof(MinimizeToTray));
+            _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Tray);
+            _configStore.ScheduleSave();
+        }
+    }
+
+    public bool CloseToTray
+    {
+        get => _configStore.Current.Ui.CloseToTray;
+        set
+        {
+            if (_configStore.Current.Ui.CloseToTray == value) return;
+            _configStore.Current.Ui.CloseToTray = value;
+            OnPropertyChanged(nameof(CloseToTray));
             _onUiPreferencesChanged?.Invoke(UiPreferenceChangeScope.Tray);
             _configStore.ScheduleSave();
         }

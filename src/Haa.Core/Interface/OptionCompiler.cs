@@ -16,6 +16,9 @@ public sealed record OptionCompileResult(
 /// </summary>
 public static class OptionCompiler
 {
+    public const string CombatFormationEnabledOptionKey = "haa_formation_enabled";
+    public const string CombatFormationPresetOptionKey = "haa_formation_preset";
+    public const string CombatSupportPresetOptionKey = "haa_support_preset";
     public const string CombatPresetOptionKey = "haa_combat_preset";
     public const string CombatScriptOptionKey = "haa_combat_script";
 
@@ -42,7 +45,7 @@ public static class OptionCompiler
         var capability = document.GetTaskCapabilities(task.Entry);
         var replacedHidden = capability.EffectiveReplacedHiddenOptions;
 
-        var rootValues = savedOptions ?? new Dictionary<string, OptionValue>(StringComparer.Ordinal);
+        var rootValues = ApplyLegacyChallengeGoalFallback(task, savedOptions);
         var visited = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var optName in task.Options)
@@ -50,33 +53,134 @@ public static class OptionCompiler
             CompileOption(document, optName, rootValues, merged, errors, visited, replacedHidden);
         }
 
-        // Capability-driven preset selection (formation, support, and default combat script).
-        if (capability.SupportsFormation &&
-            rootValues.TryGetValue(CombatPresetOptionKey, out var presetOpt) &&
-            !string.IsNullOrWhiteSpace(presetOpt.Value))
+        var legacyPresetVal = rootValues.TryGetValue(CombatPresetOptionKey, out var legacyPresetOpt) &&
+                              !string.IsNullOrWhiteSpace(legacyPresetOpt.Value)
+            ? legacyPresetOpt.Value.Trim()
+            : "";
+
+        // 1. Custom Formation (enabled gate + independent formation preset, with legacy fallback).
+        if (capability.SupportsFormation && !string.IsNullOrWhiteSpace(capability.FormationTargetNode))
         {
-            var presetVal = presetOpt.Value.Trim();
-            if (!string.IsNullOrWhiteSpace(capability.SupportTargetNode))
-                DeepMerge(merged, BuildCustomActionParamOverride(capability.SupportTargetNode, presetVal));
-            if (!string.IsNullOrWhiteSpace(capability.FormationTargetNode))
-                DeepMerge(merged, BuildCustomActionParamOverride(capability.FormationTargetNode, presetVal));
-            if (capability.SupportsCombatScript && !string.IsNullOrWhiteSpace(capability.CombatScriptTargetNode))
-                DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, presetVal));
+            var hasExplicitEnabled = rootValues.TryGetValue(CombatFormationEnabledOptionKey, out var enabledOpt) &&
+                                     !string.IsNullOrWhiteSpace(enabledOpt.Value);
+            var isFormationEnabled = !hasExplicitEnabled ||
+                                     string.Equals(enabledOpt!.Value!.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+
+            if (isFormationEnabled)
+            {
+                string? formVal = null;
+                if (rootValues.TryGetValue(CombatFormationPresetOptionKey, out var formOpt) &&
+                    !string.IsNullOrWhiteSpace(formOpt.Value))
+                {
+                    formVal = formOpt.Value.Trim();
+                }
+                else if (!hasExplicitEnabled && !string.IsNullOrEmpty(legacyPresetVal))
+                {
+                    formVal = legacyPresetVal;
+                }
+
+                if (!string.IsNullOrWhiteSpace(formVal))
+                    DeepMerge(merged, BuildCustomActionParamOverride(capability.FormationTargetNode, formVal));
+            }
         }
 
-        // Optional independent auto-combat script override driven by task capability declarations
-        // ("__official__" -> force game AUTO; "<relativePath>.json" -> Python agent script).
-        if (capability.SupportsCombatScript &&
-            !string.IsNullOrWhiteSpace(capability.CombatScriptTargetNode) &&
-            rootValues.TryGetValue(CombatScriptOptionKey, out var scriptOpt) &&
-            !string.IsNullOrWhiteSpace(scriptOpt.Value))
+        // 2. Support Strategy (independent support preset, with legacy fallback).
+        if (capability.SupportsFormation && !string.IsNullOrWhiteSpace(capability.SupportTargetNode))
         {
-            var scriptVal = scriptOpt.Value.Trim();
-            var paramVal = string.Equals(scriptVal, "__official__", StringComparison.Ordinal) ? "" : scriptVal;
-            DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, paramVal));
+            string? supVal = null;
+            if (rootValues.TryGetValue(CombatSupportPresetOptionKey, out var supOpt) &&
+                !string.IsNullOrWhiteSpace(supOpt.Value))
+            {
+                supVal = supOpt.Value.Trim();
+            }
+            else if (!rootValues.ContainsKey(CombatSupportPresetOptionKey) && !string.IsNullOrEmpty(legacyPresetVal))
+            {
+                supVal = legacyPresetVal;
+            }
+
+            if (!string.IsNullOrWhiteSpace(supVal))
+                DeepMerge(merged, BuildCustomActionParamOverride(capability.SupportTargetNode, supVal));
+        }
+
+        // 3. Auto Combat (independent combat script/strategy override, with legacy fallback).
+        // ("__official__" -> force game AUTO; "<relativePath>.json" -> Python agent strategy/script).
+        if (capability.SupportsCombatScript && !string.IsNullOrWhiteSpace(capability.CombatScriptTargetNode))
+        {
+            if (rootValues.TryGetValue(CombatScriptOptionKey, out var scriptOpt) &&
+                !string.IsNullOrWhiteSpace(scriptOpt.Value))
+            {
+                var scriptVal = scriptOpt.Value.Trim();
+                var paramVal = string.Equals(scriptVal, "__official__", StringComparison.Ordinal) ? "" : scriptVal;
+                DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, paramVal));
+            }
+            else if (!string.IsNullOrEmpty(legacyPresetVal))
+            {
+                DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, legacyPresetVal));
+            }
         }
 
         return new OptionCompileResult(merged, errors);
+    }
+
+    private static IReadOnlyDictionary<string, OptionValue> ApplyLegacyChallengeGoalFallback(
+        InterfaceTaskConfig task,
+        IReadOnlyDictionary<string, OptionValue>? savedOptions)
+    {
+        var baseMap = savedOptions ?? new Dictionary<string, OptionValue>(StringComparer.Ordinal);
+        if (!task.Options.Contains("challenge_goal") || baseMap.ContainsKey("challenge_goal"))
+            return baseMap;
+
+        var hasLegacyPotion = baseMap.TryGetValue("use_AP_potion", out var potionOpt) && potionOpt.Inputs is not null;
+        var hasLegacyPlayTimes = baseMap.TryGetValue("play_times", out var timesOpt) && timesOpt.Inputs is not null;
+        if (!hasLegacyPotion && !hasLegacyPlayTimes)
+            return baseMap;
+
+        var augmented = new Dictionary<string, OptionValue>(baseMap, StringComparer.Ordinal);
+        if (hasLegacyPotion &&
+            potionOpt!.Inputs!.TryGetValue("目标补充体力", out var rawTargetAp) &&
+            int.TryParse((rawTargetAp ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAp) &&
+            parsedAp > 0)
+        {
+            augmented["challenge_goal"] = new OptionValue { Value = "consume_ap" };
+            augmented["challenge_goal_ap_value"] = new OptionValue
+            {
+                Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["challenge_goal_value"] = parsedAp.ToString(CultureInfo.InvariantCulture)
+                }
+            };
+            return augmented;
+        }
+
+        if (hasLegacyPlayTimes &&
+            timesOpt!.Inputs!.TryGetValue("挑战次数", out var rawTimes) &&
+            int.TryParse((rawTimes ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTimes) &&
+            parsedTimes > 0)
+        {
+            augmented["challenge_goal"] = new OptionValue { Value = "challenge_count" };
+            augmented["challenge_goal_count_value"] = new OptionValue
+            {
+                Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["challenge_goal_value"] = parsedTimes.ToString(CultureInfo.InvariantCulture)
+                }
+            };
+            return augmented;
+        }
+
+        if (hasLegacyPotion)
+        {
+            augmented["challenge_goal"] = new OptionValue { Value = "consume_ap" };
+            augmented["challenge_goal_ap_value"] = new OptionValue
+            {
+                Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["challenge_goal_value"] = "0"
+                }
+            };
+        }
+
+        return augmented;
     }
 
     /// <summary>

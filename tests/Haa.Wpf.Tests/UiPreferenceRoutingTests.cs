@@ -74,6 +74,7 @@ internal static class UiPreferenceRoutingTests
                 Assert.False(mainProps.Contains(nameof(MainViewModel.TitleText)));
                 Assert.False(mainProps.Contains(nameof(MainViewModel.ShowTrayIcon)));
                 Assert.False(mainProps.Contains(nameof(MainViewModel.MinimizeToTray)));
+                Assert.False(mainProps.Contains(nameof(MainViewModel.CloseToTray)));
 
                 Assert.True(queueProps.Contains(nameof(TaskQueueViewModel.UseCardLogStyle)));
                 Assert.True(queueProps.Contains(nameof(TaskQueueViewModel.ShowTaskHoverActions)));
@@ -141,6 +142,7 @@ internal static class UiPreferenceRoutingTests
                 int titleChanges = 0;
                 int showTrayChanges = 0;
                 int minimizeTrayChanges = 0;
+                int closeTrayChanges = 0;
 
                 vm.TrayPreferencesChanged += () => traySignals++;
                 vm.PropertyChanged += (_, e) =>
@@ -148,15 +150,19 @@ internal static class UiPreferenceRoutingTests
                     if (e.PropertyName == nameof(MainViewModel.TitleText)) titleChanges++;
                     else if (e.PropertyName == nameof(MainViewModel.ShowTrayIcon)) showTrayChanges++;
                     else if (e.PropertyName == nameof(MainViewModel.MinimizeToTray)) minimizeTrayChanges++;
+                    else if (e.PropertyName == nameof(MainViewModel.CloseToTray)) closeTrayChanges++;
                 };
 
                 // Tray toggles
                 vm.Settings.ShowTrayIcon = true;
                 vm.Settings.MinimizeToTray = true;
-                Assert.Equal(2, traySignals);
+                vm.Settings.CloseToTray = true;
+                Assert.Equal(3, traySignals);
                 Assert.Equal(0, titleChanges);
-                Assert.True(showTrayChanges >= 2);
-                Assert.True(minimizeTrayChanges >= 2);
+                Assert.True(showTrayChanges >= 3);
+                Assert.True(minimizeTrayChanges >= 3);
+                Assert.True(closeTrayChanges >= 3);
+                Assert.True(vm.CloseToTray);
 
                 // All 4 title segment toggles must raise both TitleText and TrayPreferencesChanged
                 vm.Settings.ShowTitleVersion = false;
@@ -165,7 +171,7 @@ internal static class UiPreferenceRoutingTests
                 vm.Settings.ShowTitleConnectionPreset = false;
 
                 Assert.Equal(4, titleChanges);
-                Assert.Equal(6, traySignals);
+                Assert.Equal(7, traySignals);
                 Assert.Equal(rebuildsBefore, vm.TaskQueue.VisibleLogRebuildCount,
                     "Tray and title changes must not rebuild VisibleLogs.");
             }

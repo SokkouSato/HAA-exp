@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -389,7 +390,7 @@ public static class LegacyConfigMigrator
             existing.InstanceId = AllocateUniqueInstanceId(existing.InstanceId, spec.Entry);
             existing.IsTemplateMissing = false;
 
-            NormalizeCapabilityOptions(existing.Options, doc.GetTaskCapabilities(spec.Entry), GetPresets);
+            NormalizeCapabilityOptions(existing.Options, spec, doc.GetTaskCapabilities(spec.Entry), GetPresets);
 
             matchedTypeIds.Add(spec.Entry);
             synced.Add(existing);
@@ -423,40 +424,149 @@ public static class LegacyConfigMigrator
 
     private static void NormalizeCapabilityOptions(
         Dictionary<string, OptionValue> options,
+        InterfaceTaskConfig spec,
         TaskCapabilitySpec capabilities,
         Func<IReadOnlyList<PresetSummary>> getPresets)
     {
         var replacedHidden = capabilities.EffectiveReplacedHiddenOptions;
+
+        // Remove deleted legacy option select_support_fast
+        options.Remove("select_support_fast");
+
+        // Migrate legacy play_times / use_AP_potion -> challenge_goal for tasks declaring challenge_goal
+        if (spec.Options.Contains("challenge_goal") && !options.ContainsKey("challenge_goal"))
+        {
+            var hasLegacyPotion = options.TryGetValue("use_AP_potion", out var potionOpt) && potionOpt.Inputs is not null;
+            var hasLegacyTimes = options.TryGetValue("play_times", out var timesOpt) && timesOpt.Inputs is not null;
+            if (hasLegacyPotion &&
+                potionOpt!.Inputs!.TryGetValue("目标补充体力", out var rawTargetAp) &&
+                int.TryParse((rawTargetAp ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAp) &&
+                parsedAp > 0)
+            {
+                options["challenge_goal"] = new OptionValue { Value = "consume_ap" };
+                options["challenge_goal_ap_value"] = new OptionValue
+                {
+                    Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["challenge_goal_value"] = parsedAp.ToString(CultureInfo.InvariantCulture)
+                    }
+                };
+            }
+            else if (hasLegacyTimes &&
+                     timesOpt!.Inputs!.TryGetValue("挑战次数", out var rawTimes) &&
+                     int.TryParse((rawTimes ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTimes) &&
+                     parsedTimes > 0)
+            {
+                options["challenge_goal"] = new OptionValue { Value = "challenge_count" };
+                options["challenge_goal_count_value"] = new OptionValue
+                {
+                    Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["challenge_goal_value"] = parsedTimes.ToString(CultureInfo.InvariantCulture)
+                    }
+                };
+            }
+            else if (hasLegacyPotion)
+            {
+                options["challenge_goal"] = new OptionValue { Value = "consume_ap" };
+                options["challenge_goal_ap_value"] = new OptionValue
+                {
+                    Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["challenge_goal_value"] = "0"
+                    }
+                };
+            }
+        }
+
+        if (spec.Options.Contains("challenge_goal"))
+        {
+            options.Remove("use_AP_potion");
+            options.Remove("play_times");
+        }
 
         var hasJsonLoad = options.TryGetValue("json_load", out var jsonLoadOpt);
         var jsonLoadValue = jsonLoadOpt?.Value;
         var isExplicitCustomMode = hasJsonLoad && string.Equals(jsonLoadValue, "自定义选择组合", StringComparison.Ordinal);
         var isExplicitUnifiedMode = hasJsonLoad && string.Equals(jsonLoadValue, "统一从选择的json文件中自动获取", StringComparison.Ordinal);
 
-        // Migrate legacy select_json -> haa_combat_preset once (without overwriting an existing decoupled value).
+        // Migrate legacy select_json / haa_combat_preset into the 3 decoupled keys cleanly
         if (capabilities.SupportsFormation)
         {
-            var hasPreset = options.TryGetValue(OptionCompiler.CombatPresetOptionKey, out var existingPreset) &&
-                            !string.IsNullOrWhiteSpace(existingPreset.Value);
-            if (!hasPreset && !isExplicitCustomMode)
+            string? legacyCombined = null;
+            if (options.TryGetValue(OptionCompiler.CombatPresetOptionKey, out var existingCombined) &&
+                !string.IsNullOrWhiteSpace(existingCombined.Value))
             {
-                var legacyPreset = ExtractLegacyInputValue(options, jsonLoadOpt, "select_json", "全部文件名");
-                if (!string.IsNullOrWhiteSpace(legacyPreset))
+                legacyCombined = ResolvePresetRelativePath(existingCombined.Value, getPresets);
+            }
+            else if (!isExplicitCustomMode)
+            {
+                var legacyJson = ExtractLegacyInputValue(options, jsonLoadOpt, "select_json", "全部文件名");
+                if (!string.IsNullOrWhiteSpace(legacyJson))
+                    legacyCombined = ResolvePresetRelativePath(legacyJson, getPresets);
+            }
+
+            if (!string.IsNullOrWhiteSpace(legacyCombined))
+            {
+                if (!options.ContainsKey(OptionCompiler.CombatFormationEnabledOptionKey) &&
+                    !options.ContainsKey(OptionCompiler.CombatFormationPresetOptionKey))
                 {
-                    options[OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = legacyPreset };
+                    options[OptionCompiler.CombatFormationEnabledOptionKey] = new OptionValue { Value = "true" };
+                    options[OptionCompiler.CombatFormationPresetOptionKey] = new OptionValue { Value = legacyCombined };
+                }
+
+                if (!options.ContainsKey(OptionCompiler.CombatSupportPresetOptionKey))
+                {
+                    options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = legacyCombined };
+                }
+
+                if (capabilities.SupportsCombatScript && !options.ContainsKey(OptionCompiler.CombatScriptOptionKey))
+                {
+                    var matchedSummary = getPresets().FirstOrDefault(p =>
+                        string.Equals(p.RelativePath, legacyCombined, StringComparison.OrdinalIgnoreCase));
+                    if (matchedSummary is { ActionStepCount: > 0 })
+                        options[OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = legacyCombined };
+                }
+
+                // Strip legacy combined key after migrating into decoupled keys
+                options.Remove(OptionCompiler.CombatPresetOptionKey);
+            }
+
+            // Also migrate legacy custom-mode select_formation / select_json_support if present
+            if (!isExplicitUnifiedMode)
+            {
+                if (!options.ContainsKey(OptionCompiler.CombatFormationPresetOptionKey))
+                {
+                    var legacyFormation = ExtractLegacyInputValue(options, jsonLoadOpt, "select_formation", "编队文件名");
+                    if (!string.IsNullOrWhiteSpace(legacyFormation))
+                    {
+                        options[OptionCompiler.CombatFormationEnabledOptionKey] = new OptionValue { Value = "true" };
+                        options[OptionCompiler.CombatFormationPresetOptionKey] = new OptionValue { Value = ResolvePresetRelativePath(legacyFormation, getPresets) };
+                    }
+                }
+
+                if (!options.ContainsKey(OptionCompiler.CombatSupportPresetOptionKey))
+                {
+                    var legacySupport = ExtractLegacyInputValue(options, jsonLoadOpt, "select_json_support", "助战文件名");
+                    if (!string.IsNullOrWhiteSpace(legacySupport))
+                        options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = ResolvePresetRelativePath(legacySupport, getPresets) };
                 }
             }
 
-            if (options.TryGetValue(OptionCompiler.CombatPresetOptionKey, out var presetOpt))
+            if (options.TryGetValue(OptionCompiler.CombatFormationPresetOptionKey, out var formOpt))
             {
-                if (string.IsNullOrWhiteSpace(presetOpt.Value))
-                {
-                    options.Remove(OptionCompiler.CombatPresetOptionKey);
-                }
+                if (string.IsNullOrWhiteSpace(formOpt.Value))
+                    options.Remove(OptionCompiler.CombatFormationPresetOptionKey);
                 else
-                {
-                    presetOpt.Value = ResolvePresetRelativePath(presetOpt.Value, getPresets);
-                }
+                    formOpt.Value = ResolvePresetRelativePath(formOpt.Value, getPresets);
+            }
+
+            if (options.TryGetValue(OptionCompiler.CombatSupportPresetOptionKey, out var supOpt))
+            {
+                if (string.IsNullOrWhiteSpace(supOpt.Value))
+                    options.Remove(OptionCompiler.CombatSupportPresetOptionKey);
+                else
+                    supOpt.Value = ResolvePresetRelativePath(supOpt.Value, getPresets);
             }
         }
 

@@ -8,6 +8,52 @@
             }
         }
     },
+    "Global.AutoCombat.ReplayRetry": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {
+                        "recognition": "ColorMatch",
+                        "roi": [
+                            1020,
+                            490,
+                            240,
+                            95
+                        ],
+                        "count": 800,
+                        "lower": [
+                            [
+                                210,
+                                145,
+                                0
+                            ]
+                        ],
+                        "upper": [
+                            [
+                                255,
+                                255,
+                                85
+                            ]
+                        ]
+                    },
+                    {
+                        "recognition": "OCR",
+                        "roi": [
+                            1020,
+                            490,
+                            240,
+                            95
+                        ],
+                        "expected": [
+                            "Play Again"
+                        ]
+                    }
+                ],
+                "box_index": 1
+            }
+        }
+    },
     "Global.AutoCombat.Back1": {
         "recognition": {
             "param": {

@@ -92,6 +92,7 @@ class RunCall(CustomAction):
                 "self": SimpleNamespace(TEAM_LIST_ROI=_team_list_roi()),
                 "begin": [450, 560, 10, 10],
                 "end": [450, 220, 10, 10],
+                "box": [32, 45, 64, 36],
                 "back_res": SimpleNamespace(
                     best_result=SimpleNamespace(box=[32, 45, 64, 36])
                 ),
@@ -102,47 +103,61 @@ class RunCall(CustomAction):
 
 class ActionWaitTests(unittest.TestCase):
     def replay(self, filename, entry):
-        call = action_calls(ROOT / "src/agent/custom/action" / filename, entry)[0]
+        calls = action_calls(ROOT / "src/agent/custom/action" / filename, entry)
+        self.assertTrue(calls, f"No {entry} calls found in {filename}")
         source = json.loads(
             (ROOT / "assets/resource/base/pipeline/Utils.json").read_text(
                 encoding="utf-8"
             )
         )
-        node = source[entry]
-        # Only scale duration; retain production target and actual call arguments.
-        wait = node["pre_wait_freezes"]
-        wait = dict(wait) if isinstance(wait, dict) else {"time": wait}
-        wait.update(time=10, rate_limit=1, timeout=500)
-        node.update(
-            pre_wait_freezes=wait, pre_delay=0, post_delay=0, duration=1, end_hold=0
-        )
-        pipeline = {
-            entry: node,
-            "Replay": {
-                "pre_delay": 0,
-                "post_delay": 0,
-                "action": {"type": "Custom", "param": {"custom_action": "RunCall"}},
-            },
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            bundle = Path(directory)
-            (bundle / "pipeline").mkdir()
-            (bundle / "pipeline/test.json").write_text(
-                json.dumps(pipeline), encoding="utf-8"
-            )
-            controller = WaitController()
-            resource = Resource()
-            resource.register_custom_action("RunCall", RunCall(call, controller))
-            self.assertTrue(resource.post_bundle(bundle).wait().status.succeeded)
-            self.assertTrue(controller.post_connection().wait().status.succeeded)
-            tasker = Tasker()
-            self.assertTrue(tasker.bind(resource, controller))
-            self.assertTrue(tasker.post_task("Replay").wait().status.succeeded)
-            self.assertGreaterEqual(
-                controller.captures_before_action,
-                2,
-                "Stable-image wait was skipped before the action",
-            )
+        for call in calls:
+            with self.subTest(filename=filename, entry=entry, line=call.lineno):
+                node = dict(source[entry])
+                # Only scale duration; retain production target and actual call arguments.
+                wait = node["pre_wait_freezes"]
+                wait = dict(wait) if isinstance(wait, dict) else {"time": wait}
+                wait.update(time=10, rate_limit=1, timeout=500)
+                node.update(
+                    pre_wait_freezes=wait,
+                    pre_delay=0,
+                    post_delay=0,
+                    duration=1,
+                    end_hold=0,
+                )
+                pipeline = {
+                    entry: node,
+                    "Replay": {
+                        "pre_delay": 0,
+                        "post_delay": 0,
+                        "action": {
+                            "type": "Custom",
+                            "param": {"custom_action": "RunCall"},
+                        },
+                    },
+                }
+                with tempfile.TemporaryDirectory() as directory:
+                    bundle = Path(directory)
+                    (bundle / "pipeline").mkdir()
+                    (bundle / "pipeline/test.json").write_text(
+                        json.dumps(pipeline), encoding="utf-8"
+                    )
+                    controller = WaitController()
+                    resource = Resource()
+                    resource.register_custom_action("RunCall", RunCall(call, controller))
+                    self.assertTrue(
+                        resource.post_bundle(bundle).wait().status.succeeded
+                    )
+                    self.assertTrue(
+                        controller.post_connection().wait().status.succeeded
+                    )
+                    tasker = Tasker()
+                    self.assertTrue(tasker.bind(resource, controller))
+                    self.assertTrue(tasker.post_task("Replay").wait().status.succeeded)
+                    self.assertGreaterEqual(
+                        controller.captures_before_action,
+                        2,
+                        "Stable-image wait was skipped before the action",
+                    )
 
     def test_return_click_waits_on_button(self):
         self.replay("go_back.py", "UtilsClick")
