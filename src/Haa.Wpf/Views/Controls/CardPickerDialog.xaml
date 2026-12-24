@@ -1,6 +1,7 @@
 <Window x:Class="Haa.Wpf.Views.Controls.CardPickerDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:infra="clr-namespace:Haa.Wpf.Infrastructure"
         Title="选择卡片"
         Width="780"
         Height="560"
@@ -200,6 +201,8 @@
                         Padding="14,5" />
             </StackPanel>
             <TextBlock x:Name="CountLabel"
+                       infra:LiveRegionBehavior.Setting="Polite"
+                       infra:LiveRegionBehavior.DebounceMilliseconds="300"
                        VerticalAlignment="Center"
                        Foreground="{DynamicResource HaaTextSecondaryBrush}"
                        FontSize="{StaticResource HaaFontCaption}" />

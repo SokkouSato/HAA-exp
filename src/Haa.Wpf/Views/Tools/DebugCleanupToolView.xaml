@@ -38,6 +38,7 @@
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,4" />
                         <TextBlock Text="{Binding DirectoryStatsSummary}"
+                                   infra:LiveRegionBehavior.Setting="Polite"
                                    FontSize="{StaticResource HaaFontBody}"
                                    Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                    TextWrapping="Wrap" />
