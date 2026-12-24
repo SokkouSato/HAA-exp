@@ -100,10 +100,10 @@ public static class FormsContrastAndLabelsTests
                 Color.FromRgb(0x88, 0x88, 0x88),
             };
 
-            var lightSurface = Color.FromRgb(0xFF, 0xFF, 0xFF);
-            var lightSubtleSurface = Color.FromRgb(0xF2, 0xF3, 0xF5);
-            var darkSurface = Color.FromRgb(0x1E, 0x1F, 0x22);
-            var darkSubtleSurface = Color.FromRgb(0x26, 0x28, 0x2C);
+            var lightSurface = WcagContrastHelper.LightSurface;
+            var lightSubtleSurface = WcagContrastHelper.LightSubtleSurface;
+            var darkSurface = WcagContrastHelper.DarkSurface;
+            var darkSubtleSurface = WcagContrastHelper.DarkSubtleSurface;
 
             foreach (var preset in presets)
             {
@@ -293,8 +293,8 @@ public static class FormsContrastAndLabelsTests
             foreach (var viewName in new[] { "SettingsView.xaml", "TaskQueueView.xaml" })
             {
                 var xaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "Views", viewName));
-                Assert.Contains("DeleteHighlightedItemCommand=\"{Binding Connection.RemoveRecentAddressCommand}\"", xaml);
-                Assert.Contains("AutomationProperties.Name=\"移除当前地址\"", xaml);
+                Assert.Contains("DeleteHighlightedItemCommand=\"{Binding RemoveRecentAddressCommand}\"", xaml);
+                Assert.Contains("AutomationProperties.Name=\"移除当前历史地址\"", xaml);
                 Assert.Contains("AutomationProperties.Name=\"移除此地址\"", xaml);
                 Assert.Contains("AccessibilityHelper.IsDecorative=\"True\"", xaml);
             }
