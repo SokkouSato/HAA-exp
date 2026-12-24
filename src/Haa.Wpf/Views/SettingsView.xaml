@@ -25,10 +25,7 @@
 
                 <!-- Search Input with Search Icon -->
                 <Border Grid.Row="0"
-                        Background="{DynamicResource HaaSurfaceBrush}"
-                        BorderBrush="{DynamicResource HaaBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="4"
+                        Style="{StaticResource HaaInputShellBorderStyle}"
                         Margin="0,0,0,8"
                         Padding="6,0">
                     <Grid>
@@ -206,7 +203,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="连接配置" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
-                                <ComboBox ItemsSource="{Binding PresetOptions}" SelectedItem="{Binding PresetName}" />
+                                <ComboBox ItemsSource="{Binding PresetOptions}" SelectedItem="{Binding PresetName}" AutomationProperties.Name="连接配置" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
@@ -215,7 +212,7 @@
                                 </StackPanel>
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="自动检测" Command="{Binding DetectDevicesCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="6,0,0,0" />
-                                    <ComboBox ItemsSource="{Binding DetectedDevices}" SelectedItem="{Binding SelectedDetectedDevice}" DisplayMemberPath="Name" />
+                                    <ComboBox ItemsSource="{Binding DetectedDevices}" SelectedItem="{Binding SelectedDetectedDevice}" DisplayMemberPath="Name" AutomationProperties.Name="自动检测到的设备" />
                                 </DockPanel>
                             </StackPanel>
                         </Grid>
@@ -229,7 +226,7 @@
                             <TextBlock Grid.Column="0" Text="ADB 路径" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
                             <DockPanel Grid.Column="1">
                                 <Button DockPanel.Dock="Right" Content="选择" Command="{Binding BrowseAdbCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="6,0,0,0" />
-                                <TextBox Text="{Binding AdbPath, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" />
+                                <TextBox Text="{Binding AdbPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="ADB 路径" Padding="6,4" />
                             </DockPanel>
                         </Grid>
 
@@ -243,26 +240,40 @@
                                 <TextBlock Text="连接地址" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
                                 <controls:HelpBadge HelpText="点击「自动检测」后自动填入。若检测失败，请查到模拟器实际 ADB 端口后手动填入。" />
                             </StackPanel>
-                            <ComboBox Grid.Column="1"
-                                      IsEditable="True"
-                                      ItemsSource="{Binding RecentAddresses}"
-                                      Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <DockPanel LastChildFill="True" Width="280">
-                                            <Button DockPanel.Dock="Right"
-                                                    Command="{Binding DataContext.RemoveRecentAddressCommand, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                    CommandParameter="{Binding}"
-                                                    Style="{StaticResource HaaIconActionButtonStyle}"
-                                                    ToolTip="移除此地址">
-                                                <Path Width="12" Height="12" Stretch="Uniform" Data="{StaticResource DeleteIconGeometry}"
-                                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                            </Button>
-                                            <TextBlock Text="{Binding}" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" />
-                                        </DockPanel>
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
+                            <DockPanel Grid.Column="1">
+                                <Button DockPanel.Dock="Right"
+                                        Content="移除"
+                                        Command="{Binding RemoveRecentAddressCommand}"
+                                        CommandParameter="{Binding Address}"
+                                        Style="{StaticResource HaaSubtleButtonStyle}"
+                                        Margin="6,0,0,0"
+                                        ToolTip="从历史记录中移除当前连接地址"
+                                        AutomationProperties.Name="移除当前历史地址" />
+                                <ComboBox IsEditable="True"
+                                          ItemsSource="{Binding RecentAddresses}"
+                                          Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}"
+                                          infra:AccessibilityHelper.DeleteHighlightedItemCommand="{Binding RemoveRecentAddressCommand}"
+                                          AutomationProperties.Name="连接地址"
+                                          AutomationProperties.HelpText="展开列表后按 Shift+Delete 移除高亮的历史地址">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel LastChildFill="True" Width="280">
+                                                <Button DockPanel.Dock="Right"
+                                                        Command="{Binding DataContext.RemoveRecentAddressCommand, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                        CommandParameter="{Binding}"
+                                                        Style="{StaticResource HaaIconActionButtonStyle}"
+                                                        ToolTip="移除此地址"
+                                                        AutomationProperties.Name="移除此地址">
+                                                    <Path Width="12" Height="12" Stretch="Uniform" Data="{StaticResource DeleteIconGeometry}"
+                                                          infra:AccessibilityHelper.IsDecorative="True"
+                                                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                </Button>
+                                                <TextBlock Text="{Binding}" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </DockPanel>
                         </Grid>
 
                         <!-- Row: Touch Mode -->
@@ -279,7 +290,8 @@
                                       ItemsSource="{Binding TouchModeOptions}"
                                       SelectedValue="{Binding TouchMode, Mode=TwoWay}"
                                       SelectedValuePath="Value"
-                                      DisplayMemberPath="Label" />
+                                      DisplayMemberPath="Label"
+                                      AutomationProperties.Name="触控模式" />
                         </Grid>
 
                         <!-- Subsection: Emulator Enhanced Capture / Input Modes -->
@@ -302,11 +314,12 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="LD 安装路径" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                                    <TextBox Grid.Column="1" Text="{Binding LdInstallDir, UpdateSourceTrigger=PropertyChanged}" hc:InfoElement.Placeholder="留空自动从 ADB / 模拟器路径推断" Padding="6,4" />
+                                    <TextBox Grid.Column="1" Text="{Binding LdInstallDir, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="LD 安装路径" hc:InfoElement.Placeholder="留空自动从 ADB / 模拟器路径推断" Padding="6,4" />
                                 </Grid>
                                 <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <CheckBox IsChecked="{Binding LdManualIndex}" Content="手动填写实例编号" VerticalAlignment="Center" Margin="0,0,10,0" />
                                     <TextBox Text="{Binding LdIndex, UpdateSourceTrigger=PropertyChanged}"
+                                             AutomationProperties.Name="LD 实例编号"
                                              Visibility="{Binding LdManualIndex, Converter={StaticResource BoolToVis}}"
                                              Width="60" Padding="6,4" HorizontalContentAlignment="Center" />
                                 </StackPanel>
@@ -328,9 +341,9 @@
                                     <ColumnDefinition Width="60" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="MuMu 目录" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                                <TextBox Grid.Column="1" Text="{Binding MumuInstallDir, UpdateSourceTrigger=PropertyChanged}" hc:InfoElement.Placeholder="留空自动识别安装目录" Padding="6,4" />
+                                <TextBox Grid.Column="1" Text="{Binding MumuInstallDir, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="MuMu 目录" hc:InfoElement.Placeholder="留空自动识别安装目录" Padding="6,4" />
                                 <TextBlock Grid.Column="3" Text="实例编号" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <TextBox Grid.Column="4" Text="{Binding MumuIndex, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" HorizontalContentAlignment="Center" />
+                                <TextBox Grid.Column="4" Text="{Binding MumuIndex, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="MuMu 实例编号" Padding="6,4" HorizontalContentAlignment="Center" />
                             </Grid>
                         </StackPanel>
 
@@ -346,7 +359,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="ModAVD 目录" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                                <TextBox Grid.Column="1" Text="{Binding ModAvdInstallDir, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" />
+                                <TextBox Grid.Column="1" Text="{Binding ModAvdInstallDir, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="ModAVD 目录" Padding="6,4" />
                             </Grid>
                         </StackPanel>
 
@@ -430,13 +443,13 @@
                                 </StackPanel>
                                 <TextBlock Text="模拟器路径" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
                             </DockPanel>
-                            <TextBox Text="{Binding Connection.EmulatorPath, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" Margin="0,0,0,10" />
+                            <TextBox Text="{Binding Connection.EmulatorPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="模拟器路径" Padding="6,4" Margin="0,0,0,10" />
 
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                 <TextBlock Text="附加命令" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
                                 <controls:HelpBadge HelpText="启动模拟器时附带的命令行参数（如雷电多开 index=1 或 MuMu 启动参数），留空则默认启动。" />
                             </StackPanel>
-                            <TextBox Text="{Binding Connection.EmulatorArgs, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" Margin="0,0,0,12" />
+                            <TextBox Text="{Binding Connection.EmulatorArgs, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="附加命令" Padding="6,4" Margin="0,0,0,12" />
 
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -444,7 +457,7 @@
                                     <ColumnDefinition Width="72" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="等待模拟器启动时间（秒）" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                                <TextBox Grid.Column="1" Text="{Binding Connection.EmulatorLaunchWaitSeconds, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" HorizontalContentAlignment="Center" />
+                                <TextBox Grid.Column="1" Text="{Binding Connection.EmulatorLaunchWaitSeconds, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="等待模拟器启动时间（秒）" Padding="6,4" HorizontalContentAlignment="Center" />
                             </Grid>
                         </StackPanel>
                     </Grid>
@@ -468,6 +481,7 @@
                                       SelectedValue="{Binding Connection.ResourceName}"
                                       SelectedValuePath="Name"
                                       DisplayMemberPath="Description"
+                                      AutomationProperties.Name="客户端类型"
                                       Width="240" HorizontalAlignment="Left" />
                         </Grid>
 
@@ -479,6 +493,7 @@
                             <TextBlock Grid.Column="0" Text="开始前脚本" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
                             <TextBox Grid.Column="1"
                                      Text="{Binding PreRunScript, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="开始前脚本"
                                      hc:InfoElement.Placeholder="示例：&quot;C:\1.cmd&quot; -minimized"
                                      Padding="6,4" />
                         </Grid>
@@ -491,6 +506,7 @@
                             <TextBlock Grid.Column="0" Text="结束后脚本" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
                             <TextBox Grid.Column="1"
                                      Text="{Binding PostRunScript, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="结束后脚本"
                                      hc:InfoElement.Placeholder="示例：&quot;C:\1.cmd&quot; -noWindow"
                                      Padding="6,4" />
                         </Grid>
@@ -511,7 +527,7 @@
                             <StackPanel Orientation="Horizontal"
                                         Visibility="{Binding LimitRunDuration, Converter={StaticResource BoolToVis}}"
                                         Margin="12,0,0,0">
-                                <TextBox Text="{Binding MaxRunDurationMinutes, UpdateSourceTrigger=PropertyChanged}" Width="64" Padding="6,4" HorizontalContentAlignment="Center" />
+                                <TextBox Text="{Binding MaxRunDurationMinutes, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="最大运行时长（分钟）" Width="64" Padding="6,4" HorizontalContentAlignment="Center" />
                                 <TextBlock Text="分钟" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
                             </StackPanel>
                         </StackPanel>
@@ -617,21 +633,24 @@
                                 <ComboBox ItemsSource="{Binding ThemeChoices}"
                                           SelectedValue="{Binding Theme}"
                                           SelectedValuePath="Value"
-                                          DisplayMemberPath="Label" />
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.Name="界面主题" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="过渡动画" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                                 <ComboBox ItemsSource="{Binding TransitionSpeedChoices}"
                                           SelectedValue="{Binding TransitionSpeed}"
                                           SelectedValuePath="Value"
-                                          DisplayMemberPath="Label" />
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.Name="过渡动画" />
                             </StackPanel>
                             <StackPanel Grid.Column="4">
                                 <TextBlock Text="任务配置语言" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                                 <ComboBox ItemsSource="{Binding LanguageChoices}"
                                           SelectedValue="{Binding UiLanguage}"
                                           SelectedValuePath="Value"
-                                          DisplayMemberPath="Label" />
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.Name="任务配置语言" />
                             </StackPanel>
                         </Grid>
 
@@ -809,11 +828,11 @@
                                     <controls:HelpBadge HelpText="默认仅显示关键进度（OK）、警告与错误日志；开启后将同时显示全部 INFO 过程日志。" />
                                 </StackPanel>
                                 <TextBlock Text="日志缩略图最大数量" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
-                                <TextBox Text="{Binding MaxLogThumbnails, UpdateSourceTrigger=PropertyChanged}" Width="120" Padding="6,4" HorizontalAlignment="Left" />
+                                <TextBox Text="{Binding MaxLogThumbnails, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="日志缩略图最大数量" Width="120" Padding="6,4" HorizontalAlignment="Left" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="日期格式字符串" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
-                                <ComboBox ItemsSource="{Binding LogDateFormatChoices}" SelectedItem="{Binding LogDateFormat}" />
+                                <ComboBox ItemsSource="{Binding LogDateFormatChoices}" SelectedItem="{Binding LogDateFormat}" AutomationProperties.Name="日期格式字符串" />
                             </StackPanel>
                         </Grid>
 
@@ -845,10 +864,13 @@
 
                         <!-- Wallpaper Section -->
                         <ContentControl Style="{StaticResource HaaLabeledDividerStyle}" Content="背景设置" />
+                        <TextBlock x:Name="BackgroundImagePathLabel" Text="背景图片路径" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                         <DockPanel Margin="0,0,0,10">
                             <Button DockPanel.Dock="Right" Content="清除" Command="{Binding ClearBackgroundImageCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="6,0,0,0" />
                             <Button DockPanel.Dock="Right" Content="选择" Command="{Binding BrowseBackgroundImageCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="6,0,0,0" />
                             <TextBox Text="{Binding BackgroundImagePath, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="背景图片路径"
+                                     infra:AccessibilityHelper.LabeledByElement="{Binding ElementName=BackgroundImagePathLabel}"
                                      hc:InfoElement.Placeholder="留空使用默认纯色背景"
                                      Padding="6,4" />
                         </DockPanel>
@@ -865,21 +887,22 @@
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundOpacityPercent, StringFormat={}{0:0}%}" FontSize="{StaticResource HaaFontCaption}" Foreground="{DynamicResource HaaTextSecondaryBrush}" />
                                     <TextBlock Text="背景不透明度" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" />
                                 </DockPanel>
-                                <Slider Minimum="0" Maximum="100" Value="{Binding BackgroundOpacityPercent}" IsSnapToTickEnabled="True" TickFrequency="1" />
+                                <Slider Minimum="0" Maximum="100" Value="{Binding BackgroundOpacityPercent}" IsSnapToTickEnabled="True" TickFrequency="1" AutomationProperties.Name="背景不透明度" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <DockPanel Margin="0,0,0,2">
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundBlurRadius, StringFormat={}{0:0}px}" FontSize="{StaticResource HaaFontCaption}" Foreground="{DynamicResource HaaTextSecondaryBrush}" />
                                     <TextBlock Text="背景模糊半径" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" />
                                 </DockPanel>
-                                <Slider Minimum="0" Maximum="30" Value="{Binding BackgroundBlurRadius}" IsSnapToTickEnabled="True" TickFrequency="1" />
+                                <Slider Minimum="0" Maximum="30" Value="{Binding BackgroundBlurRadius}" IsSnapToTickEnabled="True" TickFrequency="1" AutomationProperties.Name="背景模糊半径" />
                             </StackPanel>
                             <StackPanel Grid.Column="4">
                                 <TextBlock Text="填充模式" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                                 <ComboBox ItemsSource="{Binding StretchModeChoices}"
                                           SelectedValue="{Binding BackgroundStretch}"
                                           SelectedValuePath="Value"
-                                          DisplayMemberPath="Label" />
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.Name="填充模式" />
                             </StackPanel>
                         </Grid>
                     </StackPanel>
@@ -911,16 +934,19 @@
                                       SelectedValue="{Binding UpdateChannel}"
                                       SelectedValuePath="Value"
                                       DisplayMemberPath="Label"
+                                      AutomationProperties.Name="更新通道"
                                       Margin="0,0,0,10" />
 
                             <TextBlock Text="软件更新源" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                             <TextBox Text="{Binding UpdateFeedUrl, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="软件更新源"
                                      hc:InfoElement.Placeholder="默认 GitHub Releases，支持自定义 JSON 源"
                                      Padding="6,4"
                                      Margin="0,0,0,10" />
 
                             <TextBlock Text="资源更新源" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                             <TextBox Text="{Binding ResourceUpdateFeedUrl, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="资源更新源"
                                      hc:InfoElement.Placeholder="留空复用软件更新源（GitHub Releases）"
                                      Padding="6,4" />
                         </StackPanel>
@@ -928,6 +954,7 @@
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="HTTP 代理" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                             <TextBox Text="{Binding HttpProxy, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="HTTP 代理"
                                      hc:InfoElement.Placeholder="&lt;IP&gt;:&lt;Port&gt;"
                                      Padding="6,4"
                                      Margin="0,0,0,12" />
@@ -971,6 +998,8 @@
                             </WrapPanel>
 
                             <ProgressBar Value="{Binding DownloadProgress, Mode=OneWay}" Maximum="100" Height="6" Margin="0,0,0,6"
+                                         AutomationProperties.Name="更新下载进度"
+                                         Foreground="{DynamicResource HaaAccentBorderBrush}"
                                          Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVis}}" />
                             <TextBlock Text="{Binding UpdateStatus}"
                                        infra:LiveRegionBehavior.Setting="Polite"
@@ -1026,7 +1055,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="当前方案" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding ActiveProfile, Mode=TwoWay}" IsEnabled="{Binding CanEditProfiles}" DisplayMemberPath="Name" Width="220" HorizontalAlignment="Left" />
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding ActiveProfile, Mode=TwoWay}" IsEnabled="{Binding CanEditProfiles}" DisplayMemberPath="Name" AutomationProperties.Name="当前方案" Width="220" HorizontalAlignment="Left" />
                         </Grid>
                         <StackPanel Orientation="Horizontal">
                             <Button Content="新建方案" Command="{Binding CreateProfileCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="0,0,8,0" />
@@ -1057,6 +1086,7 @@
                                       SelectedValue="{Binding InferenceBackend, Mode=TwoWay}"
                                       SelectedValuePath="Value"
                                       DisplayMemberPath="Label"
+                                      AutomationProperties.Name="推理后端"
                                       Width="220" HorizontalAlignment="Left" />
                         </Grid>
 
@@ -1066,7 +1096,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="连接超时（秒）" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                            <TextBox Grid.Column="1" Text="{Binding Connection.ConnectTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Width="88" HorizontalAlignment="Left" Padding="6,4" HorizontalContentAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{Binding Connection.ConnectTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="连接超时（秒）" Width="88" HorizontalAlignment="Left" Padding="6,4" HorizontalContentAlignment="Center" />
                         </Grid>
 
                         <Grid Margin="0,0,0,10">
@@ -1075,7 +1105,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="Agent 超时（秒）" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                            <TextBox Grid.Column="1" Text="{Binding AgentTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Width="88" HorizontalAlignment="Left" Padding="6,4" HorizontalContentAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{Binding AgentTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Agent 超时（秒）" Width="88" HorizontalAlignment="Left" Padding="6,4" HorizontalContentAlignment="Center" />
                         </Grid>
 
                         <Grid>
@@ -1084,7 +1114,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="日志保留天数" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
-                            <TextBox Grid.Column="1" Text="{Binding LogRetentionDays, UpdateSourceTrigger=PropertyChanged}" Width="88" HorizontalAlignment="Left" Padding="6,4" HorizontalContentAlignment="Center" />
+                            <TextBox Grid.Column="1" Text="{Binding LogRetentionDays, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="日志保留天数" Width="88" HorizontalAlignment="Left" Padding="6,4" HorizontalContentAlignment="Center" />
                         </Grid>
                     </StackPanel>
                 </Expander>

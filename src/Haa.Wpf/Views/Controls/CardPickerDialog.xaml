@@ -25,25 +25,41 @@
         <!-- Search + Rarity Row -->
         <DockPanel Grid.Row="0" Margin="0,0,0,8">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                <TextBlock Text="稀有度"
+                <TextBlock x:Name="RarityFilterLabel"
+                           Text="稀有度"
                            FontSize="{StaticResource HaaFontBody}"
                            VerticalAlignment="Center"
                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
                            Margin="0,0,6,0" />
-                <ComboBox x:Name="RarityFilterBox" Width="90" SelectionChanged="OnFilterChanged" />
+                <ComboBox x:Name="RarityFilterBox"
+                          Width="90"
+                          AutomationProperties.Name="稀有度"
+                          AutomationProperties.LabeledBy="{Binding ElementName=RarityFilterLabel}"
+                          SelectionChanged="OnFilterChanged" />
             </StackPanel>
-            <Grid>
-                <TextBox x:Name="SearchBox"
-                         Padding="8,5"
-                         TextChanged="OnSearchTextChanged" />
-                <TextBlock x:Name="SearchPlaceholder"
+            <DockPanel>
+                <TextBlock x:Name="SearchLabel"
+                           DockPanel.Dock="Left"
                            Text="搜索"
                            FontSize="{StaticResource HaaFontBody}"
-                           Foreground="{DynamicResource HaaTextSecondaryBrush}"
-                           IsHitTestVisible="False"
                            VerticalAlignment="Center"
-                           Margin="10,0,0,0" />
-            </Grid>
+                           Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                           Margin="0,0,6,0" />
+                <Grid>
+                    <TextBox x:Name="SearchBox"
+                             Padding="8,5"
+                             AutomationProperties.Name="搜索卡片"
+                             AutomationProperties.LabeledBy="{Binding ElementName=SearchLabel}"
+                             TextChanged="OnSearchTextChanged" />
+                    <TextBlock x:Name="SearchPlaceholder"
+                               Text="输入卡片名称或关键词"
+                               FontSize="{StaticResource HaaFontBody}"
+                               Foreground="{DynamicResource HaaTextSecondaryBrush}"
+                               IsHitTestVisible="False"
+                               VerticalAlignment="Center"
+                               Margin="10,0,0,0" />
+                </Grid>
+            </DockPanel>
         </DockPanel>
 
         <!-- Category Filter Bar -->
@@ -127,11 +143,12 @@
                                                     <Trigger Property="IsMouseOver" Value="True">
                                                         <Setter TargetName="TileSurface" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
                                                     </Trigger>
-                                                    <Trigger Property="IsKeyboardFocused" Value="True">
-                                                        <Setter TargetName="TileSurface" Property="BorderBrush" Value="{DynamicResource HaaAccentBrush}" />
-                                                    </Trigger>
                                                     <Trigger Property="IsChecked" Value="True">
                                                         <Setter TargetName="TileSurface" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
+                                                        <Setter TargetName="TileSurface" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                        <Setter TargetName="TileSurface" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>

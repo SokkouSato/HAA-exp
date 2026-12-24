@@ -566,7 +566,8 @@
                          Maximum="100"
                          Height="5"
                          Margin="0,0,0,14"
-                         Foreground="{DynamicResource HaaAccentBrush}"
+                         AutomationProperties.Name="选题进度"
+                         Foreground="{DynamicResource HaaAccentBorderBrush}"
                          Background="{DynamicResource HaaSubtleSurfaceBrush}"
                          BorderThickness="0" />
 

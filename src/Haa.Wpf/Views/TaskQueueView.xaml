@@ -201,8 +201,30 @@
                                                                   VerticalAlignment="Center"
                                                                   ShowLabel="True"
                                                                   IconGeometry="{Binding RunState, Converter={StaticResource TaskStateToGeometry}}"
-                                                                  Label="{Binding RunState, Converter={StaticResource TaskStateToLabel}}"
-                                                                  IndicatorBrush="{Binding RunState, Converter={StaticResource TaskStateToBrush}}" />
+                                                                  Label="{Binding RunState, Converter={StaticResource TaskStateToLabel}}">
+                                            <controls:StatusIndicator.Style>
+                                                <Style TargetType="controls:StatusIndicator">
+                                                    <Setter Property="IndicatorBrush" Value="{DynamicResource HaaTextSecondaryBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Running}">
+                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaAccentTextBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Succeeded}">
+                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogSuccessBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Failed}">
+                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogErrorBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Stopped}">
+                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogWarningBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Skipped}">
+                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaTextSecondaryBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </controls:StatusIndicator.Style>
+                                        </controls:StatusIndicator>
 
                                         <!-- Right-Aligned 16px Dual-State Gear Button (Tooltip shown ONLY on gear hover) -->
                                         <Button Grid.Column="3"
@@ -427,6 +449,7 @@
                             <DataTrigger Binding="{Binding IsRunning}" Value="True">
                                 <Setter Property="Background" Value="{DynamicResource HaaDangerBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource HaaOnDangerBrush}" />
+                                <Setter Property="Template" Value="{StaticResource HaaDangerButtonTemplate}" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -497,29 +520,40 @@
                                     <TextBlock Text="连接地址" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" VerticalAlignment="Center" />
                                     <controls:HelpBadge HelpText="点击「自动检测」并成功后会自动填入。若检测失败，请查到模拟器的实际 ADB 端口后手动填入。" />
                                 </StackPanel>
-                                <ComboBox IsEditable="True"
-                                          ItemsSource="{Binding RecentAddresses}"
-                                          Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}"
-                                          AutomationProperties.Name="连接地址"
-                                          Margin="0,0,0,10">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <DockPanel LastChildFill="True" Width="210">
-                                                <Button DockPanel.Dock="Right"
-                                                        Command="{Binding DataContext.RemoveRecentAddressCommand, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                        CommandParameter="{Binding}"
-                                                        Style="{StaticResource HaaIconActionButtonStyle}"
-                                                        ToolTip="移除此地址"
-                                                        AutomationProperties.Name="移除此地址">
-                                                    <Path Width="12" Height="12" Stretch="Uniform" Data="{StaticResource DeleteIconGeometry}"
-                                                          infra:AccessibilityHelper.IsDecorative="True"
-                                                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                                </Button>
-                                                <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            </DockPanel>
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
+                                <DockPanel Margin="0,0,0,10">
+                                    <Button DockPanel.Dock="Right"
+                                            Content="移除"
+                                            Command="{Binding RemoveRecentAddressCommand}"
+                                            CommandParameter="{Binding Address}"
+                                            Style="{StaticResource HaaSubtleButtonStyle}"
+                                            Margin="6,0,0,0"
+                                            ToolTip="从历史记录中移除当前连接地址"
+                                            AutomationProperties.Name="移除当前历史地址" />
+                                    <ComboBox IsEditable="True"
+                                              ItemsSource="{Binding RecentAddresses}"
+                                              Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}"
+                                              infra:AccessibilityHelper.DeleteHighlightedItemCommand="{Binding RemoveRecentAddressCommand}"
+                                              AutomationProperties.Name="连接地址"
+                                              AutomationProperties.HelpText="展开列表后按 Shift+Delete 移除高亮的历史地址">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel LastChildFill="True" Width="210">
+                                                    <Button DockPanel.Dock="Right"
+                                                            Command="{Binding DataContext.RemoveRecentAddressCommand, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                            CommandParameter="{Binding}"
+                                                            Style="{StaticResource HaaIconActionButtonStyle}"
+                                                            ToolTip="移除此地址"
+                                                            AutomationProperties.Name="移除此地址">
+                                                        <Path Width="12" Height="12" Stretch="Uniform" Data="{StaticResource DeleteIconGeometry}"
+                                                              infra:AccessibilityHelper.IsDecorative="True"
+                                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                                    </Button>
+                                                    <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </DockPanel>
 
                                 <TextBlock Text="客户端类型" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                                 <ComboBox ItemsSource="{Binding AvailableResources}"
@@ -653,7 +687,8 @@
                                                     <ComboBox ItemsSource="{Binding DisplayCases}"
                                                               SelectedValue="{Binding SelectedCase, Mode=TwoWay}"
                                                               SelectedValuePath="Key"
-                                                              DisplayMemberPath="Label" />
+                                                              DisplayMemberPath="Label"
+                                                              AutomationProperties.Name="{Binding Label}" />
                                                 </StackPanel>
 
                                                 <!-- Switch Option -->
@@ -719,12 +754,13 @@
                                                                     </StackPanel>
                                                                     <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                                              hc:InfoElement.Placeholder="{Binding Placeholder}"
+                                                                             AutomationProperties.Name="{Binding AccessibleLabel}"
                                                                              HorizontalContentAlignment="Center"
                                                                              Padding="6,4" />
                                                                     <TextBlock Text="{Binding ValidationError}"
                                                                                infra:LiveRegionBehavior.Setting="Assertive"
                                                                                Visibility="{Binding HasValidationError, Converter={StaticResource BoolToVis}}"
-                                                                               Foreground="{DynamicResource HaaDangerBrush}"
+                                                                               Foreground="{DynamicResource HaaDangerTextBrush}"
                                                                                FontSize="{StaticResource HaaFontCaption}"
                                                                                TextWrapping="Wrap"
                                                                                Margin="0,2,0,0" />
@@ -750,16 +786,18 @@
                                                                     </StackPanel>
                                                                     <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                                              hc:InfoElement.Placeholder="{Binding Placeholder}"
+                                                                             AutomationProperties.Name="{Binding AccessibleLabel}"
                                                                              Visibility="{Binding IsPresetFileInput, Converter={StaticResource InvBoolToVis}}"
                                                                              Padding="6,4" />
                                                                     <ComboBox ItemsSource="{Binding PresetChoices}"
                                                                               Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                                                              AutomationProperties.Name="{Binding AccessibleLabel}"
                                                                               IsEditable="True"
                                                                               Visibility="{Binding IsPresetFileInput, Converter={StaticResource BoolToVis}}" />
                                                                     <TextBlock Text="{Binding ValidationError}"
                                                                                infra:LiveRegionBehavior.Setting="Assertive"
                                                                                Visibility="{Binding HasValidationError, Converter={StaticResource BoolToVis}}"
-                                                                               Foreground="{DynamicResource HaaDangerBrush}"
+                                                                               Foreground="{DynamicResource HaaDangerTextBrush}"
                                                                                FontSize="{StaticResource HaaFontCaption}"
                                                                                TextWrapping="Wrap"
                                                                                Margin="0,2,0,0" />
@@ -819,6 +857,7 @@
                                                     </StackPanel>
                                                     <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                              hc:InfoElement.Placeholder="{Binding Placeholder}"
+                                                             AutomationProperties.Name="{Binding AccessibleLabel}"
                                                              Padding="6,4" />
                                                     <TextBlock Text="{Binding ValidationError}"
                                                                infra:LiveRegionBehavior.Setting="Assertive"
@@ -844,6 +883,7 @@
                                           SelectedValue="{Binding SelectedCombatPresetFile, Mode=TwoWay}"
                                           SelectedValuePath="Key"
                                           DisplayMemberPath="Label"
+                                          AutomationProperties.Name="战斗配队方案"
                                           Margin="0,0,0,10" />
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
@@ -857,7 +897,8 @@
                                 <ComboBox ItemsSource="{Binding CombatScriptChoices}"
                                           SelectedValue="{Binding SelectedCombatScript, Mode=TwoWay}"
                                           SelectedValuePath="Key"
-                                          DisplayMemberPath="Label" />
+                                          DisplayMemberPath="Label"
+                                          AutomationProperties.Name="自动战斗" />
                             </StackPanel>
                         </StackPanel>
 
@@ -874,11 +915,19 @@
                                 <CheckBox IsChecked="{Binding RunProgram}" Content="运行程序" HorizontalAlignment="Left" Margin="0,0,0,6" />
 
                                 <StackPanel Visibility="{Binding RunProgram, Converter={StaticResource BoolToVis}}" Margin="18,0,0,10">
+                                    <TextBlock x:Name="PostActionProgramPathLabel" Text="程序路径" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
                                     <DockPanel Margin="0,0,0,6">
                                         <Button DockPanel.Dock="Right" Content="选择" Command="{Binding BrowseProgramCommand}" Style="{StaticResource HaaSubtleButtonStyle}" Margin="6,0,0,0" />
-                                        <TextBox Text="{Binding ProgramPath, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" />
+                                        <TextBox Text="{Binding ProgramPath, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="程序路径"
+                                                 infra:AccessibilityHelper.LabeledByElement="{Binding ElementName=PostActionProgramPathLabel}"
+                                                 Padding="6,4" />
                                     </DockPanel>
-                                    <TextBox Text="{Binding ProgramArgs, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" />
+                                    <TextBlock x:Name="PostActionProgramArgsLabel" Text="程序参数" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding ProgramArgs, UpdateSourceTrigger=PropertyChanged}"
+                                             AutomationProperties.Name="程序参数"
+                                             infra:AccessibilityHelper.LabeledByElement="{Binding ElementName=PostActionProgramArgsLabel}"
+                                             Padding="6,4" />
                                 </StackPanel>
 
                                 <TextBlock Text="退出方式" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,6,0,6" />
@@ -889,6 +938,7 @@
                                               SelectedValue="{Binding OtherProfileId, Mode=TwoWay}"
                                               SelectedValuePath="Id"
                                               DisplayMemberPath="Name"
+                                              AutomationProperties.Name="切换目标配置方案"
                                               IsEnabled="{Binding HasOtherProfiles}" />
                                     <TextBlock Text="当前没有其他配置方案，请先在「设置 → 配置方案」中新建。"
                                                Visibility="{Binding HasOtherProfiles, Converter={StaticResource InvBoolToVis}}"
@@ -1149,8 +1199,7 @@
                                                                FontSize="{StaticResource HaaFontCaption}"
                                                                Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                                                HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               Opacity="0.72" />
+                                                               VerticalAlignment="Center" />
                                                 </Border>
                                             </Grid>
                                         </StackPanel>

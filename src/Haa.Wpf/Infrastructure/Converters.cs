@@ -196,30 +196,33 @@ public sealed class EnumToBoolConverter : IValueConverter
 
 public sealed class TaskStateToBrushConverter : IValueConverter
 {
-    private static readonly Brush PendingBrush = CreateFrozen("#8C8C8C");
-    private static readonly Brush RunningBrush = CreateFrozen("#F0A020");
-    private static readonly Brush SucceededBrush = CreateFrozen("#2E9E5B");
-    private static readonly Brush FailedBrush = CreateFrozen("#D93025");
-    private static readonly Brush StoppedBrush = CreateFrozen("#C77C1A");
-    private static readonly Brush SkippedBrush = CreateFrozen("#B0B0B0");
+    private static readonly Brush PendingFallback = CreateFrozen("#646A73");
+    private static readonly Brush RunningFallback = CreateFrozen("#9A5C00");
+    private static readonly Brush SucceededFallback = CreateFrozen("#167934");
+    private static readonly Brush FailedFallback = CreateFrozen("#C5221F");
+    private static readonly Brush StoppedFallback = CreateFrozen("#995800");
+    private static readonly Brush SkippedFallback = CreateFrozen("#646A73");
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         return value is TaskRunState state
             ? state switch
             {
-                TaskRunState.Running => RunningBrush,
-                TaskRunState.Succeeded => SucceededBrush,
-                TaskRunState.Failed => FailedBrush,
-                TaskRunState.Stopped => StoppedBrush,
-                TaskRunState.Skipped => SkippedBrush,
-                _ => PendingBrush
+                TaskRunState.Running => Resolve("HaaAccentTextBrush", RunningFallback),
+                TaskRunState.Succeeded => Resolve("HaaLogSuccessBrush", SucceededFallback),
+                TaskRunState.Failed => Resolve("HaaLogErrorBrush", FailedFallback),
+                TaskRunState.Stopped => Resolve("HaaLogWarningBrush", StoppedFallback),
+                TaskRunState.Skipped => Resolve("HaaTextSecondaryBrush", SkippedFallback),
+                _ => Resolve("HaaTextSecondaryBrush", PendingFallback)
             }
-            : PendingBrush;
+            : Resolve("HaaTextSecondaryBrush", PendingFallback);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
         => Binding.DoNothing;
+
+    private static Brush Resolve(string key, Brush fallback)
+        => Application.Current?.TryFindResource(key) as Brush ?? fallback;
 
     private static SolidColorBrush CreateFrozen(string hex)
     {

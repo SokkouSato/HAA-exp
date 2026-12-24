@@ -49,6 +49,7 @@ public sealed class OptionInputItemViewModel : ValidatableObservableObject
     public string Name { get; }
     public string Label { get; }
     public string DisplayLabel { get; }
+    public string AccessibleLabel { get; }
     public string Placeholder { get; }
     public string Description { get; }
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
@@ -90,12 +91,21 @@ public sealed class OptionInputItemViewModel : ValidatableObservableObject
         Action<string, string> onChanged,
         bool showLabel = true,
         bool showHelp = false,
-        IReadOnlyList<string>? presetChoices = null)
+        IReadOnlyList<string>? presetChoices = null,
+        string? parentLabel = null)
     {
         _spec = spec;
         Name = spec.Name;
         Label = OptionFieldViewModel.SanitizeDisplayText(spec.Label);
         DisplayLabel = ResolveDisplayLabel(spec.Name, Label);
+        var sanitizedParentLabel = OptionFieldViewModel.SanitizeDisplayText(parentLabel).Trim();
+        AccessibleLabel = !string.IsNullOrWhiteSpace(DisplayLabel)
+            ? DisplayLabel
+            : !string.IsNullOrWhiteSpace(Label)
+                ? Label
+                : !string.IsNullOrWhiteSpace(sanitizedParentLabel)
+                    ? sanitizedParentLabel
+                    : Name;
         Description = OptionFieldViewModel.SanitizeDisplayText(spec.Description);
         Placeholder = ResolvePlaceholder(spec, DisplayLabel);
         ShowLabel = showLabel;
@@ -309,7 +319,8 @@ public sealed class OptionFieldViewModel : ObservableObject
                     OnInputUpdated,
                     showLabel: !singleSameLabel,
                     showHelp: !singleSameLabel && HelpSubInputKeys.Contains(inp.Name),
-                    presetChoices: presetChoices));
+                    presetChoices: presetChoices,
+                    parentLabel: Label));
             }
         }
         else if (IsShow)

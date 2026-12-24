@@ -38,6 +38,7 @@
     <SolidColorBrush x:Key="HaaTextPrimaryBrush" Color="{StaticResource HaaTextPrimaryColor}" />
     <SolidColorBrush x:Key="HaaTextSecondaryBrush" Color="{StaticResource HaaTextSecondaryColor}" />
     <SolidColorBrush x:Key="HaaDangerBrush" Color="{StaticResource HaaDangerColor}" />
+    <SolidColorBrush x:Key="HaaDangerHoverBrush" Color="#A31B19" />
     <SolidColorBrush x:Key="HaaDangerTextBrush" Color="#C5221F" />
     <SolidColorBrush x:Key="HaaOnDangerBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="HaaUpdateBannerBrush" Color="#1B5FA7" />
@@ -145,14 +146,34 @@
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="MinHeight" Value="30" />
         <Setter Property="Margin" Value="0,1" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
         <Setter Property="Validation.ErrorTemplate" Value="{StaticResource HaaValidationErrorTemplate}" />
         <Style.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
+                <Setter Property="BorderThickness" Value="2" />
+            </Trigger>
             <Trigger Property="Validation.HasError" Value="True">
                 <Setter Property="BorderBrush" Value="{DynamicResource HaaDangerBrush}" />
                 <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=(Validation.Errors)/ErrorContent}" />
                 <Setter Property="AutomationProperties.HelpText" Value="{Binding RelativeSource={RelativeSource Self}, Path=(Validation.Errors)/ErrorContent}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Shared Accessible Border Shell for Composite Inputs (meets WCAG 1.4.11 >= 3:1 + 2.4.7 focus ring) -->
+    <Style x:Key="HaaInputShellBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource HaaSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HaaControlBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Style.Triggers>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
+                <Setter Property="BorderThickness" Value="2" />
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -345,6 +366,34 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <!-- Shared Danger Action Button Template & Style (keeps >= 4.5:1 white-on-danger contrast on hover) -->
+    <ControlTemplate x:Key="HaaDangerButtonTemplate" TargetType="Button">
+        <Border x:Name="Bg"
+                Background="{TemplateBinding Background}"
+                CornerRadius="5"
+                Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource HaaDangerHoverBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource HaaOnDangerBrush}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Bg" Property="Opacity" Value="0.88" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Bg" Property="Opacity" Value="0.55" />
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <Style x:Key="HaaDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource HaaPrimaryButtonStyle}">
+        <Setter Property="Background" Value="{DynamicResource HaaDangerBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource HaaOnDangerBrush}" />
+        <Setter Property="Template" Value="{StaticResource HaaDangerButtonTemplate}" />
     </Style>
 
     <!-- Unified MAA Pure-White Panel Container (borderless flat surface, no wireframe boxes) -->

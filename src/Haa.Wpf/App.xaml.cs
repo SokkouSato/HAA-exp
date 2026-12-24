@@ -505,6 +505,7 @@ public partial class App : Application
         SetBrush("HaaShellOverlayBrush", isDark ? "#F21E2025" : "#FAFFFFFF");
         SetBrush("HaaBorderBrush", isDark ? "#383D49" : "#E5E7EB");
         SetBrush("HaaDangerBrush", "#C5221F");
+        SetBrush("HaaDangerHoverBrush", "#A31B19");
         SetBrush("HaaOnDangerBrush", "#FFFFFF");
         SetBrush("HaaDangerTextBrush", isDark ? "#FF6B6B" : "#C5221F");
         SetBrush("HaaBannerSuccessBgBrush", isDark ? "#183024" : "#EFFAF3");

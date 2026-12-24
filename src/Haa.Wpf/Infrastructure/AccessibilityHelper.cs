@@ -204,6 +204,100 @@ public static class AccessibilityHelper
         else
             d.ClearValue(AutomationProperties.LabeledByProperty);
     }
+
+    public static readonly DependencyProperty DeleteHighlightedItemCommandProperty =
+        DependencyProperty.RegisterAttached(
+            "DeleteHighlightedItemCommand",
+            typeof(System.Windows.Input.ICommand),
+            typeof(AccessibilityHelper),
+            new PropertyMetadata(null, OnDeleteHighlightedItemCommandChanged));
+
+    public static System.Windows.Input.ICommand? GetDeleteHighlightedItemCommand(DependencyObject obj)
+        => (System.Windows.Input.ICommand?)obj.GetValue(DeleteHighlightedItemCommandProperty);
+
+    public static void SetDeleteHighlightedItemCommand(DependencyObject obj, System.Windows.Input.ICommand? value)
+        => obj.SetValue(DeleteHighlightedItemCommandProperty, value);
+
+    private static void OnDeleteHighlightedItemCommandChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not ComboBox comboBox)
+            return;
+
+        comboBox.PreviewKeyDown -= OnComboBoxPreviewKeyDown;
+        if (e.NewValue is System.Windows.Input.ICommand)
+            comboBox.PreviewKeyDown += OnComboBoxPreviewKeyDown;
+    }
+
+    private static void OnComboBoxPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (sender is not ComboBox comboBox)
+            return;
+
+        var command = GetDeleteHighlightedItemCommand(comboBox);
+        if (command is null)
+            return;
+
+        var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+        var isComboBoxItemFocused = IsComboBoxItemFocused(e.OriginalSource as DependencyObject);
+        if (!ShouldDeleteHighlightedComboBoxItem(
+                comboBox.IsDropDownOpen,
+                key,
+                System.Windows.Input.Keyboard.Modifiers,
+                isComboBoxItemFocused))
+        {
+            return;
+        }
+
+        object? highlightedItem = null;
+        for (int i = 0; i < comboBox.Items.Count; i++)
+        {
+            if (comboBox.ItemContainerGenerator.ContainerFromIndex(i) is ComboBoxItem { IsHighlighted: true })
+            {
+                highlightedItem = comboBox.Items[i];
+                break;
+            }
+        }
+
+        var target = ResolveHighlightedComboBoxItem(highlightedItem, comboBox.SelectedItem);
+        if (target is not null && command.CanExecute(target))
+        {
+            command.Execute(target);
+            e.Handled = true;
+        }
+    }
+
+    private static bool IsComboBoxItemFocused(DependencyObject? source)
+    {
+        var current = source;
+        while (current is not null)
+        {
+            if (current is ComboBoxItem)
+                return true;
+            if (current is System.Windows.Controls.Primitives.TextBoxBase)
+                return false;
+            current = System.Windows.Media.VisualTreeHelper.GetParent(current)
+                      ?? LogicalTreeHelper.GetParent(current);
+        }
+        return false;
+    }
+
+    internal static bool ShouldDeleteHighlightedComboBoxItem(
+        bool isDropDownOpen,
+        System.Windows.Input.Key key,
+        System.Windows.Input.ModifierKeys modifiers,
+        bool isComboBoxItemFocused)
+    {
+        if (!isDropDownOpen || key != System.Windows.Input.Key.Delete)
+            return false;
+
+        if ((modifiers & System.Windows.Input.ModifierKeys.Shift) != 0)
+            return true;
+
+        return modifiers == System.Windows.Input.ModifierKeys.None && isComboBoxItemFocused;
+    }
+
+    internal static object? ResolveHighlightedComboBoxItem(object? highlightedItem, object? selectedItem)
+        => highlightedItem ?? selectedItem;
 }
 
 /// <summary>
