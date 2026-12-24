@@ -4949,6 +4949,7 @@ testRunner.AddAsync("ActiveRunLocks.TaskQueueCommandsAndSettingsProfileGuards_Di
     finally { Cleanup(tempDir); }
 });
 
+DecorativeTooltipAndHeartpickFocusTests.Register(testRunner, repoRoot);
 return await testRunner.RunAsync();
 
 sealed class DisposableFakeSession(

@@ -64,13 +64,43 @@ public static class AccessibilityHelper
     public static void SetLandmarkRole(DependencyObject obj, string value)
         => obj.SetValue(LandmarkRoleProperty, value);
 
+    private static readonly DependencyProperty LastAutoAppliedNameProperty =
+        DependencyProperty.RegisterAttached(
+            "LastAutoAppliedName",
+            typeof(string),
+            typeof(AccessibilityHelper),
+            new PropertyMetadata(null));
+
+    private static readonly DependencyProperty IsToolTipSubscribedProperty =
+        DependencyProperty.RegisterAttached(
+            "IsToolTipSubscribed",
+            typeof(bool),
+            typeof(AccessibilityHelper),
+            new PropertyMetadata(false));
+
     private static void OnIsDecorativeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (e.NewValue is true)
         {
+            AutomationProperties.SetIsOffscreenBehavior(d, IsOffscreenBehavior.Offscreen);
             AutomationProperties.SetName(d, string.Empty);
+            AutomationProperties.SetHelpText(d, string.Empty);
             if (d is UIElement element)
+            {
                 element.IsHitTestVisible = false;
+                element.Focusable = false;
+            }
+        }
+        else
+        {
+            d.ClearValue(AutomationProperties.IsOffscreenBehaviorProperty);
+            d.ClearValue(AutomationProperties.NameProperty);
+            d.ClearValue(AutomationProperties.HelpTextProperty);
+            if (d is UIElement element)
+            {
+                element.ClearValue(UIElement.IsHitTestVisibleProperty);
+                element.ClearValue(UIElement.FocusableProperty);
+            }
         }
     }
 
@@ -79,25 +109,60 @@ public static class AccessibilityHelper
         if (d is not FrameworkElement element)
             return;
 
-        var dpd = DependencyPropertyDescriptor.FromProperty(FrameworkElement.ToolTipProperty, typeof(FrameworkElement));
         if (e.NewValue is true)
         {
-            SyncAutomationNameFromToolTip(element);
             element.Loaded -= OnElementLoaded;
             element.Loaded += OnElementLoaded;
-            dpd?.AddValueChanged(element, OnToolTipPropertyChanged);
+            element.Unloaded -= OnElementUnloaded;
+            element.Unloaded += OnElementUnloaded;
+            AttachToolTipDescriptor(element);
+            SyncAutomationNameFromToolTip(element);
         }
         else
         {
             element.Loaded -= OnElementLoaded;
-            dpd?.RemoveValueChanged(element, OnToolTipPropertyChanged);
+            element.Unloaded -= OnElementUnloaded;
+            DetachToolTipDescriptor(element);
         }
     }
 
     private static void OnElementLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement element)
+        if (sender is FrameworkElement element && GetAutoNameFromToolTip(element))
+        {
+            AttachToolTipDescriptor(element);
             SyncAutomationNameFromToolTip(element);
+        }
+    }
+
+    private static void OnElementUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement element)
+            DetachToolTipDescriptor(element);
+    }
+
+    private static void AttachToolTipDescriptor(FrameworkElement element)
+    {
+        if ((bool)element.GetValue(IsToolTipSubscribedProperty))
+            return;
+
+        var dpd = DependencyPropertyDescriptor.FromProperty(FrameworkElement.ToolTipProperty, typeof(FrameworkElement));
+        if (dpd is null)
+            return;
+
+        dpd.RemoveValueChanged(element, OnToolTipPropertyChanged);
+        dpd.AddValueChanged(element, OnToolTipPropertyChanged);
+        element.SetValue(IsToolTipSubscribedProperty, true);
+    }
+
+    private static void DetachToolTipDescriptor(FrameworkElement element)
+    {
+        if (!(bool)element.GetValue(IsToolTipSubscribedProperty))
+            return;
+
+        var dpd = DependencyPropertyDescriptor.FromProperty(FrameworkElement.ToolTipProperty, typeof(FrameworkElement));
+        dpd?.RemoveValueChanged(element, OnToolTipPropertyChanged);
+        element.ClearValue(IsToolTipSubscribedProperty);
     }
 
     private static void OnToolTipPropertyChanged(object? sender, EventArgs e)
@@ -108,12 +173,27 @@ public static class AccessibilityHelper
 
     internal static void SyncAutomationNameFromToolTip(FrameworkElement element)
     {
-        if (!string.IsNullOrWhiteSpace(AutomationProperties.GetName(element)))
+        var currentName = AutomationProperties.GetName(element);
+        var lastAutoName = (string?)element.GetValue(LastAutoAppliedNameProperty);
+        var hasCurrentName = !string.IsNullOrWhiteSpace(currentName);
+        var matchesLastAuto = lastAutoName is not null &&
+                              string.Equals(currentName, lastAutoName, StringComparison.Ordinal);
+
+        if (hasCurrentName && !matchesLastAuto)
             return;
 
         if (element.ToolTip is string tip && !string.IsNullOrWhiteSpace(tip))
         {
-            AutomationProperties.SetName(element, tip.Trim());
+            var trimmed = tip.Trim();
+            if (!string.Equals(currentName, trimmed, StringComparison.Ordinal))
+                AutomationProperties.SetName(element, trimmed);
+            element.SetValue(LastAutoAppliedNameProperty, trimmed);
+        }
+        else if (matchesLastAuto || lastAutoName is not null)
+        {
+            if (matchesLastAuto)
+                element.ClearValue(AutomationProperties.NameProperty);
+            element.ClearValue(LastAutoAppliedNameProperty);
         }
     }
 

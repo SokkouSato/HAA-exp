@@ -168,7 +168,8 @@
                             Padding="14,12"
                             Margin="0,0,0,12">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right"
+                            <Button x:Name="ResumeDraftButton"
+                                    DockPanel.Dock="Right"
                                     Content="继续答题"
                                     Command="{Binding ResumeDraftCommand}"
                                     Style="{StaticResource HaaPrimaryButtonStyle}"
@@ -220,7 +221,8 @@
 
                     <!-- 3 Primary Mode Entry Buttons -->
                     <UniformGrid Columns="3" Margin="0,0,0,14">
-                        <Button Command="{Binding OpenQuickSetupCommand}"
+                        <Button x:Name="QuickTestModeButton"
+                                Command="{Binding OpenQuickSetupCommand}"
                                 Style="{StaticResource HeartpickModeCardStyle}"
                                 Margin="0,0,8,0"
                                 ToolTip="按星级抽样进行快速测试">
@@ -301,7 +303,7 @@
                                    Foreground="{DynamicResource HaaTextPrimaryBrush}"
                                    Margin="0,0,0,10" />
                         <WrapPanel Margin="0,0,0,12">
-                            <ToggleButton Content="5 星" IsChecked="{Binding QuickStar5}" Style="{StaticResource HaaChipToggleStyle}" Margin="0,0,6,4" />
+                            <ToggleButton x:Name="QuickStar5Toggle" Content="5 星" IsChecked="{Binding QuickStar5}" Style="{StaticResource HaaChipToggleStyle}" Margin="0,0,6,4" />
                             <ToggleButton Content="4 星" IsChecked="{Binding QuickStar4}" Style="{StaticResource HaaChipToggleStyle}" Margin="0,0,6,4" />
                             <ToggleButton Content="3 星" IsChecked="{Binding QuickStar3}" Style="{StaticResource HaaChipToggleStyle}" Margin="0,0,6,4" />
                             <ToggleButton Content="2 星" IsChecked="{Binding QuickStar2}" Style="{StaticResource HaaChipToggleStyle}" Margin="0,0,6,4" />
@@ -312,7 +314,8 @@
                                    Foreground="{DynamicResource HaaTextSecondaryBrush}"
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,14" />
-                        <Button Content="开始快速测试"
+                        <Button x:Name="StartQuickTestButton"
+                                Content="开始快速测试"
                                 Command="{Binding StartQuickTestCommand}"
                                 Style="{StaticResource HaaPrimaryButtonStyle}"
                                 FontSize="{StaticResource HaaFontBody}"
@@ -334,7 +337,8 @@
 
                 <!-- Search + Star Chips -->
                 <WrapPanel Grid.Row="0" Margin="0,0,0,8" VerticalAlignment="Center">
-                    <TextBox Width="220"
+                    <TextBox x:Name="CustomSearchTextBox"
+                             Width="220"
                              Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                              hc:InfoElement.Placeholder="搜索角色名或别名"
                              AutomationProperties.Name="搜索角色名或别名"
@@ -482,7 +486,7 @@
                                             BorderThickness="1">
                                         <Grid>
                                             <Image Source="{Binding Icon}"
-                                                   AutomationProperties.Name="{Binding DisplayName}"
+                                                   infra:AccessibilityHelper.IsDecorative="True"
                                                    Stretch="UniformToFill"
                                                    Visibility="{Binding HasLocalIcon, Converter={StaticResource BoolToVis}}"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
@@ -520,7 +524,8 @@
 
             <!-- Top Bar -->
             <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                <Button DockPanel.Dock="Left"
+                <Button x:Name="SaveAndReturnHomeButton"
+                        DockPanel.Dock="Left"
                         Content="保存并返回首页"
                         Command="{Binding SaveAndReturnHomeCommand}"
                         Style="{StaticResource HaaSubtleButtonStyle}"
@@ -561,7 +566,8 @@
                            Foreground="{DynamicResource HaaTextSecondaryBrush}"
                            HorizontalAlignment="Center"
                            Margin="0,0,0,10" />
-                <ItemsControl Grid.Row="1"
+                <ItemsControl x:Name="QuestionCardsItemsControl"
+                              Grid.Row="1"
                               ItemsSource="{Binding CurrentQuestionCards}"
                               VerticalAlignment="Center">
                     <ItemsControl.ItemsPanel>
@@ -584,7 +590,7 @@
                                             HorizontalAlignment="Center">
                                         <Grid>
                                             <Image Source="{Binding Icon}"
-                                                   AutomationProperties.Name="{Binding DisplayName}"
+                                                   infra:AccessibilityHelper.IsDecorative="True"
                                                    Stretch="UniformToFill"
                                                    Visibility="{Binding HasLocalIcon, Converter={StaticResource BoolToVis}}"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
@@ -668,15 +674,6 @@
                        FontSize="{StaticResource HaaFontTitle}" FontWeight="SemiBold"
                        Foreground="{DynamicResource HaaTextPrimaryBrush}" />
 
-            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
-                <Button Content="继续精排" Command="{Binding StartRefineCommand}"
-                        Style="{StaticResource HaaPrimaryButtonStyle}" Padding="16,6" />
-                <Button Content="导出图片" Command="{Binding ExportBoardImageCommand}"
-                        Style="{StaticResource HaaSubtleButtonStyle}" Margin="10,0" Padding="16,6" />
-                <Button Content="返回首页" Command="{Binding BackToHomeCommand}"
-                        Style="{StaticResource HaaSubtleButtonStyle}" Padding="16,6" />
-            </StackPanel>
-
             <!-- Standings Table Card -->
             <Border Grid.Row="1"
                     Background="{DynamicResource HaaSurfaceBrush}"
@@ -710,7 +707,8 @@
                     </Border>
 
                     <!-- Virtualized Standings List -->
-                    <ListBox Grid.Row="1"
+                    <ListBox x:Name="StandingsListBox"
+                             Grid.Row="1"
                              ItemsSource="{Binding BoardRows}"
                              Style="{StaticResource HaaWellListBoxStyle}"
                              Padding="4"
@@ -787,7 +785,7 @@
                                             HorizontalAlignment="Left">
                                         <Grid>
                                             <Image Source="{Binding Icon}"
-                                                   AutomationProperties.Name="{Binding DisplayName}"
+                                                   infra:AccessibilityHelper.IsDecorative="True"
                                                    Stretch="UniformToFill"
                                                    Visibility="{Binding HasLocalIcon, Converter={StaticResource BoolToVis}}"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
@@ -828,6 +826,17 @@
                     </ListBox>
                 </Grid>
             </Border>
+
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                <Button x:Name="BoardRefineButton"
+                        Content="继续精排" Command="{Binding StartRefineCommand}"
+                        Style="{StaticResource HaaPrimaryButtonStyle}" Padding="16,6" />
+                <Button Content="导出图片" Command="{Binding ExportBoardImageCommand}"
+                        Style="{StaticResource HaaSubtleButtonStyle}" Margin="10,0" Padding="16,6" />
+                <Button x:Name="BoardBackToHomeButton"
+                        Content="返回首页" Command="{Binding BackToHomeCommand}"
+                        Style="{StaticResource HaaSubtleButtonStyle}" Padding="16,6" />
+            </StackPanel>
         </Grid>
     </Grid>
 </UserControl>

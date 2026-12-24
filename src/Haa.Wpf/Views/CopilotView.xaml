@@ -391,7 +391,8 @@
                                                    Width="18" Height="18"
                                                    Margin="0,0,6,0"
                                                    RenderOptions.BitmapScalingMode="HighQuality"
-                                                   Visibility="{Binding Icon, Converter={StaticResource NullToVis}}" />
+                                                   Visibility="{Binding Icon, Converter={StaticResource NullToVis}}"
+                                                   infra:AccessibilityHelper.IsDecorative="True" />
                                             <TextBlock Text="{Binding Label}" FontSize="{StaticResource HaaFontBody}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </DataTemplate>
