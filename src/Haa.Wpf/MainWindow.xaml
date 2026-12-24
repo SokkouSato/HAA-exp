@@ -19,7 +19,8 @@
            TextOptions.TextRenderingMode="ClearType"
            UseLayoutRounding="True"
            SnapsToDevicePixels="True"
-           ShowTitle="False">
+           ShowTitle="False"
+           KeyDown="OnWindowKeyDown">
 
     <hc:Window.NonClientAreaContent>
         <Grid Height="32">
@@ -220,7 +221,6 @@
                     MouseEnter="OnToastMouseEnter"
                     MouseLeave="OnToastMouseLeave"
                     IsKeyboardFocusWithinChanged="OnToastKeyboardFocusWithinChanged"
-                    PreviewKeyDown="OnToastPreviewKeyDown"
                     MouseLeftButtonUp="OnDismissToastClick">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.14" Color="#000000" />

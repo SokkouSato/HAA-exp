@@ -4038,6 +4038,7 @@ StartupAndTrayFallbackTests.Register(testRunner, repoRoot, interfaceDoc);
 ConnectionOptionsUnificationTests.Register(testRunner, repoRoot, interfaceDoc);
 RunLogVirtualizationTests.Register(testRunner, repoRoot, interfaceDoc);
 AccessibilityBehaviorTests.Register(testRunner, repoRoot, interfaceDoc);
+MainWindowToastEscapeTests.Register(testRunner, repoRoot);
 
 testRunner.Add("PostAction.IsDoNothing_FalseClickNotifiesAndStaysTrue", () =>
 {

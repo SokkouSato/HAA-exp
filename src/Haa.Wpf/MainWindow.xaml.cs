@@ -200,8 +200,11 @@ public partial class MainWindow : HandyControl.Controls.Window
 
     private void DismissToast()
     {
+        var shouldRestoreFocus = ToastHost.IsKeyboardFocusWithin;
         _toastTiming.Dismiss();
         ToastHost.Visibility = Visibility.Collapsed;
+        if (shouldRestoreFocus)
+            MainTabControl.Focus();
     }
 
     private void OnDismissToastClick(object sender, RoutedEventArgs e)
@@ -224,13 +227,45 @@ public partial class MainWindow : HandyControl.Controls.Window
         _toastTiming.SetKeyboardFocusWithin(e.NewValue is true);
     }
 
-    private void OnToastPreviewKeyDown(object sender, KeyEventArgs e)
+    internal static bool ShouldDismissToastOnWindowKeyDown(
+        Key key,
+        bool isHandled,
+        bool isToastVisible,
+        bool hasOpenPopupOrDropDown)
+        => key == Key.Escape && !isHandled && isToastVisible && !hasOpenPopupOrDropDown;
+
+    private static bool HasOpenPopupOrDropDown(object? originalSource)
     {
-        if (e.Key == Key.Escape)
+        var current = originalSource as DependencyObject;
+        while (current is not null)
         {
-            DismissToast();
-            e.Handled = true;
+            if (current is System.Windows.Controls.ComboBox { IsDropDownOpen: true }
+                || current is System.Windows.Controls.Primitives.Popup { IsOpen: true })
+            {
+                return true;
+            }
+
+            current = current is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
         }
+
+        return false;
+    }
+
+    private void OnWindowKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!ShouldDismissToastOnWindowKeyDown(
+                e.Key,
+                e.Handled,
+                ToastHost.Visibility == Visibility.Visible,
+                HasOpenPopupOrDropDown(e.OriginalSource)))
+        {
+            return;
+        }
+
+        DismissToast();
+        e.Handled = true;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
