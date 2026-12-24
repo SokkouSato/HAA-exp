@@ -1382,7 +1382,7 @@ public static class ConfigTests
             Directory.CreateDirectory(dir);
             try
             {
-                var doc = LoadRepoInterfaceDoc();
+                var doc = new InterfaceLoader().Load(Path.Combine(repoRoot, "assets"), "zh_cn");
                 var profile = HaaProfile.CreateDefault();
                 profile.Tasks.Add(new TaskEntryConfig
                 {

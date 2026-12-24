@@ -2002,10 +2002,7 @@ public static class RunnerTests
 
         runner.AddAsync("Runner.FailedOrStoppedTask_CapturesLiveFrameAndFallsBackToCachedOnFailure", async () =>
         {
-            var doc = LoadDoc();
-            var docNoAgent = new InterfaceDocument(
-                doc.InterfaceVersion, doc.Name, doc.Version,
-                "", [], "", doc.Resources, doc.Tasks, doc.Options, doc.AssetsDirectory, doc.LanguageCode);
+            var docNoAgent = doc with { Agent = null };
 
             var staleCached = new MaaImageFrame(1920, 1080, 3, new byte[1920 * 1080 * 3]);
             var liveBytes = new byte[1600 * 900 * 3];
@@ -2020,7 +2017,7 @@ public static class RunnerTests
                 OnRunTask = (_, _) => Task.FromResult(new MaaTaskRunResult(false, MaaStatus.Failed))
             };
             var failLogs = new List<HaaLogEntry>();
-            var failRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(failSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new NoopPostActionSystem());
+            var failRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(failSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new FakePostActionSystem());
             failRunner.LogEmitted += failLogs.Add;
 
             var profile = HaaProfile.CreateDefault();
@@ -2054,7 +2051,7 @@ public static class RunnerTests
                 }
             };
             var stopLogs = new List<HaaLogEntry>();
-            var stopRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(stopSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new NoopPostActionSystem());
+            var stopRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(stopSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new FakePostActionSystem());
             stopRunner.LogEmitted += stopLogs.Add;
             await stopRunner.RunAsync(profile, docNoAgent, stopCts.Token);
             Assert.Equal(1, stopSession.CaptureScreenCallCount);
@@ -2070,7 +2067,7 @@ public static class RunnerTests
                 OnRunTask = (_, _) => Task.FromResult(new MaaTaskRunResult(false, MaaStatus.Failed))
             };
             var fallbackLogs = new List<HaaLogEntry>();
-            var fallbackRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(fallbackSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new NoopPostActionSystem());
+            var fallbackRunner = new TaskRunner(repoRoot, new FakeRuntimeFactory(fallbackSession), new EmulatorDiscovery(new EmptyEnv()), new FakeAgentLauncher(), new FakePostActionSystem());
             fallbackRunner.LogEmitted += fallbackLogs.Add;
             await fallbackRunner.RunAsync(profile, docNoAgent);
             Assert.Equal(1, fallbackSession.CaptureScreenCallCount);
