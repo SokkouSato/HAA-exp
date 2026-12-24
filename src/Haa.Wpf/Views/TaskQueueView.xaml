@@ -617,12 +617,12 @@
                                                               ShowLabel="True">
                                         <controls:StatusIndicator.Style>
                                             <Style TargetType="controls:StatusIndicator">
-                                                <Setter Property="IconGeometry" Value="{StaticResource StatusSuccessGeometry}" />
+                                                <Setter Property="IconGeometry" Value="{StaticResource StatusSucceededGeometry}" />
                                                 <Setter Property="Label" Value="成功" />
                                                 <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogSuccessBrush}" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding StatusIsError}" Value="True">
-                                                        <Setter Property="IconGeometry" Value="{StaticResource StatusErrorGeometry}" />
+                                                        <Setter Property="IconGeometry" Value="{StaticResource StatusFailedGeometry}" />
                                                         <Setter Property="Label" Value="错误" />
                                                         <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogErrorBrush}" />
                                                     </DataTrigger>
