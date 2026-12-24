@@ -13,6 +13,7 @@ public partial class HelpBadge : UserControl
     private readonly DispatcherTimer _closeTimer;
     private bool _isPinnedByToggle;
     private bool _isPointerOverPopup;
+    private Window? _attachedWindow;
 
     public static readonly DependencyProperty HelpTextProperty = DependencyProperty.Register(
         nameof(HelpText),
@@ -42,7 +43,7 @@ public partial class HelpBadge : UserControl
         nameof(IsPopupOpen),
         typeof(bool),
         typeof(HelpBadge),
-        new PropertyMetadata(false));
+        new PropertyMetadata(false, OnIsPopupOpenChanged));
 
     public string HelpText
     {
@@ -189,9 +190,46 @@ public partial class HelpBadge : UserControl
         _closeTimer.Start();
     }
 
+    private static void OnIsPopupOpenChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var ctrl = (HelpBadge)d;
+        if (e.NewValue is true)
+        {
+            ctrl.AttachWindowEscapeHandler();
+        }
+        else
+        {
+            ctrl.DetachWindowEscapeHandler();
+        }
+    }
+
+    private void AttachWindowEscapeHandler()
+    {
+        var window = Window.GetWindow(this);
+        if (ReferenceEquals(_attachedWindow, window))
+            return;
+
+        DetachWindowEscapeHandler();
+        if (window is null)
+            return;
+
+        _attachedWindow = window;
+        _attachedWindow.PreviewKeyDown += OnHelpPreviewKeyDown;
+    }
+
+    private void DetachWindowEscapeHandler()
+    {
+        if (_attachedWindow is null)
+            return;
+
+        _attachedWindow.PreviewKeyDown -= OnHelpPreviewKeyDown;
+        _attachedWindow = null;
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _closeTimer.Stop();
+        DetachWindowEscapeHandler();
         IsPopupOpen = false;
     }
 

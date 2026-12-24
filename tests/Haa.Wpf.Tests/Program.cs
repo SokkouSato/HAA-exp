@@ -4103,6 +4103,7 @@ testRunner.Add("PostAction.RunOtherPicker_ExcludesActiveProfilePersistsAndUpdate
     finally { Cleanup(dir); }
 });
 
+HelpBadgeEscapeTests.Register(testRunner);
 testRunner.AddAsync("PostAction.DesktopChaining_SwitchesProfileAndPreventsCycleAndMissingTarget", async () =>
 {
     var dir = Path.Combine(Path.GetTempPath(), $"haa-chain-test-{Guid.NewGuid():N}");
