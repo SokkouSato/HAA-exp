@@ -566,6 +566,27 @@ public static class StartupAndTrayFallbackTests
             Assert.False(cancel3);
             Assert.Equal(0, hideAttempts);
         });
+
+        runner.Add("CloseToTray.TryHideToTray_HidesWindowBeforeClearingShowInTaskbar", () =>
+        {
+            var steps = new List<string>();
+            var hid = MainWindow.TryHideToTray(
+                ensureTrayVisible: () =>
+                {
+                    steps.Add("tray");
+                    return true;
+                },
+                setShowInTaskbar: show => steps.Add(show ? "taskbar:true" : "taskbar:false"),
+                hideWindow: () => steps.Add("hide"),
+                out var hiddenToTray);
+
+            Assert.True(hid);
+            Assert.True(hiddenToTray);
+            Assert.Equal(3, steps.Count);
+            Assert.Equal("tray", steps[0]);
+            Assert.Equal("hide", steps[1]);
+            Assert.Equal("taskbar:false", steps[2]);
+        });
     }
 
     private static void Cleanup(string dir)

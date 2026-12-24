@@ -1,6 +1,8 @@
 import importlib
 import sys
 import os
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import re
 import shutil
 import subprocess

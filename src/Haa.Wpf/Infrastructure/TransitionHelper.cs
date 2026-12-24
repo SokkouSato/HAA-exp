@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,6 +11,8 @@ namespace Haa.Wpf.Infrastructure;
 /// </summary>
 public static class TransitionHelper
 {
+    private static readonly ConditionalWeakTable<ScrollViewer, ScrollOffsetProxy> ActiveScrollProxies = new();
+
     public static string CurrentSpeed { get; private set; } = "Normal";
 
     public static void SetSpeed(string? speed)
@@ -29,12 +32,18 @@ public static class TransitionHelper
         _ => TimeSpan.FromMilliseconds(280)
     };
 
-    public static void AnimateEntrance(UIElement element, double offsetY = 6, double offsetX = 0)
+    public static void AnimateEntrance(UIElement element, double offsetY = 6, double offsetX = 0, bool animateOpacity = true)
     {
         var dur = Duration;
         if (dur <= TimeSpan.Zero)
         {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
             element.Opacity = 1;
+            if (element.RenderTransform is TranslateTransform existing && !existing.IsFrozen)
+            {
+                existing.BeginAnimation(TranslateTransform.XProperty, null);
+                existing.BeginAnimation(TranslateTransform.YProperty, null);
+            }
             element.RenderTransform = Transform.Identity;
             return;
         }
@@ -48,19 +57,39 @@ public static class TransitionHelper
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-        element.Opacity = 0;
-        var opacityAnim = new DoubleAnimation(0, 1, new Duration(dur)) { EasingFunction = ease };
-        element.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
+        if (animateOpacity)
+        {
+            element.Opacity = 0;
+            var opacityAnim = new DoubleAnimation(0, 1, new Duration(dur)) { EasingFunction = ease };
+            element.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
+        }
+        else
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            element.Opacity = 1;
+        }
 
+        var slideDur = animateOpacity ? dur : TimeSpan.FromMilliseconds(Math.Min(dur.TotalMilliseconds, 140));
         if (Math.Abs(offsetX) > 0.1)
         {
             transform.BeginAnimation(TranslateTransform.XProperty,
-                new DoubleAnimation(offsetX, 0, new Duration(dur)) { EasingFunction = ease });
+                new DoubleAnimation(offsetX, 0, new Duration(slideDur)) { EasingFunction = ease });
         }
+        else
+        {
+            transform.BeginAnimation(TranslateTransform.XProperty, null);
+            transform.X = 0;
+        }
+
         if (Math.Abs(offsetY) > 0.1)
         {
             transform.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(offsetY, 0, new Duration(dur)) { EasingFunction = ease });
+                new DoubleAnimation(offsetY, 0, new Duration(slideDur)) { EasingFunction = ease });
+        }
+        else
+        {
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            transform.Y = 0;
         }
     }
 
@@ -81,6 +110,10 @@ public static class TransitionHelper
             var pt = target.TranslatePoint(new Point(0, 0), viewer);
             var desiredOffset = Math.Clamp(viewer.VerticalOffset + pt.Y - 8, 0, viewer.ScrollableHeight);
             var currentOffset = viewer.VerticalOffset;
+
+            if (ActiveScrollProxies.TryGetValue(viewer, out var previousProxy))
+                previousProxy.Cancel();
+
             if (Math.Abs(desiredOffset - currentOffset) < 1)
                 return;
 
@@ -91,16 +124,12 @@ public static class TransitionHelper
             }
 
             var scrollDur = TimeSpan.FromMilliseconds(
-                Math.Clamp(Duration.TotalMilliseconds * 0.9, 80, 260));
-            var anim = new DoubleAnimation(currentOffset, desiredOffset, new Duration(scrollDur))
-            {
-                EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
-            };
+                Math.Clamp(Duration.TotalMilliseconds * 0.55, 60, 140));
+            var proxy = previousProxy ?? new ScrollOffsetProxy(viewer);
+            if (previousProxy is null)
+                ActiveScrollProxies.Add(viewer, proxy);
 
-            // Animate via clean proxy property so manual mouse-wheel scrolling stays responsive afterwards.
-            var proxy = new ScrollOffsetProxy(viewer);
-            anim.Completed += (_, _) => viewer.ScrollToVerticalOffset(desiredOffset);
-            proxy.BeginAnimation(ScrollOffsetProxy.OffsetProperty, anim);
+            proxy.AnimateTo(currentOffset, desiredOffset, scrollDur);
         }
         catch
         {
@@ -109,6 +138,8 @@ public static class TransitionHelper
 
     private sealed class ScrollOffsetProxy(ScrollViewer viewer) : FrameworkElement
     {
+        private int _generation;
+
         public static readonly DependencyProperty OffsetProperty = DependencyProperty.Register(
             nameof(Offset),
             typeof(double),
@@ -119,6 +150,27 @@ public static class TransitionHelper
         {
             get => (double)GetValue(OffsetProperty);
             set => SetValue(OffsetProperty, value);
+        }
+
+        public void Cancel()
+        {
+            _generation++;
+            BeginAnimation(OffsetProperty, null);
+        }
+
+        public void AnimateTo(double from, double to, TimeSpan duration)
+        {
+            var gen = ++_generation;
+            var anim = new DoubleAnimation(from, to, new Duration(duration))
+            {
+                EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
+            };
+            anim.Completed += (_, _) =>
+            {
+                if (_generation == gen)
+                    viewer.ScrollToVerticalOffset(to);
+            };
+            BeginAnimation(OffsetProperty, anim);
         }
 
         private void OnOffsetChanged(double val) => viewer.ScrollToVerticalOffset(val);

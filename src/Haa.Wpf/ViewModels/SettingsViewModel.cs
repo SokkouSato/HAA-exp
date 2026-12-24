@@ -2186,25 +2186,36 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         var advVisible = EffectiveShowAdvanced;
         foreach (var cat in Categories)
         {
+            var prevVisible = cat.IsVisible;
             var advAllowed = !cat.IsAdvanced || advVisible;
             var match = string.IsNullOrEmpty(q)
                      || cat.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
                      || cat.Keywords.Contains(q, StringComparison.OrdinalIgnoreCase);
 
-            cat.IsVisible = advAllowed && match;
+            var nextVisible = advAllowed && match;
+            cat.IsVisible = nextVisible;
             cat.IsHighlighted = !string.IsNullOrEmpty(q) && match;
-        }
 
-        OnPropertyChanged(nameof(IsConnectionSectionVisible));
-        OnPropertyChanged(nameof(IsStartupSectionVisible));
-        OnPropertyChanged(nameof(IsResourceSectionVisible));
-        OnPropertyChanged(nameof(IsScheduleSectionVisible));
-        OnPropertyChanged(nameof(IsUiAndLogSectionVisible));
-        OnPropertyChanged(nameof(IsUpdateSectionVisible));
-        OnPropertyChanged(nameof(IsFeedbackSectionVisible));
-        OnPropertyChanged(nameof(IsAboutSectionVisible));
-        OnPropertyChanged(nameof(IsProfilesSectionVisible));
-        OnPropertyChanged(nameof(IsPerformanceSectionVisible));
+            if (prevVisible != nextVisible)
+            {
+                var propName = cat.Key switch
+                {
+                    "Connection" => nameof(IsConnectionSectionVisible),
+                    "Startup" => nameof(IsStartupSectionVisible),
+                    "Resource" => nameof(IsResourceSectionVisible),
+                    "Schedule" => nameof(IsScheduleSectionVisible),
+                    "UiAndLog" => nameof(IsUiAndLogSectionVisible),
+                    "Update" => nameof(IsUpdateSectionVisible),
+                    "Feedback" => nameof(IsFeedbackSectionVisible),
+                    "About" => nameof(IsAboutSectionVisible),
+                    "Profiles" => nameof(IsProfilesSectionVisible),
+                    "Performance" => nameof(IsPerformanceSectionVisible),
+                    _ => null
+                };
+                if (propName is not null)
+                    OnPropertyChanged(propName);
+            }
+        }
     }
 
     private bool MatchesSection(string key)

@@ -28,7 +28,7 @@
 
             <!-- MAA-style Rounded Wireframe Card: Task Queue + Integrated Bottom [+ | 全选 | 清空] Toolbar -->
             <Border Grid.Row="0"
-                    Background="{DynamicResource HaaSurfaceBrush}"
+                    Background="{DynamicResource HaaCardOverlayBrush}"
                     BorderBrush="{DynamicResource HaaBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="8">
@@ -1039,7 +1039,7 @@
                             CornerRadius="8"
                             BorderThickness="1"
                             BorderBrush="{DynamicResource HaaBorderBrush}"
-                            Background="{DynamicResource HaaSurfaceBrush}"
+                            Background="{DynamicResource HaaCardOverlayBrush}"
                             Margin="0,0,6,0"
                             Padding="12,18"
                             VerticalAlignment="Top">
@@ -1099,7 +1099,7 @@
                                         CornerRadius="8,8,0,0"
                                         BorderThickness="1,1,1,0"
                                         BorderBrush="{DynamicResource HaaBorderBrush}"
-                                        Background="{DynamicResource HaaSurfaceBrush}"
+                                        Background="{DynamicResource HaaCardOverlayBrush}"
                                         Margin="0"
                                         Padding="10,8,10,6">
                                     <DockPanel>
@@ -1160,7 +1160,7 @@
                                         CornerRadius="0"
                                         BorderThickness="1,0,1,0"
                                         BorderBrush="{DynamicResource HaaBorderBrush}"
-                                        Background="{DynamicResource HaaSurfaceBrush}"
+                                        Background="{DynamicResource HaaCardOverlayBrush}"
                                         Margin="0"
                                         Padding="10,4,10,2">
                                     <Grid>
@@ -1259,7 +1259,7 @@
                                 CornerRadius="8"
                                 BorderThickness="1"
                                 BorderBrush="{DynamicResource HaaBorderBrush}"
-                                Background="{DynamicResource HaaSurfaceBrush}"
+                                Background="{DynamicResource HaaCardOverlayBrush}"
                                 Margin="0,0,6,0"
                                 Padding="10,8">
                             <ListBox x:Name="PlainLogsListBox"

@@ -5,7 +5,7 @@
              xmlns:infra="clr-namespace:Haa.Wpf.Infrastructure"
              xmlns:controls="clr-namespace:Haa.Wpf.Views.Controls"
              Background="Transparent">
-    <Grid Margin="0" Background="{DynamicResource HaaSurfaceBrush}">
+    <Grid Margin="0" Background="Transparent">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="205" />
             <ColumnDefinition Width="1" />

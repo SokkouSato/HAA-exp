@@ -1641,6 +1641,285 @@ class SelectSupportTests(unittest.TestCase):
         )
         self.assertEqual(self.action._best_identity["player"], "fire_2")
 
+    def test_v2_serpentine_scan_returns_to_first_tab_and_verifies_target_character(
+        self,
+    ):
+        import numpy as np
+
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+        self.action.CHAR_DATA = {
+            "jackfrost": {"02": {"element": "light"}},
+            "marchosias": {"03": {"element": "fire"}},
+        }
+        rule = sr.normalize_support_rule(
+            {
+                "rule": {
+                    "search_level": "custom",
+                    "search_elements": ["default", "light"],
+                    "max_pages_per_tab": 2,
+                    "filters": [
+                        {"field": "ATK", "op": "gte", "value": 7000},
+                        {
+                            "field": "character",
+                            "op": "eq",
+                            "value": "jackfrost",
+                            "variant_id": 2,
+                        },
+                    ],
+                    "sort": {"mode": "hp_plus_atk"},
+                    "fallback": "best_score",
+                }
+            }
+        )
+
+        # Simulate two tabs where the same friend puts Jack Frost on tab 1 ("default")
+        # and Marchosias in the exact same slot/stats on tab 2 ("light"), plus a
+        # dropped first click when switching back from "light" to "default".
+        sim = {
+            "tab": "default",
+            "pos": 0,
+            "drop_return_clicks": 1,
+            "clicks": [],
+            "frames": {},
+            "seq": 0,
+        }
+        tab_labels = {"default": "FREE", "light": "选择属性 天"}
+
+        ctx = Mock()
+        ctx.tasker.stopping = False
+
+        def post_screencap():
+            sim["seq"] += 1
+            frame = np.full((720, 1280, 3), sim["seq"] % 250 + 1, dtype=np.uint8)
+            sim["frames"][id(frame)] = (sim["tab"], sim["pos"])
+            ctx.tasker.controller.cached_image = frame
+            return NS(wait=lambda: None)
+
+        def post_click(x, y):
+            sim["clicks"].append((sim["tab"], x, y))
+            if y == 131:
+                if abs(x - 410) <= 10:
+                    sim["tab"] = "light"
+                elif abs(x - 145) <= 10:
+                    if sim["drop_return_clicks"] > 0:
+                        sim["drop_return_clicks"] -= 1
+                    else:
+                        sim["tab"] = "default"
+            return NS(wait=lambda: None)
+
+        def run_recognition(name, img, pipeline_override=None):
+            roi = (
+                ((pipeline_override or {}).get("UtilsOCR") or {})
+                .get("recognition", {})
+                .get("param", {})
+                .get("roi")
+            )
+            tab_on_frame, _ = sim["frames"].get(id(img), (sim["tab"], sim["pos"]))
+            if name == "UtilsOCR" and roi == [10, 90, 95, 75]:
+                return NS(
+                    all_results=[
+                        NS(text=tab_labels[tab_on_frame], box=[18, 100, 80, 30])
+                    ]
+                )
+            if name == "UtilsOCR" and roi == [913, 94, 362, 65]:
+                return NS(all_results=[NS(text="信息2", box=[1060, 108, 120, 36])])
+            return NS(all_results=[])
+
+        ctx.tasker.controller.post_screencap.side_effect = post_screencap
+        ctx.tasker.controller.post_click.side_effect = post_click
+        ctx.run_recognition.side_effect = run_recognition
+
+        def fake_swipe(_ctx, down=True):
+            sim["pos"] = max(0, min(1, sim["pos"] + (1 if down else -1)))
+
+        def fake_scan(_ctx, img, _hint, _tab, _poff, _gidx):
+            tab_on_frame, pos_on_frame = sim["frames"][id(img)]
+            if tab_on_frame == "default" and pos_on_frame == 0:
+                card = {
+                    "Level": 90,
+                    "Skill": 100,
+                    "S.A.Lv": 10,
+                    "HP": 12489,
+                    "ATK": 7675,
+                    "AR_Lv": 0,
+                    "character_name": "jackfrost",
+                    "character_id": 2,
+                    "element": "light",
+                    "box": [730, 433, 220, 95],
+                    "_band": [411, 543],
+                    "_identity": {
+                        "player": "P_shared",
+                        "Level": 90,
+                        "HP": 12489,
+                        "ATK": 7675,
+                    },
+                }
+                return [card], ["P_shared_default_p0"]
+            if tab_on_frame == "light" and pos_on_frame == 0:
+                # Same player and same slot/stats on tab 2, but different character!
+                card = {
+                    "Level": 90,
+                    "Skill": 100,
+                    "S.A.Lv": 10,
+                    "HP": 12489,
+                    "ATK": 7675,
+                    "AR_Lv": 0,
+                    "character_name": "marchosias",
+                    "character_id": 3,
+                    "element": "light",
+                    "box": [730, 433, 220, 95],
+                    "_band": [411, 543],
+                    "_identity": {
+                        "player": "P_shared",
+                        "Level": 90,
+                        "HP": 12489,
+                        "ATK": 7675,
+                    },
+                }
+                return [card], ["P_shared_light_p0"]
+            card = {
+                "Level": 80,
+                "Skill": 100,
+                "S.A.Lv": 1,
+                "HP": 8000,
+                "ATK": 7100,
+                "AR_Lv": 0,
+                "character_name": "moritaka",
+                "character_id": 5,
+                "element": "fire",
+                "box": [730, 210, 220, 90],
+                "_band": [188, 315],
+                "_identity": {
+                    "player": f"other_{tab_on_frame}_{pos_on_frame}",
+                    "Level": 80,
+                    "HP": 8000,
+                    "ATK": 7100,
+                },
+            }
+            return [card], [f"other_{tab_on_frame}_{pos_on_frame}"]
+
+        with (
+            patch.object(self.action, "_wait_support_ready"),
+            patch.object(self.action, "_swipe_support_list", side_effect=fake_swipe),
+            patch.object(self.action, "_scan_live_page_cards", side_effect=fake_scan),
+            patch.object(self.action, "_enrich_cards_with_character_and_ar"),
+            patch.object(self.action, "_identify_winner_card_if_needed"),
+            patch.object(self.module.time, "sleep"),
+        ):
+            ok = self.action._run_v2_rule(ctx, rule, {})
+
+        self.assertTrue(ok)
+        # Final card click must happen on "default" tab inside Jack Frost's box, never on "light"
+        card_clicks = [(t, x, y) for (t, x, y) in sim["clicks"] if y != 131]
+        self.assertEqual(len(card_clicks), 1)
+        clicked_tab, cx, cy = card_clicks[0]
+        self.assertEqual(clicked_tab, "default")
+        self.assertTrue(730 <= cx <= 950)
+        self.assertTrue(433 <= cy <= 528)
+
+    def test_v2_relocate_rejects_mismatched_character_and_aborts_on_stuck_tab(self):
+        import numpy as np
+
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+        self.action._best_identity = {
+            "player": "P_shared",
+            "Level": 90,
+            "HP": 12489,
+            "ATK": 7675,
+            "character_name": "jackfrost",
+            "character_id": 2,
+            "tab": "default",
+        }
+        fake_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.ctx.tasker.controller.cached_image = fake_frame
+        self.ctx.tasker.controller.post_screencap.return_value.wait.return_value = None
+
+        wrong_card = {
+            "Level": 90,
+            "HP": 12489,
+            "ATK": 7675,
+            "character_name": "marchosias",
+            "character_id": 3,
+            "box": [730, 433, 220, 95],
+            "_band": [411, 543],
+            "_identity": {
+                "player": "P_shared",
+                "Level": 90,
+                "HP": 12489,
+                "ATK": 7675,
+            },
+        }
+        with patch.object(
+            self.action,
+            "_scan_live_page_cards",
+            return_value=([wrong_card], ["P_shared"]),
+        ):
+            self.assertIsNone(self.action._relocate_selected_box(self.ctx, view_mode=2))
+
+        # Also verify _run_v2_rule aborts without clicking if returning to winner_tab fails verification
+        rule = sr.normalize_support_rule(
+            {
+                "rule": {
+                    "search_level": "custom",
+                    "search_elements": ["default", "light"],
+                    "max_pages_per_tab": 1,
+                    "filters": [{"field": "ATK", "op": "gte", "value": 7000}],
+                    "sort": {"mode": "atk"},
+                    "fallback": "best_score",
+                }
+            }
+        )
+        state = {"tab": "default", "clicks": []}
+        ctx = Mock()
+        ctx.tasker.stopping = False
+        ctx.tasker.controller.cached_image = fake_frame
+        ctx.tasker.controller.post_screencap.return_value.wait.return_value = None
+        ctx.tasker.controller.post_click.side_effect = lambda x, y: (
+            state["clicks"].append((x, y)) or NS(wait=lambda: None)
+        )
+        ctx.run_recognition.return_value = NS(all_results=[])
+
+        def fake_scan_tabs(_ctx, _img, _hint, tab, _poff, _gidx):
+            state["tab"] = tab
+            atk = 9000 if tab == "default" else 7500
+            return [
+                {
+                    "Level": 90,
+                    "Skill": 100,
+                    "S.A.Lv": 10,
+                    "HP": 12000,
+                    "ATK": atk,
+                    "AR_Lv": 0,
+                    "character_name": "jackfrost" if tab == "default" else "marchosias",
+                    "character_id": 2 if tab == "default" else 3,
+                    "box": [730, 433, 220, 95],
+                    "_band": [411, 543],
+                    "_identity": {
+                        "player": f"p_{tab}",
+                        "Level": 90,
+                        "HP": 12000,
+                        "ATK": atk,
+                    },
+                }
+            ], [f"p_{tab}"]
+
+        with (
+            patch.object(self.action, "_click_support_tab", return_value=True),
+            patch.object(self.action, "_verify_support_tab_active", return_value=False),
+            patch.object(self.action, "_wait_support_ready"),
+            patch.object(
+                self.action, "_scan_live_page_cards", side_effect=fake_scan_tabs
+            ),
+            patch.object(self.action, "_enrich_cards_with_character_and_ar"),
+        ):
+            ok = self.action._run_v2_rule(ctx, rule, {})
+
+        self.assertFalse(ok)
+        # Only tab retry click (y=131), zero card clicks
+        self.assertEqual([c for c in state["clicks"] if c[1] != 131], [])
+
 
 if __name__ == "__main__":
     unittest.main()

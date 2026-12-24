@@ -32,8 +32,8 @@
     <SolidColorBrush x:Key="HaaSurfaceBrush" Color="{StaticResource HaaSurfaceColor}" />
     <SolidColorBrush x:Key="HaaSubtleSurfaceBrush" Color="#F5F6F8" />
     <SolidColorBrush x:Key="HaaHoverSurfaceBrush" Color="#ECEEF2" />
-    <SolidColorBrush x:Key="HaaCardOverlayBrush" Color="#FAFFFFFF" />
-    <SolidColorBrush x:Key="HaaShellOverlayBrush" Color="#FAFFFFFF" />
+    <SolidColorBrush x:Key="HaaCardOverlayBrush" Color="#CCFFFFFF" />
+    <SolidColorBrush x:Key="HaaShellOverlayBrush" Color="#7AFFFFFF" />
     <SolidColorBrush x:Key="HaaBorderBrush" Color="#E5E7EB" />
     <SolidColorBrush x:Key="HaaControlBorderBrush" Color="#858C97" />
     <SolidColorBrush x:Key="HaaTextPrimaryBrush" Color="{StaticResource HaaTextPrimaryColor}" />

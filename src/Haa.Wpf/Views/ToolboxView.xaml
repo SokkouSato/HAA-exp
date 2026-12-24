@@ -18,7 +18,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Margin="0" Background="{DynamicResource HaaSurfaceBrush}">
+    <Grid Margin="0" Background="Transparent">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="205" />
             <ColumnDefinition Width="1" />
@@ -162,7 +162,7 @@
                         <ItemsControl ItemsSource="{Binding FilteredDescriptors}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="{DynamicResource HaaSurfaceBrush}"
+                                    <Border Background="{DynamicResource HaaCardOverlayBrush}"
                                             BorderBrush="{DynamicResource HaaBorderBrush}"
                                             BorderThickness="1"
                                             CornerRadius="8"
@@ -219,7 +219,7 @@
                     </Grid.RowDefinitions>
 
                     <Border Grid.Row="0"
-                            Background="{DynamicResource HaaSurfaceBrush}"
+                            Background="{DynamicResource HaaCardOverlayBrush}"
                             BorderBrush="{DynamicResource HaaBorderBrush}"
                             BorderThickness="0,0,0,1"
                             Padding="20,10,24,10">

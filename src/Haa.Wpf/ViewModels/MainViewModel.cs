@@ -269,7 +269,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public bool HasBackgroundImage => _backgroundImage is not null;
-    public double BackgroundOpacity => _configStore.Current.Ui.BackgroundOpacity;
+    public double BackgroundOpacity => Math.Clamp(_configStore.Current.Ui.BackgroundOpacity, 0.0, 1.0);
     public double BackgroundBlurRadius => _configStore.Current.Ui.BackgroundBlurRadius;
     public Stretch BackgroundStretchMode => _configStore.Current.Ui.BackgroundStretch switch
     {
@@ -406,7 +406,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void ReloadBackgroundImage()
     {
-        var path = _configStore.Current.Ui.BackgroundImagePath?.Trim() ?? "";
+        var rawPath = (_configStore.Current.Ui.BackgroundImagePath ?? "").Trim().Trim('"').Trim();
+        var path = string.IsNullOrWhiteSpace(rawPath)
+            ? ""
+            : (Path.IsPathRooted(rawPath) ? rawPath : Path.GetFullPath(Path.Combine(_appRoot, rawPath)));
         if (string.Equals(_loadedBackgroundPath, path, StringComparison.OrdinalIgnoreCase) &&
             (string.IsNullOrEmpty(path) || _backgroundImage is not null))
         {
@@ -427,6 +430,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
             bmp.StreamSource = ms;
             bmp.EndInit();
             bmp.Freeze();

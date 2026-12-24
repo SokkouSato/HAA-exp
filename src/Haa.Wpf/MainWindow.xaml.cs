@@ -124,13 +124,18 @@ public partial class MainWindow : HandyControl.Controls.Window
         if (_vm is null || _trayService is null)
         {
             _hiddenToTray = false;
-            ShowInTaskbar = true;
+            if (!ShowInTaskbar)
+                ShowInTaskbar = true;
             return false;
         }
 
         return TryHideToTray(
             ensureTrayVisible: () => _trayService.SetVisible(true, _vm.TitleText),
-            setShowInTaskbar: show => ShowInTaskbar = show,
+            setShowInTaskbar: show =>
+            {
+                if (ShowInTaskbar != show)
+                    ShowInTaskbar = show;
+            },
             hideWindow: Hide,
             out _hiddenToTray);
     }
@@ -172,8 +177,10 @@ public partial class MainWindow : HandyControl.Controls.Window
         }
 
         hiddenToTray = true;
-        setShowInTaskbar(false);
+        // Hide the window BEFORE updating ShowInTaskbar so Win32/DWM does not flash
+        // an extended-style frame redraw on a still-visible window.
         hideWindow();
+        setShowInTaskbar(false);
         return true;
     }
 
@@ -200,10 +207,11 @@ public partial class MainWindow : HandyControl.Controls.Window
             return;
         }
         _hiddenToTray = false;
-        ShowInTaskbar = true;
-        Show();
+        if (!ShowInTaskbar)
+            ShowInTaskbar = true;
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
+        Show();
         Activate();
         UpdateTrayIconState();
     }
@@ -336,7 +344,7 @@ public partial class MainWindow : HandyControl.Controls.Window
 
         EnsureTabContentLoaded(newIndex);
         if (MainTabControl.Template?.FindName("PART_SelectedContentHost", MainTabControl) is UIElement host)
-            TransitionHelper.AnimateEntrance(host, offsetY: 0, offsetX: deltaX);
+            TransitionHelper.AnimateEntrance(host, offsetY: 0, offsetX: deltaX, animateOpacity: false);
     }
 
     public void EnsureTabContentLoaded(int tabIndex)

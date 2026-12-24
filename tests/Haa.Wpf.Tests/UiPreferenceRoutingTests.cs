@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Haa.Core.Config;
 using Haa.Core.Emulator;
 using Haa.Core.Interface;
@@ -354,6 +356,47 @@ internal static class UiPreferenceRoutingTests
                     $"Expected scoped slider ticks ({swScoped.Elapsed.TotalMilliseconds:F2} ms) to be faster than unscoped baseline ({swBaseline.Elapsed.TotalMilliseconds:F2} ms).");
                 Assert.True(scopedAllocated < baselineAllocated,
                     $"Expected scoped slider ticks ({scopedAllocated:N0} B) to allocate less than unscoped baseline ({baselineAllocated:N0} B).");
+            }
+            finally { Cleanup(dir); }
+        });
+
+        runner.Add("UiPreferenceRouting.BackgroundImage_ValidPngLoadsFrozenBitmapAndClearsCleanly", () =>
+        {
+            using var vm = CreateMainVm(interfaceDoc, out var dir);
+            try
+            {
+                var bgPath = Path.Combine(dir, "assets", "bg.png");
+                Directory.CreateDirectory(Path.GetDirectoryName(bgPath)!);
+                var src = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(src));
+                using (var fs = File.Create(bgPath))
+                    encoder.Save(fs);
+
+                Assert.False(vm.HasBackgroundImage);
+                Assert.True(vm.BackgroundImage is null);
+
+                // Quoted path and relative path should both resolve and freeze BitmapImage.
+                vm.Settings.BackgroundImagePath = $"\"{bgPath}\"";
+                Assert.True(vm.HasBackgroundImage);
+                Assert.NotNull(vm.BackgroundImage);
+                Assert.True(vm.BackgroundImage!.IsFrozen);
+                Assert.Equal(2, vm.BackgroundImage.PixelWidth);
+
+                vm.Settings.BackgroundImagePath = "";
+                Assert.False(vm.HasBackgroundImage);
+                Assert.True(vm.BackgroundImage is null);
+
+                vm.Settings.BackgroundImagePath = Path.Combine("assets", "bg.png");
+                Assert.True(vm.HasBackgroundImage);
+                Assert.NotNull(vm.BackgroundImage);
+
+                vm.Settings.BackgroundOpacityPercent = 80;
+                Assert.True(Math.Abs(vm.BackgroundOpacity - 0.80) < 0.01);
+                vm.Settings.BackgroundBlurRadius = 12;
+                Assert.Equal(12.0, vm.BackgroundBlurRadius);
+                vm.Settings.BackgroundStretch = "Fill";
+                Assert.Equal(Stretch.Fill, vm.BackgroundStretchMode);
             }
             finally { Cleanup(dir); }
         });

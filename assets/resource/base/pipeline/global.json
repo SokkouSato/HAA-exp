@@ -422,6 +422,7 @@
     ]
   },
   "Global.Entry": {
+    "rate_limit": 800,
     "next": [
       "Global.HomePage",
       "Global.GoHomePage",

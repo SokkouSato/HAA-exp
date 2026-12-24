@@ -506,8 +506,8 @@ public partial class App : Application
         SetBrush("HaaSurfaceBrush", isDark ? "#1E2025" : "#FFFFFF");
         SetBrush("HaaSubtleSurfaceBrush", isDark ? "#272A32" : "#F5F6F8");
         SetBrush("HaaHoverSurfaceBrush", isDark ? "#313540" : "#ECEEF2");
-        SetBrush("HaaCardOverlayBrush", isDark ? "#F21E2025" : "#FAFFFFFF");
-        SetBrush("HaaShellOverlayBrush", isDark ? "#F21E2025" : "#FAFFFFFF");
+        SetBrush("HaaCardOverlayBrush", isDark ? "#CC1E2025" : "#CCFFFFFF");
+        SetBrush("HaaShellOverlayBrush", isDark ? "#8C1E2025" : "#7AFFFFFF");
         SetBrush("HaaBorderBrush", isDark ? "#383D49" : "#E5E7EB");
         SetBrush("HaaDangerBrush", "#C5221F");
         SetBrush("HaaDangerHoverBrush", "#A31B19");

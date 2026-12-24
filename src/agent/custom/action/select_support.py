@@ -383,6 +383,54 @@ class SelectSupport(CustomAction):
         items = getattr(res, "all_results", None) or []
         return " ".join(str(getattr(r, "text", "") or "").lower() for r in items)
 
+    @staticmethod
+    def _detect_tab_from_label(cur_label: str) -> str | None:
+        low = str(cur_label or "").strip().lower()
+        if not low:
+            return None
+        for tab_key, tokens in _ELEMENT_TAB_LABELS.items():
+            if any(tok in low for tok in tokens):
+                return "default" if tab_key == "god" else tab_key
+        return None
+
+    def _verify_support_tab_active(self, context: Context, target_tab: str) -> bool:
+        tab_key = (
+            "default" if target_tab == "god" else str(target_tab or "").strip().lower()
+        )
+        if tab_key not in _ELEMENT_TAB_X:
+            return True
+        cur_img = self._capture_image(context)
+        if not self._is_real_image(cur_img):
+            return True
+        cur_label = self._read_active_tab_label(context, cur_img)
+        if not cur_label.strip():
+            return True
+        wanted_tokens = _ELEMENT_TAB_LABELS.get(tab_key, ())
+        if any(tok in cur_label for tok in wanted_tokens):
+            return True
+        detected = self._detect_tab_from_label(cur_label)
+        if detected is not None and detected != tab_key:
+            logger.warning(
+                f"助战属性页校验不匹配: 期望 [{tab_key}]，当前实际为 [{detected}] (label={cur_label!r})"
+            )
+            return False
+        return True
+
+    def _switch_and_verify_support_tab(self, context: Context, target_tab: str) -> bool:
+        tab_key = (
+            "default" if target_tab == "god" else str(target_tab or "").strip().lower()
+        )
+        tpl = self._support_tab_template(tab_key)
+        if not self._click_support_tab(context, tpl, element=tab_key):
+            return False
+        if self._verify_support_tab_active(context, tab_key):
+            return True
+        if tab_key in _ELEMENT_TAB_X:
+            self._post_click(context, _ELEMENT_TAB_X[tab_key], 131)
+            self._wait_support_ready(context, min_delay=0.45, max_wait=3.0)
+            return self._verify_support_tab_active(context, tab_key)
+        return False
+
     def _click_support_tab(
         self, context: Context, template_path: str, element: str | None = None
     ) -> bool:
@@ -392,7 +440,9 @@ class SelectSupport(CustomAction):
             if m:
                 tab_key = m.group(1)
 
-        cur_img = self._cached_image(context)
+        cur_img = self._capture_image(context)
+        if cur_img is None:
+            cur_img = self._cached_image(context)
         if self._is_real_image(cur_img) and tab_key in _ELEMENT_TAB_X:
             cur_label = self._read_active_tab_label(context, cur_img)
             wanted_tokens = _ELEMENT_TAB_LABELS.get(tab_key, ())
@@ -2122,17 +2172,43 @@ class SelectSupport(CustomAction):
             logger.error(f"助战选择失败: {reason}")
             return False
 
-        # 导航回最佳助战所在的属性页和页码（始终先回顶再精准下翻，避免滚动条残留在底部点错助战）
+        # 导航回最佳助战所在的属性页和页码（始终先确认页签，再回顶精准下翻与核验身份，绝不盲点槽位）
         winner_tab = best.get("tab") or active_tab or "default"
         winner_page = int(best.get("_scan_page") or 0)
-        self._best_identity = best.get("_identity")
+        best_ident = dict(best.get("_identity") or {})
+        for k in ("Level", "HP", "ATK", "AR_Lv"):
+            if best.get(k) and not best_ident.get(k):
+                best_ident[k] = best.get(k)
+        if best.get("character_name"):
+            best_ident["character_name"] = str(best["character_name"]).strip().lower()
+        if best.get("character_id"):
+            best_ident["character_id"] = int(best["character_id"])
+        if best.get("ar_name"):
+            best_ident["ar_name"] = str(best["ar_name"]).strip()
+        best_ident["tab"] = winner_tab
+        self._best_identity = best_ident
         raw_box = best.get("box")
 
+        need_relocate = bool(
+            scroll_depth > 0
+            or winner_tab != active_tab
+            or winner_page != 0
+            or pages_scanned > 1
+        )
         if winner_tab != active_tab:
-            tpl = self._support_tab_template(winner_tab)
-            self._click_support_tab(context, tpl, element=winner_tab)
+            if not self._switch_and_verify_support_tab(context, winner_tab):
+                logger.error(
+                    f"未能切回目标助战属性页 [{winner_tab}]，已取消点击以避免选错助战"
+                )
+                return False
+        elif need_relocate and not self._verify_support_tab_active(context, winner_tab):
+            if not self._switch_and_verify_support_tab(context, winner_tab):
+                logger.error(
+                    f"目标助战属性页 [{winner_tab}] 校验失败，已取消点击以避免选错助战"
+                )
+                return False
 
-        if scroll_depth > 0 or winner_tab != active_tab or winner_page != 0:
+        if need_relocate:
             if scroll_depth > 0:
                 self._scroll_support_to_top(
                     context,
@@ -2151,7 +2227,7 @@ class SelectSupport(CustomAction):
                 if det_box is not None:
                     toggle_box = det_box
 
-            # 重新定位目标卡片；未命中则在目标页附近逐页搜索，绝不沿用扫描时的过期坐标
+            # 重新定位并核验目标卡片身份与数值；未命中则在目标页附近逐页搜索，绝不沿用扫描时的过期坐标
             relocated = self._relocate_selected_box(context, view_mode=reloc_view)
             if not relocated and winner_page > 0:
                 self._swipe_support_list(context, down=False)
@@ -2163,9 +2239,30 @@ class SelectSupport(CustomAction):
                     break
                 self._swipe_support_list(context, down=True)
                 relocated = self._relocate_selected_box(context, view_mode=reloc_view)
+            if not relocated and (winner_tab != active_tab or winner_page == 0):
+                # 若跨页签返回时滚动位置不一致（如上一页签触顶提前使 scroll_depth 归零），回顶后再逐页定位
+                self._scroll_support_to_top(
+                    context,
+                    swipes_hint=max(3, winner_page + 2),
+                    view_mode=verified_mode or reloc_view,
+                )
+                if verified_mode != reloc_view:
+                    verified_mode, _, det_box = self._toggle_info_view_with_frame(
+                        context, reloc_view, toggle_box
+                    )
+                    if det_box is not None:
+                        toggle_box = det_box
+                relocated = self._relocate_selected_box(context, view_mode=reloc_view)
+                for _ in range(max(2, winner_page + 2)):
+                    if relocated:
+                        break
+                    self._swipe_support_list(context, down=True)
+                    relocated = self._relocate_selected_box(
+                        context, view_mode=reloc_view
+                    )
             if not relocated:
                 logger.error(
-                    "未能重新定位目标助战卡片（列表滚动位置已变化），已取消点击以避免选错助战"
+                    "未能重新定位并核验目标助战卡片（页签或滚动位置已变化），已取消点击以避免选错助战"
                 )
                 return False
             raw_box = relocated
@@ -2225,6 +2322,146 @@ class SelectSupport(CustomAction):
             )
         return True
 
+    def _matches_target_identity(
+        self, context: Context, cur_img, card: dict, ident: dict, view_mode: int
+    ) -> bool:
+        """核验重定位卡片的玩家指纹、数值（Level/HP/ATK/AR_Lv）及目标角色/AR 身份是否一致。"""
+        c_id = card.get("_identity") or {}
+        target_player = (ident.get("player") or "").strip()
+        player_match = bool(target_player and c_id.get("player") == target_player)
+
+        if view_mode == 1:
+            stat_keys = ("Level", "AR_Lv")
+            full_stat_match = bool(
+                ident.get("Level")
+                and c_id.get("Level") == ident.get("Level")
+                and ident.get("AR_Lv") is not None
+                and c_id.get("AR_Lv") == ident.get("AR_Lv")
+            )
+        else:
+            stat_keys = ("Level", "HP", "ATK")
+            full_stat_match = bool(
+                ident.get("HP")
+                and c_id.get("HP") == ident.get("HP")
+                and c_id.get("ATK") == ident.get("ATK")
+                and c_id.get("Level") == ident.get("Level")
+            )
+
+        if player_match:
+            for k in stat_keys:
+                iv = ident.get(k)
+                cv = c_id.get(k)
+                if iv and cv and iv != cv:
+                    return False
+        elif not full_stat_match:
+            return False
+
+        target_char = str(ident.get("character_name") or "").strip().lower()
+        target_char_id = int(ident.get("character_id") or 0)
+        target_ar = str(ident.get("ar_name") or "").strip()
+
+        if target_char or target_ar:
+            c_char = str(card.get("character_name") or "").strip().lower()
+            c_cid = int(card.get("character_id") or 0)
+            c_ar = str(card.get("ar_name") or "").strip()
+
+            band = card.get("_band")
+            if not band and card.get("box") and len(card["box"]) >= 4:
+                band = [
+                    max(165, int(card["box"][1]) - 22),
+                    min(715, int(card["box"][1]) + int(card["box"][3]) + 15),
+                ]
+
+            v2_ready = (
+                self._fast_support_enabled()
+                and avatar_identifier is not None
+                and self._is_real_image(cur_img)
+                and _np is not None
+                and isinstance(cur_img, _np.ndarray)
+                and hasattr(avatar_identifier, "load_v2_index")
+                and avatar_identifier.load_v2_index() is not None
+            )
+            if target_char and not c_char and v2_ready and band:
+                try:
+                    elem_hint = (
+                        str(ident.get("tab") or card.get("element") or "")
+                        .strip()
+                        .lower()
+                    )
+                    det = (
+                        avatar_identifier.identify_support_card(
+                            None,
+                            cur_img,
+                            band,
+                            element_hint=elem_hint,
+                            need_character=bool(target_char),
+                            need_ar=bool(target_ar and not c_ar),
+                        )
+                        or {}
+                    )
+                    if det.get("character_name"):
+                        c_char = str(det["character_name"]).strip().lower()
+                        c_cid = int(det.get("character_id") or 0)
+                    if det.get("ar_name"):
+                        c_ar = str(det["ar_name"]).strip()
+                except Exception:
+                    pass
+
+            is_non_blank_np = (
+                _np is not None
+                and isinstance(cur_img, _np.ndarray)
+                and float(cur_img.std()) >= 5.0
+            )
+            if target_char and not c_char and is_non_blank_np and band:
+                reco_param = {
+                    "name": target_char,
+                    "roi": [
+                        450,
+                        int(band[0]),
+                        165,
+                        max(40, int(band[1]) - int(band[0])),
+                    ],
+                }
+                if target_char_id > 0:
+                    reco_param["id"] = target_char_id
+                try:
+                    res = context.run_recognition(
+                        "TraverseMatch",
+                        cur_img,
+                        pipeline_override={
+                            "TraverseMatch": {
+                                "recognition": {
+                                    "type": "Custom",
+                                    "param": {
+                                        "custom_recognition": "TraverseMatch",
+                                        "custom_recognition_param": reco_param,
+                                    },
+                                }
+                            }
+                        },
+                    )
+                    if res and (
+                        getattr(res, "hit", False) or getattr(res, "box", None)
+                    ):
+                        c_char = target_char
+                        c_cid = target_char_id
+                except Exception:
+                    pass
+
+            if target_char:
+                if c_char:
+                    if c_char != target_char:
+                        return False
+                    if target_char_id > 0 and c_cid > 0 and c_cid != target_char_id:
+                        return False
+                elif is_non_blank_np:
+                    return False
+
+            if target_ar and c_ar and c_ar != target_ar:
+                return False
+
+        return True
+
     def _relocate_selected_box(self, context: Context, view_mode: int = 2):
         """回滚页码后在当前画面重新定位选中卡片，避免底部不足整页时点错位置，并按当前信息视图(info1/info2)选择扫描路径。"""
         ident = getattr(self, "_best_identity", None)
@@ -2241,25 +2478,8 @@ class SelectSupport(CustomAction):
                 live_cards, _ = self._scan_live_page_cards(
                     context, cur_img, None, None, 0, 0
                 )
-            target_player = (ident.get("player") or "").strip()
             for c in live_cards:
-                c_id = c.get("_identity") or {}
-                if target_player and c_id.get("player") == target_player:
-                    return c.get("box")
-                if view_mode == 1:
-                    if (
-                        ident.get("Level")
-                        and c_id.get("Level") == ident.get("Level")
-                        and ident.get("AR_Lv") is not None
-                        and c_id.get("AR_Lv") == ident.get("AR_Lv")
-                    ):
-                        return c.get("box")
-                elif (
-                    ident.get("HP")
-                    and c_id.get("HP") == ident.get("HP")
-                    and c_id.get("ATK") == ident.get("ATK")
-                    and c_id.get("Level") == ident.get("Level")
-                ):
+                if self._matches_target_identity(context, cur_img, c, ident, view_mode):
                     return c.get("box")
             return None
 
@@ -3070,7 +3290,21 @@ class SelectSupport(CustomAction):
                     swipe_time = res_data.get("_scan_page", res_data.get("pos", 0) // 3)
                     logger.debug(f"需要滑动次数: {swipe_time}")
                     raw_box = res_data.get("box")
-                    self._best_identity = res_data.get("_identity")
+                    best_ident = dict(res_data.get("_identity") or {})
+                    for k in ("Level", "HP", "ATK", "AR_Lv"):
+                        if res_data.get(k) and not best_ident.get(k):
+                            best_ident[k] = res_data.get(k)
+                    if res_data.get("character_name"):
+                        best_ident["character_name"] = (
+                            str(res_data["character_name"]).strip().lower()
+                        )
+                    if res_data.get("character_id"):
+                        best_ident["character_id"] = int(res_data["character_id"])
+                    if res_data.get("ar_name"):
+                        best_ident["ar_name"] = str(res_data["ar_name"]).strip()
+                    if active_element:
+                        best_ident["tab"] = active_element
+                    self._best_identity = best_ident or None
                     break
             if raw_box is not None:
                 break

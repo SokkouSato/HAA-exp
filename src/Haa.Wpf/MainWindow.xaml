@@ -96,9 +96,12 @@
                Opacity="{Binding BackgroundOpacity}"
                Stretch="{Binding BackgroundStretchMode}"
                Visibility="{Binding HasBackgroundImage, Converter={StaticResource BoolToVis}}"
-               RenderOptions.BitmapScalingMode="LowQuality"
+               RenderOptions.BitmapScalingMode="HighQuality"
                infra:AccessibilityHelper.IsDecorative="True"
                IsHitTestVisible="False">
+            <Image.CacheMode>
+                <BitmapCache />
+            </Image.CacheMode>
             <Image.Effect>
                 <BlurEffect Radius="{Binding BackgroundBlurRadius}" />
             </Image.Effect>

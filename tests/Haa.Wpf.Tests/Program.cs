@@ -4279,6 +4279,57 @@ RunLogVirtualizationTests.Register(testRunner, repoRoot, interfaceDoc);
 AccessibilityBehaviorTests.Register(testRunner, repoRoot, interfaceDoc);
 MainWindowToastEscapeTests.Register(testRunner, repoRoot);
 
+testRunner.Add("UiPolish.BackgroundOverlayTransparencyAndSmoothSettingsGuards", () =>
+{
+    var wpfRoot = Path.Combine(repoRoot, "src", "Haa.Wpf");
+    var appCs = File.ReadAllText(Path.Combine(wpfRoot, "App.xaml.cs"));
+    Assert.False(appCs.Contains("\"#FAFFFFFF\"", StringComparison.Ordinal),
+        "App.xaml.cs must keep HaaShellOverlayBrush/HaaCardOverlayBrush translucent so background images remain visible.");
+    Assert.False(appCs.Contains("\"#F21E2025\"", StringComparison.Ordinal),
+        "App.xaml.cs must keep dark HaaShellOverlayBrush/HaaCardOverlayBrush translucent so background images remain visible.");
+
+    var stylesXaml = File.ReadAllText(Path.Combine(wpfRoot, "Themes", "HaaStyles.xaml"));
+    Assert.False(stylesXaml.Contains("Color=\"#FAFFFFFF\"", StringComparison.Ordinal),
+        "HaaStyles.xaml must not use near-opaque #FAFFFFFF overlay brushes.");
+
+    var mainWindowXaml = File.ReadAllText(Path.Combine(wpfRoot, "MainWindow.xaml"));
+    Assert.Contains("<BitmapCache", mainWindowXaml);
+
+    foreach (var viewRel in new[] { "Views\\SettingsView.xaml", "Views\\CopilotView.xaml", "Views\\ToolboxView.xaml" })
+    {
+        var viewXaml = File.ReadAllText(Path.Combine(wpfRoot, viewRel));
+        Assert.False(viewXaml.Contains("<Grid Margin=\"0\" Background=\"{DynamicResource HaaSurfaceBrush}\">", StringComparison.Ordinal),
+            $"{viewRel} root Grid must stay Transparent so MainWindow wallpaper is visible.");
+        Assert.False(viewXaml.Contains("<Grid Background=\"{DynamicResource HaaSurfaceBrush}\">", StringComparison.Ordinal),
+            $"{viewRel} root Grid must stay Transparent so MainWindow wallpaper is visible.");
+    }
+
+    var transitionCs = File.ReadAllText(Path.Combine(wpfRoot, "Infrastructure", "TransitionHelper.cs"));
+    Assert.Contains("ConditionalWeakTable<ScrollViewer, ScrollOffsetProxy>", transitionCs);
+
+    // SettingsViewModel.ApplyFilter must only notify sections whose visibility actually changed.
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var changedProps = new List<string>();
+        vm.Settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null && e.PropertyName.StartsWith("Is", StringComparison.Ordinal))
+                changedProps.Add(e.PropertyName);
+        };
+
+        vm.Settings.SearchQuery = "连接 adb";
+        Assert.True(changedProps.Contains(nameof(SettingsViewModel.IsUpdateSectionVisible)));
+        Assert.False(changedProps.Contains(nameof(SettingsViewModel.IsConnectionSectionVisible)),
+            "Connection section remained visible and must not emit redundant PropertyChanged.");
+
+        changedProps.Clear();
+        vm.Settings.SearchQuery = "adb";
+        Assert.Equal(0, changedProps.Count, "Search refinement that keeps identical section visibility must emit 0 section visibility notifications.");
+    }
+    finally { Cleanup(dir); }
+});
+
 testRunner.Add("PostAction.IsDoNothing_FalseClickNotifiesAndStaysTrue", () =>
 {
     using var vm = CreateMainVm(out var dir, out _, out _, out _);
