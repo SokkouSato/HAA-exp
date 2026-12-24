@@ -233,9 +233,9 @@ public partial class MainWindow : HandyControl.Controls.Window
                           ?? (isError ? Brushes.Crimson : Brushes.DarkOrange);
         ToastIconFrame.BorderBrush = TryFindResource(isError ? "HaaDangerBrush" : "HaaAccentBorderBrush") as Brush
                                      ?? statusBrush;
-        ToastStatusIndicator.IconGeometry = TryFindResource(isError ? "StatusFailedGeometry" : "StatusInfoGeometry") as Geometry;
-        ToastStatusIndicator.Label = isError ? "错误" : "提示";
-        ToastStatusIndicator.IndicatorBrush = statusBrush;
+        ToastMessageText.Foreground = isError
+            ? statusBrush
+            : (TryFindResource("HaaTextPrimaryBrush") as Brush ?? Brushes.Black);
         ToastHost.Visibility = Visibility.Visible;
         TransitionHelper.AnimateEntrance(ToastHost, offsetY: 0, offsetX: 16);
 

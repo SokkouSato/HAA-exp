@@ -569,6 +569,141 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         self.assertFalse(self.action.run(self.context, argv))
         self.context.run_action.assert_not_called()
 
+    def test_consume_ap_zero_stops_cleanly_without_error_or_drinking(self):
+        self.module.logger.error.reset_mock()
+        self.module.logger.warning.reset_mock()
+        self.module.logger.info.reset_mock()
+
+        for node_name in ("Global.AutoCombat.PreDrink", "Global.AutoCombat.Drink1"):
+            with self.subTest(node_name=node_name):
+                self.context.run_action.reset_mock()
+                self.context.run_task.reset_mock()
+                argv = NS(
+                    node_name=node_name,
+                    custom_action_param=json.dumps(
+                        {
+                            "challenge_goal_mode": "consume_ap",
+                            "challenge_goal_value": 0,
+                            "target_ap": 0,
+                        }
+                    ),
+                )
+                self.assertFalse(self.action.run(self.context, argv))
+                self.context.run_action.assert_not_called()
+
+        self.module.logger.error.assert_not_called()
+        self.module.logger.warning.assert_not_called()
+        info_logs = [
+            str(c.args[0]) for c in self.module.logger.info.call_args_list if c.args
+        ]
+        self.assertTrue(
+            any("仅消耗当前已有体力" in m for m in info_logs),
+            info_logs,
+        )
+
+    def test_counter_stops_immediately_when_consume_ap_goal_reached_with_999_cap(self):
+        info_mod = load_agent_module("agent/utils/info_share.py")
+        real_shared = info_mod.InfoShare()
+        counter_mod = load_agent_module(
+            "agent/custom/action/counter.py", info_share=real_shared
+        )
+        counter = counter_mod.Counter()
+        ctx = Mock()
+        ctx.tasker = NS(id="t-ap-45")
+        ctx.get_node_data.return_value = {
+            "action": {
+                "type": "Custom",
+                "param": {
+                    "custom_action": "CombatDrink",
+                    "custom_action_param": {
+                        "challenge_goal_mode": "consume_ap",
+                        "challenge_goal_value": 45,
+                        "target_ap": 45,
+                    },
+                },
+            }
+        }
+        argv = NS(node_name="Global.AutoCombat.Count", custom_action_param="999")
+        session = real_shared.session_for(ctx)
+        session.stage_ap_cost = 25
+
+        # Run 1 completed: 25/45 AP -> Counter allows replay
+        session.completed_runs = 1
+        session.consumed_ap = 25
+        self.assertTrue(counter.run(ctx, argv))
+        self.assertEqual(session.counter, 2)
+
+        # Run 2 completed: 50/45 AP -> Counter stops immediately (returns False) and resets state
+        session.completed_runs = 2
+        session.consumed_ap = 50
+        self.assertFalse(counter.run(ctx, argv))
+        self.assertEqual(session.counter, 1)
+        self.assertEqual(session.consumed_ap, 0)
+        real_shared.clear_all_sessions()
+
+    def test_counter_does_not_stop_early_when_consume_ap_is_zero(self):
+        info_mod = load_agent_module("agent/utils/info_share.py")
+        real_shared = info_mod.InfoShare()
+        counter_mod = load_agent_module(
+            "agent/custom/action/counter.py", info_share=real_shared
+        )
+        counter = counter_mod.Counter()
+        ctx = Mock()
+        ctx.tasker = NS(id="t-ap-0")
+        ctx.get_node_data.return_value = {
+            "action": {
+                "param": {
+                    "custom_action_param": {
+                        "challenge_goal_mode": "consume_ap",
+                        "challenge_goal_value": 0,
+                        "target_ap": 0,
+                    }
+                }
+            }
+        }
+        session = real_shared.session_for(ctx)
+        session.stage_ap_cost = 45
+        session.completed_runs = 1
+        session.consumed_ap = 45
+        argv = NS(node_name="Global.AutoCombat.Count", custom_action_param="999")
+
+        self.assertTrue(counter.run(ctx, argv))
+        self.assertEqual(session.counter, 2)
+        real_shared.clear_all_sessions()
+
+    def test_quest_select_records_stage_ap_cost_from_selected_row(self):
+        info_mod = load_agent_module("agent/utils/info_share.py")
+        real_shared = info_mod.InfoShare()
+        qs_mod = load_agent_module(
+            "agent/custom/action/quest_select.py", info_share=real_shared
+        )
+        qs = qs_mod.QuestSelect()
+        ctx = Mock()
+        ctx.tasker.stopping = False
+        ctx.tasker.controller.cached_image = None
+        selected = NS(text="赚取金币的打工（3）", box=[650, 560, 260, 38])
+        cost_1 = NS(text="消耗体力：15", box=[760, 320, 180, 30])
+        cost_3 = NS(text="消耗体力：45", box=[760, 590, 180, 30])
+        ctx.run_recognition.return_value = NS(
+            best_result=selected,
+            filtered_results=[selected],
+            all_results=[cost_1, selected, cost_3],
+        )
+        ctx.run_action.return_value = NS(success=True)
+
+        ok = qs.run(
+            ctx,
+            NS(
+                node_name="DailyRes.Coin.Entry",
+                custom_action_param=json.dumps(
+                    {"name": "金币", "difficulty": ["（3）"]}
+                ),
+            ),
+        )
+        self.assertTrue(ok)
+        self.assertEqual(real_shared.session_for(ctx).stage_ap_cost, 45)
+        real_shared.clear_all_sessions()
+
 
 if __name__ == "__main__":
     unittest.main()

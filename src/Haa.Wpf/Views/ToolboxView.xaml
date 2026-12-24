@@ -39,7 +39,7 @@
                 <Border Grid.Row="0"
                         Style="{StaticResource HaaInputShellBorderStyle}"
                         Margin="0,0,0,8"
-                        Padding="6,0">
+                        Padding="6,1">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -53,6 +53,9 @@
                                  FontSize="{StaticResource HaaFontBody}"
                                  Background="Transparent"
                                  BorderThickness="0"
+                                 Padding="2,0"
+                                 Margin="0"
+                                 MinHeight="28"
                                  Height="28"
                                  VerticalContentAlignment="Center" />
                         <Path Grid.Column="1"
@@ -117,9 +120,6 @@
                                                 <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
                                                 <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                                 <Setter Property="FontWeight" Value="SemiBold" />
-                                            </Trigger>
-                                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                                <Setter TargetName="NavBd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>

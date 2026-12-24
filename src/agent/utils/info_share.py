@@ -97,6 +97,8 @@ class SessionState:
     completed_runs: int = 0
     stage_ap_cost: int = 0
     consumed_ap: int = 0
+    challenge_goal_mode: str = ""
+    challenge_goal_value: int = 0
     leader_pos: list = field(default_factory=list)
     IGNORE_LIST: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE_LIST))
     drink_times: dict[str, int] = field(default_factory=_default_drink_times)
@@ -110,6 +112,8 @@ class SessionState:
         self.completed_runs = 0
         self.stage_ap_cost = 0
         self.consumed_ap = 0
+        self.challenge_goal_mode = ""
+        self.challenge_goal_value = 0
         self.drink_times = _default_drink_times()
 
     def reset_all(self) -> None:
@@ -123,6 +127,8 @@ class SessionState:
         self.completed_runs = 0
         self.stage_ap_cost = 0
         self.consumed_ap = 0
+        self.challenge_goal_mode = ""
+        self.challenge_goal_value = 0
         self.leader_pos = []
         self.drink_times = _default_drink_times()
 
@@ -475,7 +481,27 @@ class InfoShareAction(CustomAction):
         context: Context,
         argv: CustomAction.RunArg,
     ) -> bool:
-        param = json.loads(argv.custom_action_param)
+        raw_param = getattr(argv, "custom_action_param", None)
+        if raw_param is None:
+            return True
+        if isinstance(raw_param, dict):
+            param = raw_param
+        elif isinstance(raw_param, str):
+            stripped = raw_param.strip()
+            if not stripped or stripped.lower() in ('""', "null", "none"):
+                return True
+            try:
+                param = json.loads(stripped)
+            except (TypeError, ValueError):
+                logger.warning(
+                    f"参数格式错误, 无法解析 InfoShareAction 参数: {raw_param!r}"
+                )
+                return True
+            if param is None or (isinstance(param, str) and not param.strip()):
+                return True
+        else:
+            param = raw_param
+
         session = get_session_state(context)
 
         if isinstance(param, dict):

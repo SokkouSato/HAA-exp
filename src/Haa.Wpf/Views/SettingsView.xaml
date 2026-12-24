@@ -27,7 +27,7 @@
                 <Border Grid.Row="0"
                         Style="{StaticResource HaaInputShellBorderStyle}"
                         Margin="0,0,0,8"
-                        Padding="6,0">
+                        Padding="6,1">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -41,6 +41,9 @@
                                  FontSize="{StaticResource HaaFontBody}"
                                  Background="Transparent"
                                  BorderThickness="0"
+                                 Padding="2,0"
+                                 Margin="0"
+                                 MinHeight="28"
                                  Height="28"
                                  VerticalContentAlignment="Center" />
                         <Path Grid.Column="1"
@@ -107,9 +110,6 @@
                                                 <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                                 <Setter Property="FontWeight" Value="SemiBold" />
                                             </Trigger>
-                                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                                <Setter TargetName="NavBd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
-                                            </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
                                 </Setter.Value>
@@ -169,10 +169,6 @@
                                     <Setter TargetName="ToggleBd" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
                                     <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                     <Setter Property="FontWeight" Value="Medium" />
-                                </Trigger>
-                                <Trigger Property="IsKeyboardFocused" Value="True">
-                                    <Setter TargetName="ToggleBd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
-                                    <Setter TargetName="ToggleBd" Property="BorderThickness" Value="2" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -654,7 +650,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Custom Accent Color Swatches & Hex Picker (visible preset names + checkmark + high-contrast active ring) -->
+                        <!-- Custom Accent Color Swatches (compact solid rounded squares with selection outer ring) & Hex Picker -->
                         <StackPanel Margin="0,10,0,4">
                             <TextBlock Text="主题色" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,6" />
                             <ItemsControl ItemsSource="{Binding AccentColorPresets}" Margin="0,0,0,8">
@@ -670,8 +666,10 @@
                                                      CommandParameter="{Binding Hex}"
                                                      AutomationProperties.Name="{Binding Name}"
                                                      ToolTip="{Binding Name}"
+                                                     Width="30"
+                                                     Height="30"
                                                      MinWidth="24"
-                                                     MinHeight="28"
+                                                     MinHeight="24"
                                                      Margin="0,0,6,6"
                                                      Cursor="Hand"
                                                      FocusVisualStyle="{StaticResource HaaFocusVisualStyle}">
@@ -683,54 +681,31 @@
                                             </RadioButton.IsChecked>
                                             <RadioButton.Template>
                                                 <ControlTemplate TargetType="RadioButton">
-                                                    <Border x:Name="PresetChip"
-                                                            Background="{DynamicResource HaaSurfaceBrush}"
-                                                            BorderBrush="{DynamicResource HaaControlBorderBrush}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="14"
-                                                            Padding="6,3,9,3">
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Border x:Name="SwatchCircle"
-                                                                    Width="16"
-                                                                    Height="16"
-                                                                    CornerRadius="8"
-                                                                    Background="{Binding Hex}"
-                                                                    BorderBrush="{DynamicResource HaaControlBorderBrush}"
-                                                                    BorderThickness="1"
-                                                                    Margin="0,0,6,0">
-                                                                <Viewbox x:Name="CheckIcon"
-                                                                         Width="10"
-                                                                         Height="10"
-                                                                         Visibility="Collapsed">
-                                                                    <Canvas Width="16" Height="16">
-                                                                        <Path Data="{StaticResource CheckmarkIconGeometry}"
-                                                                              Stroke="{DynamicResource HaaOnAccentBrush}"
-                                                                              StrokeThickness="2.4"
-                                                                              StrokeStartLineCap="Round"
-                                                                              StrokeEndLineCap="Round"
-                                                                              StrokeLineJoin="Round"
-                                                                              infra:AccessibilityHelper.IsDecorative="True" />
-                                                                    </Canvas>
-                                                                </Viewbox>
-                                                            </Border>
-                                                            <TextBlock x:Name="PresetNameText"
-                                                                       Text="{Binding Name}"
-                                                                       FontSize="{StaticResource HaaFontCaption}"
-                                                                       Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                                                       VerticalAlignment="Center" />
-                                                        </StackPanel>
+                                                    <Border x:Name="OuterRing"
+                                                            Width="30"
+                                                            Height="30"
+                                                            Background="Transparent"
+                                                            BorderBrush="Transparent"
+                                                            BorderThickness="2"
+                                                            CornerRadius="6"
+                                                            Padding="1"
+                                                            SnapsToDevicePixels="True"
+                                                            UseLayoutRounding="True">
+                                                        <Border x:Name="ColorSquare"
+                                                                Background="{Binding Hex}"
+                                                                BorderBrush="{DynamicResource HaaControlBorderBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="4"
+                                                                SnapsToDevicePixels="True"
+                                                                UseLayoutRounding="True" />
                                                     </Border>
                                                     <ControlTemplate.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="PresetChip" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
+                                                            <Setter TargetName="OuterRing" Property="BorderBrush" Value="{DynamicResource HaaControlBorderBrush}" />
                                                         </Trigger>
                                                         <Trigger Property="IsChecked" Value="True">
-                                                            <Setter TargetName="PresetChip" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
-                                                            <Setter TargetName="PresetChip" Property="BorderThickness" Value="2" />
-                                                            <Setter TargetName="PresetChip" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
-                                                            <Setter TargetName="PresetNameText" Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
-                                                            <Setter TargetName="PresetNameText" Property="FontWeight" Value="SemiBold" />
-                                                            <Setter TargetName="CheckIcon" Property="Visibility" Value="Visible" />
+                                                            <Setter TargetName="OuterRing" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
+                                                            <Setter TargetName="ColorSquare" Property="BorderThickness" Value="0" />
                                                         </Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>

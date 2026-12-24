@@ -526,6 +526,8 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
     public IReadOnlyList<InterfaceTaskConfig> TaskTemplates => _interfaceDoc.Tasks;
     private List<string> _presetFileNames = [];
     private bool _isCustomFormationEnabled;
+    private bool _isCustomSupportEnabled;
+    private bool _isCustomCombatScriptEnabled;
     private string _selectedFormationPresetFile = "";
     private string _selectedSupportPresetFile = "";
     private string _selectedCombatPresetFile = "";
@@ -708,6 +710,28 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         }
     }
 
+    public bool IsCustomSupportEnabled
+    {
+        get => _isCustomSupportEnabled;
+        set
+        {
+            if (!SetProperty(ref _isCustomSupportEnabled, value) || _syncingCombatPreset)
+                return;
+            ApplyCustomSupportEnabledToTask(value);
+        }
+    }
+
+    public bool IsCustomCombatScriptEnabled
+    {
+        get => _isCustomCombatScriptEnabled;
+        set
+        {
+            if (!SetProperty(ref _isCustomCombatScriptEnabled, value) || _syncingCombatPreset)
+                return;
+            ApplyCustomCombatScriptEnabledToTask(value);
+        }
+    }
+
     public string SelectedFormationPresetFile
     {
         get => _selectedFormationPresetFile;
@@ -768,9 +792,9 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         try
         {
             PopulatePresetChoices(FormationPresetChoices, "请选择编队预设", formationList);
-            PopulatePresetChoices(SupportPresetChoices, "默认（最高 ATK）", supportList);
-            PopulatePresetChoices(CombatPresetChoices, "不使用", allList, includeCategory: true);
-            PopulatePresetChoices(CombatScriptChoices, "官方自动作战", combatList);
+            PopulatePresetChoices(SupportPresetChoices, "请选择助战策略", supportList);
+            PopulatePresetChoices(CombatPresetChoices, "不使用", allList);
+            PopulatePresetChoices(CombatScriptChoices, "请选择自动战斗", combatList);
 
             foreach (var field in ActiveOptionFields)
                 field.RefreshPresetChoices(_presetFileNames);
@@ -786,27 +810,45 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
     private static void PopulatePresetChoices(
         ObservableCollection<NamedOption> target,
         string emptyLabel,
-        IReadOnlyList<PresetSummary> presets,
-        bool includeCategory = false)
+        IReadOnlyList<PresetSummary> presets)
     {
         target.Clear();
         target.Add(new NamedOption("", emptyLabel));
+
+        var stemCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var preset in presets)
         {
-            var tag = preset.IsUserCustom ? "[自建]" : "[内置]";
-            var displayName = string.IsNullOrWhiteSpace(preset.RelativePath)
-                ? preset.FileName
-                : preset.RelativePath;
-            var label = includeCategory
-                ? $"{tag} [{preset.Category}] {displayName} / {preset.SummaryText}"
-                : $"{tag} {displayName} / {preset.SummaryText}";
+            var stem = Path.GetFileNameWithoutExtension(preset.FileName);
+            stemCounts[stem] = stemCounts.TryGetValue(stem, out var count) ? count + 1 : 1;
+        }
+
+        foreach (var preset in presets)
+        {
+            var stem = Path.GetFileNameWithoutExtension(preset.FileName);
+            var hasConflict = stemCounts.TryGetValue(stem, out var count) && count > 1;
+            var namePart = hasConflict
+                ? StripJsonExtension(preset.RelativePath)
+                : stem;
+            var desc = (preset.Description ?? "").Trim();
+            var label = !string.IsNullOrWhiteSpace(desc) &&
+                        !string.Equals(desc, stem, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(desc, namePart, StringComparison.OrdinalIgnoreCase)
+                ? $"{namePart} - {desc}"
+                : namePart;
             target.Add(new NamedOption(preset.RelativePath, label));
         }
+
+        static string StripJsonExtension(string relativePath)
+            => relativePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? relativePath[..^5]
+                : relativePath;
     }
 
     private void SyncSelectedCombatPresetFromTask()
     {
         var formationEnabled = false;
+        var supportEnabled = false;
+        var scriptEnabled = false;
         var formationFile = "";
         var supportFile = "";
         var legacyFile = "";
@@ -852,14 +894,36 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
                 {
                     supportFile = legacyFile;
                 }
+
+                if (opts.TryGetValue(OptionCompiler.CombatSupportEnabledOptionKey, out var supEnOpt) &&
+                    !string.IsNullOrWhiteSpace(supEnOpt.Value))
+                {
+                    supportEnabled = string.Equals(supEnOpt.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    supportEnabled = !string.IsNullOrEmpty(supportFile);
+                }
             }
 
-            if (capabilities.SupportsCombatScript &&
-                opts.TryGetValue(OptionCompiler.CombatScriptOptionKey, out var sc) &&
-                !string.IsNullOrWhiteSpace(sc.Value))
+            if (capabilities.SupportsCombatScript)
             {
-                var val = sc.Value.Trim();
-                script = string.Equals(val, "__official__", StringComparison.Ordinal) ? "" : val;
+                if (opts.TryGetValue(OptionCompiler.CombatScriptOptionKey, out var sc) &&
+                    !string.IsNullOrWhiteSpace(sc.Value))
+                {
+                    var val = sc.Value.Trim();
+                    script = string.Equals(val, "__official__", StringComparison.Ordinal) ? "" : val;
+                }
+
+                if (opts.TryGetValue(OptionCompiler.CombatScriptEnabledOptionKey, out var scEnOpt) &&
+                    !string.IsNullOrWhiteSpace(scEnOpt.Value))
+                {
+                    scriptEnabled = string.Equals(scEnOpt.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    scriptEnabled = !string.IsNullOrEmpty(script);
+                }
             }
         }
 
@@ -868,6 +932,12 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         {
             _isCustomFormationEnabled = formationEnabled;
             OnPropertyChanged(nameof(IsCustomFormationEnabled));
+
+            _isCustomSupportEnabled = supportEnabled;
+            OnPropertyChanged(nameof(IsCustomSupportEnabled));
+
+            _isCustomCombatScriptEnabled = scriptEnabled;
+            OnPropertyChanged(nameof(IsCustomCombatScriptEnabled));
 
             if (!string.IsNullOrEmpty(formationFile) && !FormationPresetChoices.Any(c => string.Equals(c.Key, formationFile, StringComparison.OrdinalIgnoreCase)))
                 FormationPresetChoices.Add(new NamedOption(formationFile, formationFile));
@@ -963,6 +1033,35 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         _configStore.ScheduleSave();
     }
 
+    private void ApplyCustomSupportEnabledToTask(bool enabled)
+    {
+        if (SelectedTask is null)
+            return;
+
+        var capabilities = GetTaskCapabilities(SelectedTask);
+        if (!capabilities.SupportsFormation)
+            return;
+
+        foreach (var hiddenKey in capabilities.EffectiveReplacedHiddenOptions)
+            SelectedTask.Model.Options.Remove(hiddenKey);
+        SelectedTask.Model.Options.Remove(OptionCompiler.CombatPresetOptionKey);
+
+        SelectedTask.Model.Options[OptionCompiler.CombatSupportEnabledOptionKey] = new OptionValue
+        {
+            Value = enabled ? "true" : "false"
+        };
+
+        if (enabled && !string.IsNullOrWhiteSpace(_selectedSupportPresetFile))
+        {
+            SelectedTask.Model.Options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue
+            {
+                Value = _selectedSupportPresetFile.Trim()
+            };
+        }
+
+        _configStore.ScheduleSave();
+    }
+
     private void ApplySelectedSupportPresetToTask(string presetPath)
     {
         if (SelectedTask is null)
@@ -977,9 +1076,27 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         SelectedTask.Model.Options.Remove(OptionCompiler.CombatPresetOptionKey);
 
         if (string.IsNullOrWhiteSpace(presetPath))
+        {
             SelectedTask.Model.Options.Remove(OptionCompiler.CombatSupportPresetOptionKey);
+        }
         else
+        {
             SelectedTask.Model.Options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = presetPath.Trim() };
+            if (!SelectedTask.Model.Options.ContainsKey(OptionCompiler.CombatSupportEnabledOptionKey))
+            {
+                SelectedTask.Model.Options[OptionCompiler.CombatSupportEnabledOptionKey] = new OptionValue { Value = "true" };
+                _syncingCombatPreset = true;
+                try
+                {
+                    _isCustomSupportEnabled = true;
+                    OnPropertyChanged(nameof(IsCustomSupportEnabled));
+                }
+                finally
+                {
+                    _syncingCombatPreset = false;
+                }
+            }
+        }
 
         _configStore.ScheduleSave();
     }
@@ -1001,6 +1118,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
             SelectedTask.Model.Options.Remove(OptionCompiler.CombatPresetOptionKey);
             SelectedTask.Model.Options.Remove(OptionCompiler.CombatFormationEnabledOptionKey);
             SelectedTask.Model.Options.Remove(OptionCompiler.CombatFormationPresetOptionKey);
+            SelectedTask.Model.Options.Remove(OptionCompiler.CombatSupportEnabledOptionKey);
             SelectedTask.Model.Options.Remove(OptionCompiler.CombatSupportPresetOptionKey);
         }
         else
@@ -1009,10 +1127,39 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
             SelectedTask.Model.Options[OptionCompiler.CombatPresetOptionKey] = new OptionValue { Value = trimmed };
             SelectedTask.Model.Options[OptionCompiler.CombatFormationEnabledOptionKey] = new OptionValue { Value = "true" };
             SelectedTask.Model.Options[OptionCompiler.CombatFormationPresetOptionKey] = new OptionValue { Value = trimmed };
+            SelectedTask.Model.Options[OptionCompiler.CombatSupportEnabledOptionKey] = new OptionValue { Value = "true" };
             SelectedTask.Model.Options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = trimmed };
         }
 
         SyncSelectedCombatPresetFromTask();
+        _configStore.ScheduleSave();
+    }
+
+    private void ApplyCustomCombatScriptEnabledToTask(bool enabled)
+    {
+        if (SelectedTask is null)
+            return;
+
+        var capabilities = GetTaskCapabilities(SelectedTask);
+        if (!capabilities.SupportsCombatScript)
+            return;
+
+        foreach (var hiddenKey in capabilities.EffectiveReplacedHiddenOptions)
+            SelectedTask.Model.Options.Remove(hiddenKey);
+
+        SelectedTask.Model.Options[OptionCompiler.CombatScriptEnabledOptionKey] = new OptionValue
+        {
+            Value = enabled ? "true" : "false"
+        };
+
+        if (enabled && !string.IsNullOrWhiteSpace(_selectedCombatScript))
+        {
+            SelectedTask.Model.Options[OptionCompiler.CombatScriptOptionKey] = new OptionValue
+            {
+                Value = _selectedCombatScript.Trim()
+            };
+        }
+
         _configStore.ScheduleSave();
     }
 
@@ -1029,9 +1176,27 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
             SelectedTask.Model.Options.Remove(hiddenKey);
 
         if (string.IsNullOrWhiteSpace(scriptKey))
+        {
             SelectedTask.Model.Options.Remove(OptionCompiler.CombatScriptOptionKey);
+        }
         else
+        {
             SelectedTask.Model.Options[OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = scriptKey.Trim() };
+            if (!SelectedTask.Model.Options.ContainsKey(OptionCompiler.CombatScriptEnabledOptionKey))
+            {
+                SelectedTask.Model.Options[OptionCompiler.CombatScriptEnabledOptionKey] = new OptionValue { Value = "true" };
+                _syncingCombatPreset = true;
+                try
+                {
+                    _isCustomCombatScriptEnabled = true;
+                    OnPropertyChanged(nameof(IsCustomCombatScriptEnabled));
+                }
+                finally
+                {
+                    _syncingCombatPreset = false;
+                }
+            }
+        }
 
         _configStore.ScheduleSave();
     }
@@ -1421,6 +1586,36 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
                     onStructureChanged: ScheduleOptionReconcile,
                     presetChoices: _presetFileNames);
                 ActiveOptionFields.Insert(targetIdx, vm);
+            }
+        }
+
+        // Link challenge_goal to its active child numeric input so it renders inline on one compact row
+        var goalField = ActiveOptionFields.FirstOrDefault(f => string.Equals(f.OptionName, "challenge_goal", StringComparison.Ordinal));
+        OptionFieldViewModel? goalChild = null;
+        if (goalField is not null)
+        {
+            var childName = string.Equals(goalField.SelectedCase, "challenge_count", StringComparison.Ordinal)
+                ? "challenge_goal_count_value"
+                : "challenge_goal_ap_value";
+            goalChild = ActiveOptionFields.FirstOrDefault(f => string.Equals(f.OptionName, childName, StringComparison.Ordinal));
+        }
+
+        foreach (var field in ActiveOptionFields)
+        {
+            if (ReferenceEquals(field, goalField))
+            {
+                field.SetInlineChild(goalChild);
+                field.SetHiddenInlineChild(false);
+            }
+            else if (ReferenceEquals(field, goalChild))
+            {
+                field.SetInlineChild(null);
+                field.SetHiddenInlineChild(true);
+            }
+            else
+            {
+                field.SetInlineChild(null);
+                field.SetHiddenInlineChild(false);
             }
         }
     }

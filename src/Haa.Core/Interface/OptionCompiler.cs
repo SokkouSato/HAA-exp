@@ -18,8 +18,10 @@ public static class OptionCompiler
 {
     public const string CombatFormationEnabledOptionKey = "haa_formation_enabled";
     public const string CombatFormationPresetOptionKey = "haa_formation_preset";
+    public const string CombatSupportEnabledOptionKey = "haa_support_enabled";
     public const string CombatSupportPresetOptionKey = "haa_support_preset";
     public const string CombatPresetOptionKey = "haa_combat_preset";
+    public const string CombatScriptEnabledOptionKey = "haa_combat_script_enabled";
     public const string CombatScriptOptionKey = "haa_combat_script";
 
     public static readonly JsonSerializerOptions PipelineJsonOptions = new()
@@ -84,38 +86,56 @@ public static class OptionCompiler
             }
         }
 
-        // 2. Support Strategy (independent support preset, with legacy fallback).
+        // 2. Support Strategy (enabled gate + independent support preset, with legacy fallback).
         if (capability.SupportsFormation && !string.IsNullOrWhiteSpace(capability.SupportTargetNode))
         {
-            string? supVal = null;
-            if (rootValues.TryGetValue(CombatSupportPresetOptionKey, out var supOpt) &&
-                !string.IsNullOrWhiteSpace(supOpt.Value))
-            {
-                supVal = supOpt.Value.Trim();
-            }
-            else if (!rootValues.ContainsKey(CombatSupportPresetOptionKey) && !string.IsNullOrEmpty(legacyPresetVal))
-            {
-                supVal = legacyPresetVal;
-            }
+            var hasExplicitSupportEnabled = rootValues.TryGetValue(CombatSupportEnabledOptionKey, out var supEnabledOpt) &&
+                                            !string.IsNullOrWhiteSpace(supEnabledOpt.Value);
+            var isSupportEnabled = !hasExplicitSupportEnabled ||
+                                   string.Equals(supEnabledOpt!.Value!.Trim(), "true", StringComparison.OrdinalIgnoreCase);
 
-            if (!string.IsNullOrWhiteSpace(supVal))
-                DeepMerge(merged, BuildCustomActionParamOverride(capability.SupportTargetNode, supVal));
+            if (isSupportEnabled)
+            {
+                string? supVal = null;
+                if (rootValues.TryGetValue(CombatSupportPresetOptionKey, out var supOpt) &&
+                    !string.IsNullOrWhiteSpace(supOpt.Value))
+                {
+                    supVal = supOpt.Value.Trim();
+                }
+                else if (!hasExplicitSupportEnabled &&
+                         !rootValues.ContainsKey(CombatSupportPresetOptionKey) &&
+                         !string.IsNullOrEmpty(legacyPresetVal))
+                {
+                    supVal = legacyPresetVal;
+                }
+
+                if (!string.IsNullOrWhiteSpace(supVal))
+                    DeepMerge(merged, BuildCustomActionParamOverride(capability.SupportTargetNode, supVal));
+            }
         }
 
-        // 3. Auto Combat (independent combat script/strategy override, with legacy fallback).
+        // 3. Auto Combat (enabled gate + independent combat script/strategy override, with legacy fallback).
         // ("__official__" -> force game AUTO; "<relativePath>.json" -> Python agent strategy/script).
         if (capability.SupportsCombatScript && !string.IsNullOrWhiteSpace(capability.CombatScriptTargetNode))
         {
-            if (rootValues.TryGetValue(CombatScriptOptionKey, out var scriptOpt) &&
-                !string.IsNullOrWhiteSpace(scriptOpt.Value))
+            var hasExplicitScriptEnabled = rootValues.TryGetValue(CombatScriptEnabledOptionKey, out var scriptEnabledOpt) &&
+                                           !string.IsNullOrWhiteSpace(scriptEnabledOpt.Value);
+            var isScriptEnabled = !hasExplicitScriptEnabled ||
+                                  string.Equals(scriptEnabledOpt!.Value!.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+
+            if (isScriptEnabled)
             {
-                var scriptVal = scriptOpt.Value.Trim();
-                var paramVal = string.Equals(scriptVal, "__official__", StringComparison.Ordinal) ? "" : scriptVal;
-                DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, paramVal));
-            }
-            else if (!string.IsNullOrEmpty(legacyPresetVal))
-            {
-                DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, legacyPresetVal));
+                if (rootValues.TryGetValue(CombatScriptOptionKey, out var scriptOpt) &&
+                    !string.IsNullOrWhiteSpace(scriptOpt.Value))
+                {
+                    var scriptVal = scriptOpt.Value.Trim();
+                    var paramVal = string.Equals(scriptVal, "__official__", StringComparison.Ordinal) ? "" : scriptVal;
+                    DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, paramVal));
+                }
+                else if (!hasExplicitScriptEnabled && !string.IsNullOrEmpty(legacyPresetVal))
+                {
+                    DeepMerge(merged, BuildCustomActionParamOverride(capability.CombatScriptTargetNode, legacyPresetVal));
+                }
             }
         }
 

@@ -82,6 +82,9 @@ public static class SettingsAccentRadioTests
             Assert.False(
                 triggers.Elements(wpfNs + "DataTrigger").Any(),
                 "ControlTemplate.Triggers should no longer rely on visual-only DataTrigger for selection.");
+            Assert.False(
+                controlTemplate.Descendants(wpfNs + "TextBlock").Any(),
+                "Accent swatch ControlTemplate should render a compact color square without inline text.");
         });
 
         runner.Add("Accessibility.SettingsAccentPresets_ExposeRadioButtonUiaSelectionState", () =>

@@ -209,7 +209,8 @@ public static class PresetRepository
                 CharacterCount: info.Chars,
                 ActionStepCount: info.Steps,
                 SummaryText: info.Summary,
-                PreviewJson: info.Preview);
+                PreviewJson: info.Preview,
+                Description: info.Description);
         }
     }
 
@@ -251,7 +252,8 @@ public static class PresetRepository
         string? ExplicitType,
         bool HasFormationData,
         bool HasSupportData,
-        bool HasCombatData);
+        bool HasCombatData,
+        string Description);
 
     private static PresetFileInfo SummarizePreset(string path, string relPath)
     {
@@ -334,12 +336,17 @@ public static class PresetRepository
             }
 
             var preview = raw.Length > 4000 ? raw[..4000] + "\n..." : raw;
-            var metaName = root.ValueKind == JsonValueKind.Object &&
-                           root.TryGetProperty("meta", out var meta) &&
-                           meta.ValueKind == JsonValueKind.Object &&
-                           meta.TryGetProperty("name", out var mn)
+            var metaObj = root.ValueKind == JsonValueKind.Object &&
+                          root.TryGetProperty("meta", out var meta) &&
+                          meta.ValueKind == JsonValueKind.Object
+                ? meta
+                : (JsonElement?)null;
+            var metaName = metaObj is { } m1 && m1.TryGetProperty("name", out var mn) && mn.ValueKind == JsonValueKind.String
                 ? mn.GetString()
                 : null;
+            var metaDescription = metaObj is { } m2 && m2.TryGetProperty("description", out var md) && md.ValueKind == JsonValueKind.String
+                ? (md.GetString() ?? "").Trim()
+                : "";
 
             string summary;
             if (string.Equals(explicitType, SupportStrategyDocument.TypeId, StringComparison.OrdinalIgnoreCase) ||
@@ -370,11 +377,12 @@ public static class PresetRepository
                 explicitType,
                 hasFormationData,
                 hasSupportData,
-                hasCombatData);
+                hasCombatData,
+                metaDescription);
         }
         catch (Exception ex)
         {
-            return new PresetFileInfo(0, 0, $"解析失败: {ex.Message}", "", null, false, false, false);
+            return new PresetFileInfo(0, 0, $"解析失败: {ex.Message}", "", null, false, false, false, "");
         }
     }
 }

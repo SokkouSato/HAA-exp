@@ -84,6 +84,15 @@ public sealed class OptionInputItemViewModel : ValidatableObservableObject
     }
 
     public bool HasValidationError => !string.IsNullOrEmpty(_validationError);
+    public bool IsShortNumericInput =>
+        !IsPresetFileInput && string.Equals(PipelineType, "int", StringComparison.OrdinalIgnoreCase);
+    public double InputWidth => IsShortNumericInput
+        ? (Name is "输入队伍ID" or "team" ? 128.0 : 96.0)
+        : double.NaN;
+    public HorizontalAlignment InputHorizontalAlignment =>
+        IsShortNumericInput ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+    public HorizontalAlignment InputHorizontalContentAlignment =>
+        IsShortNumericInput ? HorizontalAlignment.Center : HorizontalAlignment.Left;
 
     public OptionInputItemViewModel(
         InterfaceInputField spec,
@@ -147,12 +156,12 @@ public sealed class OptionInputItemViewModel : ValidatableObservableObject
             "关卡名称关键词" or "自定义关卡" => "输入副本或关卡名称关键词",
             "难度" => "输入难度关键词（单难度填副本名）",
             "难度关键词" or "地城难度" => "输入难度关键词（勿填纯数字）",
-            "输入队伍ID" or "team" => "留空沿用当前队伍 (1-15)",
-            "挑战次数" => "如 999（>= 2 启用连战）",
-            "challenge_goal_value" when displayLabel.Contains("体力", StringComparison.Ordinal) => "如 200（0 表示仅用自然体力）",
-            "challenge_goal_value" => "如 10（>= 2 启用连战）",
+            "输入队伍ID" or "team" => "1-15（留空不切）",
+            "挑战次数" => "如 999",
+            "challenge_goal_value" when displayLabel.Contains("体力", StringComparison.Ordinal) => "0 不补药",
+            "challenge_goal_value" => "如 5",
             "目标补充体力" => "0 表示不使用（如 200）",
-            "DP" => "0 表示不使用",
+            "DP" => "0 不使用",
             "combat" => "留空使用官方自动作战",
             "全部文件名" or "助战文件名" or "编队文件名" or "战斗列表文件名" => "选择或输入 .json 文件名",
             _ when string.Equals(spec.PipelineType, "int", StringComparison.OrdinalIgnoreCase) =>
@@ -194,6 +203,8 @@ public sealed class OptionFieldViewModel : ObservableObject
     private string? _selectedCase;
     private bool _switchChecked;
     private string _showDisplayText = "";
+    private OptionFieldViewModel? _inlineChildField;
+    private bool _isHiddenInlineChild;
 
     private static readonly HashSet<string> HelpOptionKeys = new(StringComparer.Ordinal)
     {
@@ -264,6 +275,36 @@ public sealed class OptionFieldViewModel : ObservableObject
     public bool IsCheckbox => Spec.Type == "checkbox";
     public bool IsInput => Spec.Type == "input";
     public bool IsShow => Spec.Type == "show";
+
+    public OptionFieldViewModel? InlineChildField
+    {
+        get => _inlineChildField;
+        private set
+        {
+            if (ReferenceEquals(_inlineChildField, value)) return;
+            _inlineChildField = value;
+            OnPropertyChanged(nameof(InlineChildField));
+            OnPropertyChanged(nameof(HasInlineChild));
+            OnPropertyChanged(nameof(InlineNumericInput));
+        }
+    }
+
+    public bool HasInlineChild => _inlineChildField is not null && _inlineChildField.InputItems.Count == 1;
+    public OptionInputItemViewModel? InlineNumericInput => HasInlineChild ? _inlineChildField!.InputItems[0] : null;
+
+    public bool IsVisibleInForm
+    {
+        get => !_isHiddenInlineChild;
+        private set
+        {
+            if (_isHiddenInlineChild == !value) return;
+            _isHiddenInlineChild = !value;
+            OnPropertyChanged(nameof(IsVisibleInForm));
+        }
+    }
+
+    internal void SetInlineChild(OptionFieldViewModel? child) => InlineChildField = child;
+    internal void SetHiddenInlineChild(bool hidden) => IsVisibleInForm = !hidden;
 
     public bool IsCompactNumericGrid =>
         IsInput &&

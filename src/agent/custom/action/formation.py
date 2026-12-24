@@ -204,11 +204,45 @@ class Formation(CustomAction):
             step = int(round(sum(gaps) / len(gaps))) if gaps else 172
             from types import SimpleNamespace
 
+            # 1) 先在中间漏检的槽位间隔内插值补齐（避免后续 SUPPORT 槽位左移错位）
+            filled = [deduped[0]]
+            for item in deduped[1:]:
+                prev_box = filled[-1].box
+                dx = item.box[0] - prev_box[0]
+                missing = int(round(dx / step)) - 1
+                if missing > 0 and dx >= int(round(step * 1.6)):
+                    for m in range(1, missing + 1):
+                        if len(filled) >= target_slots:
+                            break
+                        interp_x = prev_box[0] + int(round(dx * m / (missing + 1)))
+                        filled.append(
+                            SimpleNamespace(
+                                text="MEMBER",
+                                box=[interp_x, prev_box[1], prev_box[2], prev_box[3]],
+                                score=0.8,
+                            )
+                        )
+                filled.append(item)
+            deduped = filled
+
+            # 2) 若头部或尾部仍不足，按步距补齐
             while len(deduped) < target_slots:
                 last_box = deduped[-1].box
                 next_x = last_box[0] + step
                 if next_x > 1060:
-                    break
+                    first_box = deduped[0].box
+                    prev_x = first_box[0] - step
+                    if prev_x < 10:
+                        break
+                    deduped.insert(
+                        0,
+                        SimpleNamespace(
+                            text="LEADER",
+                            box=[prev_x, first_box[1], first_box[2], first_box[3]],
+                            score=0.8,
+                        ),
+                    )
+                    continue
                 deduped.append(
                     SimpleNamespace(
                         text="SUB",
@@ -1016,20 +1050,16 @@ class Formation(CustomAction):
                 got_elem = str(hit.get("element") or "").strip().lower()
                 elem_unknown = bool(hit.get("element_unknown"))
                 if got_name != expected_name:
-                    return False
-                if expected_id_int > 0:
-                    if got_id == 0:
-                        break
-                    if got_id != expected_id_int:
-                        return False
-                if expected_elem:
-                    if elem_unknown:
-                        break
-                    if got_elem != expected_elem:
-                        return False
+                    continue
+                if expected_id_int > 0 and (got_id == 0 or got_id != expected_id_int):
+                    continue
+                if expected_elem and (elem_unknown or got_elem != expected_elem):
+                    continue
                 return True
 
-        slot_roi = [col_x, 145, col_w, 440]
+        roi_x = max(1, col_x)
+        roi_w = max(20, col_w - (roi_x - col_x))
+        slot_roi = [roi_x, 145, roi_w, 440]
         choose_finish = context.run_recognition(
             "TraverseMatch",
             current_image,
@@ -1138,9 +1168,19 @@ class Formation(CustomAction):
 
         if self._avatar_v2_ready() and self._is_real_nonblank_image(current_image):
             for crop in self._extract_slot_portrait_crops(current_image, col_x, col_w):
+                if (
+                    np is not None
+                    and isinstance(crop, np.ndarray)
+                    and float(crop.std()) < 20.0
+                ):
+                    continue
                 try:
                     hit = avatar_identifier.identify_avatar_fast(crop)
-                    if hit and hit.get("matched"):
+                    if (
+                        hit
+                        and hit.get("matched")
+                        and float(hit.get("score", 1.0)) >= 0.90
+                    ):
                         return True
                 except Exception:
                     continue
@@ -1154,6 +1194,7 @@ class Formation(CustomAction):
     ) -> bool:
         """在解散旧队伍前检验当前展示队伍是否已与目标配队完全一致（槽位匹配且无多余成员）。"""
         if pre_cost is not None and pre_cost[0] == 0:
+            logger.debug("当前队伍编队消耗为 0，需要重新编队")
             return False
 
         ctrl = getattr(getattr(context, "tasker", None), "controller", None)
@@ -1161,6 +1202,7 @@ class Formation(CustomAction):
             getattr(ctrl, "cached_image", None) if ctrl is not None else None
         )
         if not self._is_real_nonblank_image(current_image):
+            logger.debug("当前编队截图无效或为空白，回退标准编队流程")
             return False
 
         raw_title = context.run_recognition(
@@ -1168,24 +1210,32 @@ class Formation(CustomAction):
             current_image,
             pipeline_override={
                 "UtilsOCR": {
-                    "recognition": {"param": {"threshold": 0.75, "roi": self.TITLE_ROI}}
+                    "recognition": {"param": {"threshold": 0.6, "roi": self.TITLE_ROI}}
                 }
             },
         )
-        raw_results = (
-            (
-                getattr(raw_title, "filtered_results", None)
-                or getattr(raw_title, "all_results", None)
-                or []
-            )
+        filtered_titles = (
+            list(getattr(raw_title, "filtered_results", None) or [])
             if raw_title
             else []
         )
+        all_titles = (
+            list(getattr(raw_title, "all_results", None) or []) if raw_title else []
+        )
+        raw_results = (
+            filtered_titles
+            if len(filtered_titles) >= 6 or len(filtered_titles) >= len(all_titles)
+            else all_titles
+        )
         if not raw_results:
+            logger.debug("同队校验未识别到编队槽位标题，回退标准编队流程")
             return False
 
         title_results = self._normalize_title_boxes(list(raw_results), min_slots=6)
         if len(title_results) < 6:
+            logger.debug(
+                f"同队校验仅识别到 {len(title_results)}/6 个槽位标题，回退标准编队流程"
+            )
             return False
 
         support_source_pos = None
@@ -1194,6 +1244,7 @@ class Formation(CustomAction):
                 support_source_pos = idx + 1
                 break
         if support_source_pos is None:
+            logger.debug("同队校验未定位到 SUPPORT 槽位，回退标准编队流程")
             return False
 
         support_target_pos = self._get_support_target_pos(team_data)
@@ -1305,6 +1356,7 @@ class Formation(CustomAction):
         if team_community:
             community_path = self._get_community_template_path(team_community)
             if not community_path:
+                logger.info(f"目标工会模板「{team_community}」不可用，准备重新编队")
                 return False
             comm_res = context.run_recognition(
                 "UtilsFeatureMatch",

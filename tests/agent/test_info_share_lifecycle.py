@@ -473,6 +473,14 @@ class InfoShareLifecycleTests(unittest.TestCase):
             state = self.mod.get_session_state(act_ctx)
             self.assertTrue(state.select_support_fast)
             self.assertEqual(state.counter, 3)
+
+            # Empty / blank / null InfoShareAction params are no-ops without warnings.
+            self.mod.logger.warning.reset_mock()
+            for empty_param in ("", '""', "   ", "null", None, "{}"):
+                self.assertTrue(
+                    action.run(act_ctx, NS(custom_action_param=empty_param))
+                )
+            self.mod.logger.warning.assert_not_called()
         finally:
             self.mod.clear_session_state(act_ctx)
         self.assertFalse(self.mod.info_share.has_session(act_ctx))

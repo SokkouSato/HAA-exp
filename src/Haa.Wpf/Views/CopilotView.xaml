@@ -638,6 +638,7 @@
                                                              VerticalContentAlignment="Center">
                                                         <TextBox.Style>
                                                             <Style TargetType="TextBox">
+                                                                <Setter Property="FocusVisualStyle" Value="{StaticResource HaaFocusVisualStyle}" />
                                                                 <Setter Property="Template">
                                                                     <Setter.Value>
                                                                         <ControlTemplate TargetType="TextBox">

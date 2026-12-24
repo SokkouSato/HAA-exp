@@ -88,9 +88,6 @@
                                             <Setter Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                             <Setter Property="FontWeight" Value="SemiBold" />
                                         </Trigger>
-                                        <Trigger Property="IsKeyboardFocused" Value="True">
-                                            <Setter TargetName="ItemBd" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
-                                        </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>

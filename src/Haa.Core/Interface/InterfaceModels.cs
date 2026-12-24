@@ -184,4 +184,5 @@ public sealed record PresetSummary(
     int CharacterCount,
     int ActionStepCount,
     string SummaryText,
-    string PreviewJson);
+    string PreviewJson,
+    string Description = "");

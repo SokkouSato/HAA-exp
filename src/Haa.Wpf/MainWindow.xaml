@@ -247,21 +247,11 @@
                                RenderOptions.BitmapScalingMode="HighQuality" />
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <DockPanel LastChildFill="True">
-                            <ctrl:StatusIndicator x:Name="ToastStatusIndicator"
-                                                  DockPanel.Dock="Left"
-                                                  IconGeometry="{StaticResource StatusInfoGeometry}"
-                                                  Label="提示"
-                                                  IndicatorBrush="{DynamicResource HaaAccentTextBrush}"
-                                                  ShowLabel="True"
-                                                  IconSize="12"
-                                                  Margin="0,0,6,0" />
-                            <TextBlock x:Name="ToastMessageText"
-                                       infra:LiveRegionBehavior.Setting="Polite"
-                                       FontSize="{StaticResource HaaFontBody}"
-                                       Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                       TextTrimming="CharacterEllipsis" />
-                        </DockPanel>
+                        <TextBlock x:Name="ToastMessageText"
+                                   infra:LiveRegionBehavior.Setting="Polite"
+                                   FontSize="{StaticResource HaaFontBody}"
+                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="ToastTimeText"
                                    FontSize="{StaticResource HaaFontCaption}"
                                    Foreground="{DynamicResource HaaTextSecondaryBrush}"

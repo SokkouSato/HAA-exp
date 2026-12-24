@@ -130,7 +130,6 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
                                         <!-- Enable CheckBox -->
@@ -193,41 +192,8 @@
                                             </Border>
                                         </Grid>
 
-                                        <!-- Non-color-only task execution status indicator (visible when Running / Succeeded / Failed) -->
-                                        <controls:StatusIndicator x:Name="TaskRunStatusIndicator"
-                                                                  Grid.Column="2"
-                                                                  Visibility="Collapsed"
-                                                                  Margin="4,0,4,0"
-                                                                  VerticalAlignment="Center"
-                                                                  ShowLabel="True"
-                                                                  IconGeometry="{Binding RunState, Converter={StaticResource TaskStateToGeometry}}"
-                                                                  Label="{Binding RunState, Converter={StaticResource TaskStateToLabel}}">
-                                            <controls:StatusIndicator.Style>
-                                                <Style TargetType="controls:StatusIndicator">
-                                                    <Setter Property="IndicatorBrush" Value="{DynamicResource HaaTextSecondaryBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Running}">
-                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaAccentTextBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Succeeded}">
-                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogSuccessBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Failed}">
-                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogErrorBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Stopped}">
-                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogWarningBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Skipped}">
-                                                            <Setter Property="IndicatorBrush" Value="{DynamicResource HaaTextSecondaryBrush}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </controls:StatusIndicator.Style>
-                                        </controls:StatusIndicator>
-
                                         <!-- Right-Aligned 16px Dual-State Gear Button (Tooltip shown ONLY on gear hover) -->
-                                        <Button Grid.Column="3"
+                                        <Button Grid.Column="2"
                                                 Width="24" Height="24"
                                                 Padding="0"
                                                 Background="Transparent"
@@ -260,18 +226,15 @@
                                 </Border>
 
                                 <DataTemplate.Triggers>
-                                    <!-- MAA Task Execution Row Background Tints + Non-Color StatusIndicator -->
+                                    <!-- MAA Task Execution Row Background Tints -->
                                     <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Running}">
                                         <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource HaaTaskRunningBrush}" />
-                                        <Setter TargetName="TaskRunStatusIndicator" Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Succeeded}">
                                         <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource HaaTaskSucceededBrush}" />
-                                        <Setter TargetName="TaskRunStatusIndicator" Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding RunState}" Value="{x:Static runner:TaskRunState.Failed}">
                                         <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource HaaTaskFailedBrush}" />
-                                        <Setter TargetName="TaskRunStatusIndicator" Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding IsEnabled}" Value="False">
                                         <Setter TargetName="RowBorder" Property="Opacity" Value="0.65" />
@@ -294,24 +257,10 @@
                                         <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
                                     </MultiDataTrigger>
 
-                                    <!-- Hover / Keyboard Focus / Selected Icons: Shown when Not Running AND Not Hidden by Settings -->
+                                    <!-- Hover Action Icons: Shown ONLY on row mouse hover when Not Running AND Not Hidden by Settings -->
                                     <MultiDataTrigger>
                                         <MultiDataTrigger.Conditions>
                                             <Condition Binding="{Binding IsMouseOver, ElementName=RowBorder}" Value="True" />
-                                            <Condition Binding="{Binding DataContext.ShowTaskHoverActions, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True" />
-                                        </MultiDataTrigger.Conditions>
-                                        <Setter TargetName="HoverActions" Property="Visibility" Value="Visible" />
-                                    </MultiDataTrigger>
-                                    <MultiDataTrigger>
-                                        <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=RowBorder}" Value="True" />
-                                            <Condition Binding="{Binding DataContext.ShowTaskHoverActions, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True" />
-                                        </MultiDataTrigger.Conditions>
-                                        <Setter TargetName="HoverActions" Property="Visibility" Value="Visible" />
-                                    </MultiDataTrigger>
-                                    <MultiDataTrigger>
-                                        <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding IsSelected}" Value="True" />
                                             <Condition Binding="{Binding DataContext.ShowTaskHoverActions, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True" />
                                         </MultiDataTrigger.Conditions>
                                         <Setter TargetName="HoverActions" Property="Visibility" Value="Visible" />
@@ -609,44 +558,24 @@
                                             Style="{StaticResource HaaSubtleButtonStyle}" />
                                 </StackPanel>
 
-                                <DockPanel Visibility="{Binding StatusMessage, Converter={StaticResource NonEmptyToVis}}"
-                                           Margin="0,4,0,0">
-                                    <controls:StatusIndicator DockPanel.Dock="Left"
-                                                              VerticalAlignment="Top"
-                                                              Margin="0,2,6,0"
-                                                              ShowLabel="True">
-                                        <controls:StatusIndicator.Style>
-                                            <Style TargetType="controls:StatusIndicator">
-                                                <Setter Property="IconGeometry" Value="{StaticResource StatusSucceededGeometry}" />
-                                                <Setter Property="Label" Value="成功" />
-                                                <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogSuccessBrush}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding StatusIsError}" Value="True">
-                                                        <Setter Property="IconGeometry" Value="{StaticResource StatusFailedGeometry}" />
-                                                        <Setter Property="Label" Value="错误" />
-                                                        <Setter Property="IndicatorBrush" Value="{DynamicResource HaaLogErrorBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </controls:StatusIndicator.Style>
-                                    </controls:StatusIndicator>
-                                    <TextBlock Text="{Binding StatusMessage}"
-                                               FontSize="{StaticResource HaaFontBody}"
-                                               TextWrapping="Wrap">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{DynamicResource HaaLogSuccessBrush}" />
-                                                <Setter Property="infra:LiveRegionBehavior.Setting" Value="Polite" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding StatusIsError}" Value="True">
-                                                        <Setter Property="Foreground" Value="{DynamicResource HaaLogErrorBrush}" />
-                                                        <Setter Property="infra:LiveRegionBehavior.Setting" Value="Assertive" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </DockPanel>
+                                <TextBlock Text="{Binding StatusMessage}"
+                                           Visibility="{Binding StatusMessage, Converter={StaticResource NonEmptyToVis}}"
+                                           Margin="0,4,0,0"
+                                           FontSize="{StaticResource HaaFontBody}"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource HaaLogSuccessBrush}" />
+                                            <Setter Property="infra:LiveRegionBehavior.Setting" Value="Polite" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding StatusIsError}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource HaaLogErrorBrush}" />
+                                                    <Setter Property="infra:LiveRegionBehavior.Setting" Value="Assertive" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                         </Border>
 
@@ -655,7 +584,8 @@
                             <ItemsControl ItemsSource="{Binding ActiveOptionFields}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="{x:Type vm:OptionFieldViewModel}">
-                                        <Border Margin="{Binding IndentMargin}">
+                                        <Border Margin="{Binding IndentMargin}"
+                                                Visibility="{Binding IsVisibleInForm, Converter={StaticResource BoolToVis}}">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="Transparent" />
@@ -678,17 +608,40 @@
                                                 </Style>
                                             </Border.Style>
                                             <StackPanel>
-                                                <!-- Select Option -->
+                                                <!-- Select Option (with optional inline single numeric input for challenge_goal) -->
                                                 <StackPanel Visibility="{Binding IsSelect, Converter={StaticResource BoolToVis}}">
                                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                                         <TextBlock Text="{Binding Label}" FontSize="{StaticResource HaaFontBody}" FontWeight="Medium" Foreground="{DynamicResource HaaTextPrimaryBrush}" VerticalAlignment="Center" />
                                                         <controls:HelpBadge HelpText="{Binding HelpBadgeText}" />
                                                     </StackPanel>
-                                                    <ComboBox ItemsSource="{Binding DisplayCases}"
-                                                              SelectedValue="{Binding SelectedCase, Mode=TwoWay}"
-                                                              SelectedValuePath="Key"
-                                                              DisplayMemberPath="Label"
-                                                              AutomationProperties.Name="{Binding Label}" />
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox Grid.Column="0"
+                                                                  ItemsSource="{Binding DisplayCases}"
+                                                                  SelectedValue="{Binding SelectedCase, Mode=TwoWay}"
+                                                                  SelectedValuePath="Key"
+                                                                  DisplayMemberPath="Label"
+                                                                  AutomationProperties.Name="{Binding Label}" />
+                                                        <TextBox Grid.Column="1"
+                                                                 Visibility="{Binding HasInlineChild, Converter={StaticResource BoolToVis}}"
+                                                                 Text="{Binding InlineNumericInput.Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                                                 hc:InfoElement.Placeholder="{Binding InlineNumericInput.Placeholder}"
+                                                                 AutomationProperties.Name="{Binding InlineNumericInput.AccessibleLabel, FallbackValue=目标数值}"
+                                                                 Width="96"
+                                                                 HorizontalContentAlignment="Center"
+                                                                 Margin="8,1,0,1"
+                                                                 Padding="6,4" />
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding InlineNumericInput.ValidationError}"
+                                                               infra:LiveRegionBehavior.Setting="Assertive"
+                                                               Visibility="{Binding InlineNumericInput.HasValidationError, FallbackValue=Collapsed, Converter={StaticResource BoolToVis}}"
+                                                               Foreground="{DynamicResource HaaDangerTextBrush}"
+                                                               FontSize="{StaticResource HaaFontCaption}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,2,0,0" />
                                                 </StackPanel>
 
                                                 <!-- Switch Option -->
@@ -787,6 +740,9 @@
                                                                     <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                                              hc:InfoElement.Placeholder="{Binding Placeholder}"
                                                                              AutomationProperties.Name="{Binding AccessibleLabel}"
+                                                                             Width="{Binding InputWidth}"
+                                                                             HorizontalAlignment="{Binding InputHorizontalAlignment}"
+                                                                             HorizontalContentAlignment="{Binding InputHorizontalContentAlignment}"
                                                                              Visibility="{Binding IsPresetFileInput, Converter={StaticResource InvBoolToVis}}"
                                                                              Padding="6,4" />
                                                                     <ComboBox ItemsSource="{Binding PresetChoices}"
@@ -858,6 +814,9 @@
                                                     <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                              hc:InfoElement.Placeholder="{Binding Placeholder}"
                                                              AutomationProperties.Name="{Binding AccessibleLabel}"
+                                                             Width="{Binding InputWidth}"
+                                                             HorizontalAlignment="{Binding InputHorizontalAlignment}"
+                                                             HorizontalContentAlignment="{Binding InputHorizontalContentAlignment}"
                                                              Padding="6,4" />
                                                     <TextBlock Text="{Binding ValidationError}"
                                                                infra:LiveRegionBehavior.Setting="Assertive"
@@ -881,7 +840,7 @@
                                                   FontWeight="Medium"
                                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
                                                   VerticalAlignment="Center" />
-                                        <controls:HelpBadge HelpText="勾选后按所选编队方案重编角色与 AR；未勾选则直接沿用当前队伍。" />
+                                        <controls:HelpBadge HelpText="未勾选时直接沿用当前队伍；勾选后按所选编队方案重编角色与 AR。" />
                                     </StackPanel>
                                     <ComboBox ItemsSource="{Binding FormationPresetChoices}"
                                               SelectedValue="{Binding SelectedFormationPresetFile, Mode=TwoWay}"
@@ -892,39 +851,45 @@
                                               Margin="0,2,0,0" />
                                 </StackPanel>
 
-                                <!-- 2. 助战策略 -->
+                                <!-- 2. 助战策略 (preset ComboBox visible ONLY when checked) -->
                                 <StackPanel Visibility="{Binding SupportsFormationSelected, Converter={StaticResource BoolToVis}}"
                                             Margin="0,0,0,10">
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                        <TextBlock Text="助战策略"
-                                                   FontSize="{StaticResource HaaFontBody}"
-                                                   FontWeight="Medium"
-                                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                                   VerticalAlignment="Center" />
-                                        <controls:HelpBadge HelpText="选用在顶部「编队与策略」保存的助战策略；选择默认则自动选最高 ATK 助战。" />
+                                        <CheckBox IsChecked="{Binding IsCustomSupportEnabled, Mode=TwoWay}"
+                                                  Content="助战策略"
+                                                  FontSize="{StaticResource HaaFontBody}"
+                                                  FontWeight="Medium"
+                                                  Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                  VerticalAlignment="Center" />
+                                        <controls:HelpBadge HelpText="未勾选时默认选择最高 ATK 助战；勾选后可选用在顶部「编队与策略」保存的助战策略。" />
                                     </StackPanel>
                                     <ComboBox ItemsSource="{Binding SupportPresetChoices}"
                                               SelectedValue="{Binding SelectedSupportPresetFile, Mode=TwoWay}"
                                               SelectedValuePath="Key"
                                               DisplayMemberPath="Label"
-                                              AutomationProperties.Name="助战策略" />
+                                              AutomationProperties.Name="助战策略"
+                                              Visibility="{Binding IsCustomSupportEnabled, Converter={StaticResource BoolToVis}}"
+                                              Margin="0,2,0,0" />
                                 </StackPanel>
 
-                                <!-- 3. 自动战斗 -->
+                                <!-- 3. 自动战斗 (preset ComboBox visible ONLY when checked) -->
                                 <StackPanel Visibility="{Binding SupportsCombatScriptSelected, Converter={StaticResource BoolToVis}}">
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                        <TextBlock Text="自动战斗"
-                                                   FontSize="{StaticResource HaaFontBody}"
-                                                   FontWeight="Medium"
-                                                   Foreground="{DynamicResource HaaTextPrimaryBrush}"
-                                                   VerticalAlignment="Center" />
-                                        <controls:HelpBadge HelpText="默认使用游戏官方自动作战；可选用在顶部「编队与策略」保存的自动战斗方案。" />
+                                        <CheckBox IsChecked="{Binding IsCustomCombatScriptEnabled, Mode=TwoWay}"
+                                                  Content="自动战斗"
+                                                  FontSize="{StaticResource HaaFontBody}"
+                                                  FontWeight="Medium"
+                                                  Foreground="{DynamicResource HaaTextPrimaryBrush}"
+                                                  VerticalAlignment="Center" />
+                                        <controls:HelpBadge HelpText="未勾选时默认使用游戏内自动战斗策略；勾选后可选用在顶部「编队与策略」保存的自动战斗方案。" />
                                     </StackPanel>
                                     <ComboBox ItemsSource="{Binding CombatScriptChoices}"
                                               SelectedValue="{Binding SelectedCombatScript, Mode=TwoWay}"
                                               SelectedValuePath="Key"
                                               DisplayMemberPath="Label"
-                                              AutomationProperties.Name="自动战斗" />
+                                              AutomationProperties.Name="自动战斗"
+                                              Visibility="{Binding IsCustomCombatScriptEnabled, Converter={StaticResource BoolToVis}}"
+                                              Margin="0,2,0,0" />
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
@@ -1233,30 +1198,10 @@
 
                                         <!-- Right Message Body -->
                                         <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                            <DockPanel>
-                                                <controls:StatusIndicator DockPanel.Dock="Left"
-                                                                          VerticalAlignment="Top"
-                                                                          Margin="0,2,5,0"
-                                                                          ShowLabel="True"
-                                                                          IconGeometry="{Binding Entry.Level, Converter={StaticResource LogLevelToGeometry}}"
-                                                                          Label="{Binding Entry.Level, Converter={StaticResource LogLevelToLabel}}"
-                                                                          IndicatorBrush="{Binding Entry.Level, Converter={StaticResource LogLevelToBrush}}">
-                                                    <controls:StatusIndicator.Style>
-                                                        <Style TargetType="controls:StatusIndicator">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding Entry.Level, Converter={StaticResource LogLevelToLabel}}" Value="">
-                                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </controls:StatusIndicator.Style>
-                                                </controls:StatusIndicator>
-                                                <TextBlock Text="{Binding Entry.Message}"
-                                                           Foreground="{Binding Entry.Level, Converter={StaticResource LogLevelToBrush}}"
-                                                           FontSize="{StaticResource HaaFontBody}"
-                                                           TextWrapping="Wrap" />
-                                            </DockPanel>
+                                            <TextBlock Text="{Binding Entry.Message}"
+                                                       Foreground="{Binding Entry.Level, Converter={StaticResource LogLevelToBrush}}"
+                                                       FontSize="{StaticResource HaaFontBody}"
+                                                       TextWrapping="Wrap" />
                                             <TextBlock Text="{Binding Entry.RepeatText}"
                                                        Visibility="{Binding Entry.HasRepeat, Converter={StaticResource BoolToVis}}"
                                                        FontSize="{StaticResource HaaFontCaption}"

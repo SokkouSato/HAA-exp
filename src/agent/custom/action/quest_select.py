@@ -1,9 +1,30 @@
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
+from pathlib import Path
 import json
 import re
 from utils import logger, timeout_mgr, info_share
+
+try:
+    import numpy as np
+except (ImportError, ModuleNotFoundError):
+    np = None
+
+try:
+    from utils import tiny_ocr_ctypes
+except (ImportError, ModuleNotFoundError):
+    tiny_ocr_ctypes = None
+
+try:
+    from utils import ap_goal
+except (ImportError, ModuleNotFoundError):
+    import importlib.util as _ilu_ag
+
+    _ag_path = Path(__file__).resolve().parents[2] / "utils" / "ap_goal.py"
+    _ag_spec = _ilu_ag.spec_from_file_location("haa_ap_goal", _ag_path)
+    ap_goal = _ilu_ag.module_from_spec(_ag_spec)
+    _ag_spec.loader.exec_module(ap_goal)
 
 
 _TEXT_VARIANT_PAIRS = (
@@ -95,8 +116,119 @@ class QuestSelect(CustomAction):
         )
 
     @staticmethod
+    def _extract_row_ap_cost(
+        context: Context,
+        ocr_res,
+        selected_box,
+        lang: str = "cn",
+    ) -> int:
+        """从当前选定关卡行提取单次消耗体力（优先复用已识别 OCR 结果，缺失时才读当前行）。"""
+        box_y = (
+            int(selected_box[1])
+            if isinstance(selected_box, (list, tuple)) and len(selected_box) >= 4
+            else None
+        )
+        box_h = (
+            int(selected_box[3])
+            if isinstance(selected_box, (list, tuple)) and len(selected_box) >= 4
+            else 40
+        )
+
+        # 1) 优先从本轮已执行的 QuestSelect OCR 结果中匹配同一行/相邻文本
+        items = (
+            (
+                getattr(ocr_res, "all_results", None)
+                or getattr(ocr_res, "filtered_results", None)
+                or []
+            )
+            if ocr_res is not None
+            else []
+        )
+        best_cost = None
+        best_dist = None
+        for item in items:
+            cost = ap_goal.parse_stage_ap_cost(getattr(item, "text", "") or "")
+            if cost is None:
+                continue
+            ibox = getattr(item, "box", None)
+            if box_y is None or not ibox or len(ibox) < 4:
+                return cost
+            iy_center = ibox[1] + ibox[3] / 2.0
+            if (box_y - 15) <= iy_center <= (box_y + box_h + 70):
+                dist = abs(iy_center - (box_y + box_h / 2.0))
+                if best_dist is None or dist < best_dist:
+                    best_dist = dist
+                    best_cost = cost
+        if best_cost is not None:
+            return best_cost
+
+        # 2) 仅当存在真实 1280x720 截图且选定坐标有效时，补一次行级精确读数
+        ctrl = getattr(getattr(context, "tasker", None), "controller", None)
+        frame = getattr(ctrl, "cached_image", None) if ctrl is not None else None
+        if (
+            box_y is None
+            or np is None
+            or not isinstance(frame, np.ndarray)
+            or frame.ndim != 3
+            or frame.shape != (720, 1280, 3)
+            or frame.dtype != np.uint8
+        ):
+            return 0
+
+        row_y = max(0, box_y - 5)
+        row_h = min(720 - row_y, max(50, box_h + 55))
+        if lang == "cn" and tiny_ocr_ctypes is not None:
+            try:
+                engine = tiny_ocr_ctypes.try_get_engine(max_w=560)
+                if engine is not None:
+                    crop = frame[row_y : row_y + row_h, 720:1040]
+                    text, conf = engine.recognize_bgr(crop, width=256, digit_only=False)
+                    if conf is not None and float(conf) >= 0.70:
+                        cost = ap_goal.parse_stage_ap_cost(text)
+                        if cost is not None:
+                            return cost
+            except Exception:
+                pass
+
+        if getattr(getattr(context, "tasker", None), "stopping", False):
+            return 0
+        row_ocr = context.run_recognition(
+            "UtilsOCR",
+            frame,
+            pipeline_override={
+                "UtilsOCR": {
+                    "recognition": {
+                        "param": {
+                            "roi": [494, row_y, 779, row_h],
+                            "expected": [""],
+                        }
+                    }
+                }
+            },
+        )
+        row_items = (
+            (
+                getattr(row_ocr, "all_results", None)
+                or getattr(row_ocr, "filtered_results", None)
+                or []
+            )
+            if row_ocr is not None
+            else []
+        )
+        for item in row_items:
+            cost = ap_goal.parse_stage_ap_cost(getattr(item, "text", "") or "")
+            if cost is not None:
+                return cost
+        return 0
+
+    @classmethod
     def _record_quest_context(
-        context: Context, folder_name, selected_text: str = ""
+        cls,
+        context: Context,
+        folder_name,
+        selected_text: str = "",
+        selected_box=None,
+        ocr_res=None,
     ) -> None:
         resolver = getattr(info_share, "session_for", None)
         session = resolver(context) if callable(resolver) else info_share
@@ -108,6 +240,12 @@ class QuestSelect(CustomAction):
         quest_name = f"{folder_desc} {selected_text}".strip()
         if hasattr(session, "current_quest_name"):
             session.current_quest_name = quest_name
+        if hasattr(session, "stage_ap_cost"):
+            lang = str(getattr(session, "current_lang", "") or "cn")
+            cost = cls._extract_row_ap_cost(context, ocr_res, selected_box, lang=lang)
+            session.stage_ap_cost = cost
+            if cost > 0:
+                logger.info(f"选关识别到单局消耗体力: {cost} AP")
 
     @staticmethod
     def _click_box(context: Context, box):
@@ -216,7 +354,11 @@ class QuestSelect(CustomAction):
         if early_hit is not None:
             if tile_mode and getattr(early_hit, "best_result", None):
                 self._record_quest_context(
-                    context, folder_name, getattr(early_hit.best_result, "text", "")
+                    context,
+                    folder_name,
+                    getattr(early_hit.best_result, "text", ""),
+                    selected_box=getattr(early_hit.best_result, "box", None),
+                    ocr_res=early_hit,
                 )
                 self._click_box(context, early_hit.best_result.box)
                 logger.success(
@@ -226,7 +368,11 @@ class QuestSelect(CustomAction):
             for res in getattr(early_hit, "filtered_results", None) or []:
                 if self._matches_difficulty(res.text, difficulty_candidates):
                     self._record_quest_context(
-                        context, folder_name, getattr(res, "text", "")
+                        context,
+                        folder_name,
+                        getattr(res, "text", ""),
+                        selected_box=getattr(res, "box", None),
+                        ocr_res=early_hit,
                     )
                     self._click_box(context, res.box)
                     logger.success(f"选定关卡：{getattr(res, 'text', '')}")
@@ -256,7 +402,11 @@ class QuestSelect(CustomAction):
                     if self._matches_difficulty(res.text, difficulty_candidates):
                         logger.info("匹配")
                         self._record_quest_context(
-                            context, folder_name, getattr(res, "text", "")
+                            context,
+                            folder_name,
+                            getattr(res, "text", ""),
+                            selected_box=getattr(res, "box", None),
+                            ocr_res=get_quest,
                         )
                         self._click_box(context, res.box)
                         logger.success(f"选定关卡：{getattr(res, 'text', '')}")
@@ -292,7 +442,11 @@ class QuestSelect(CustomAction):
                                         f"上滑探测发现目标难度，直接选择: {res}"
                                     )
                                     self._record_quest_context(
-                                        context, folder_name, getattr(res, "text", "")
+                                        context,
+                                        folder_name,
+                                        getattr(res, "text", ""),
+                                        selected_box=getattr(res, "box", None),
+                                        ocr_res=probed_quest,
                                     )
                                     self._click_box(context, res.box)
                                     logger.success(
@@ -387,7 +541,11 @@ class QuestSelect(CustomAction):
 
             if get_quest and get_quest.best_result:
                 self._record_quest_context(
-                    context, folder_name, getattr(get_quest.best_result, "text", "")
+                    context,
+                    folder_name,
+                    getattr(get_quest.best_result, "text", ""),
+                    selected_box=getattr(get_quest.best_result, "box", None),
+                    ocr_res=get_quest,
                 )
                 self._click_box(context, get_quest.best_result.box)
                 logger.success(

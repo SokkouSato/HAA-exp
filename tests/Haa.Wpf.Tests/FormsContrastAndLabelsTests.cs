@@ -169,7 +169,13 @@ public static class FormsContrastAndLabelsTests
             Assert.Contains("x:Key=\"HaaInputShellBorderStyle\"", stylesXaml);
             Assert.Contains("x:Key=\"HaaDangerButtonTemplate\"", stylesXaml);
             Assert.Contains("x:Key=\"HaaDangerButtonStyle\"", stylesXaml);
-            Assert.Contains("<Trigger Property=\"IsKeyboardFocused\" Value=\"True\">", stylesXaml);
+            Assert.Contains("FocusVisualStyle\" Value=\"{StaticResource HaaFocusVisualStyle}\"", stylesXaml);
+            Assert.Contains("<ControlTemplate TargetType=\"TextBox\">", stylesXaml);
+            Assert.Contains("UseLayoutRounding=\"True\"", stylesXaml);
+            Assert.False(stylesXaml.Contains("Property=\"IsKeyboardFocused\"", StringComparison.Ordinal),
+                "HaaStyles.xaml must rely on keyboard-only FocusVisualStyle instead of IsKeyboardFocused border triggers.");
+            Assert.False(stylesXaml.Contains("Property=\"IsKeyboardFocusWithin\"", StringComparison.Ordinal),
+                "HaaStyles.xaml must not trigger dark focus border on mouse click via IsKeyboardFocusWithin.");
 
             var appCs = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "App.xaml.cs"));
             Assert.Contains("SetBrush(\"HaaDangerHoverBrush\", \"#A31B19\")", appCs);
@@ -177,9 +183,17 @@ public static class FormsContrastAndLabelsTests
             var settingsXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "Views", "SettingsView.xaml"));
             Assert.Contains("Style=\"{StaticResource HaaInputShellBorderStyle}\"", settingsXaml);
             Assert.Contains("Foreground=\"{DynamicResource HaaAccentBorderBrush}\"", settingsXaml);
+            Assert.False(settingsXaml.Contains("Property=\"IsKeyboardFocused\"", StringComparison.Ordinal),
+                "SettingsView.xaml must not trigger dark focus border on mouse click via IsKeyboardFocused.");
 
             var toolboxXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "Views", "ToolboxView.xaml"));
             Assert.Contains("Style=\"{StaticResource HaaInputShellBorderStyle}\"", toolboxXaml);
+            Assert.False(toolboxXaml.Contains("Property=\"IsKeyboardFocused\"", StringComparison.Ordinal),
+                "ToolboxView.xaml must not trigger dark focus border on mouse click via IsKeyboardFocused.");
+
+            var announcementXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "Views", "AnnouncementWindow.xaml"));
+            Assert.False(announcementXaml.Contains("Property=\"IsKeyboardFocused\"", StringComparison.Ordinal),
+                "AnnouncementWindow.xaml must not trigger dark focus border on mouse click via IsKeyboardFocused.");
 
             var copilotXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "Views", "CopilotView.xaml"));
             Assert.Contains("Style=\"{StaticResource HaaInputShellBorderStyle}\"", copilotXaml);
@@ -190,9 +204,18 @@ public static class FormsContrastAndLabelsTests
             var taskQueueXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "Views", "TaskQueueView.xaml"));
             Assert.Contains("Foreground=\"{DynamicResource HaaDangerTextBrush}\"", taskQueueXaml);
             Assert.Contains("Value=\"{StaticResource HaaDangerButtonTemplate}\"", taskQueueXaml);
-            Assert.Contains("x:Name=\"TaskRunStatusIndicator\"", taskQueueXaml);
+            Assert.False(taskQueueXaml.Contains("controls:StatusIndicator", StringComparison.Ordinal),
+                "TaskQueueView.xaml must not display redundant StatusIndicator badges.");
+            Assert.False(taskQueueXaml.Contains("Binding IsSelected", StringComparison.Ordinal) &&
+                         taskQueueXaml.Contains("TargetName=\"HoverActions\"", StringComparison.Ordinal) &&
+                         taskQueueXaml.IndexOf("TargetName=\"HoverActions\"", StringComparison.Ordinal) != taskQueueXaml.LastIndexOf("TargetName=\"HoverActions\"", StringComparison.Ordinal),
+                "TaskQueueView.xaml HoverActions must only trigger on IsMouseOver.");
             Assert.False(taskQueueXaml.Contains("Opacity=\"0.72\"", StringComparison.Ordinal),
                 "TaskQueueView.xaml should not reduce evicted thumbnail label opacity below 1.0");
+
+            var mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "MainWindow.xaml"));
+            Assert.False(mainWindowXaml.Contains("StatusIndicator", StringComparison.Ordinal),
+                "MainWindow.xaml toast must not display redundant StatusIndicator badge.");
 
             var helpBadgeXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "Views", "Controls", "HelpBadge.xaml"));
             Assert.False(helpBadgeXaml.Contains("Opacity=\"0.88\"", StringComparison.Ordinal),
@@ -206,11 +229,11 @@ public static class FormsContrastAndLabelsTests
 
             var cardPickerXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "Haa.Wpf", "Views", "Controls", "CardPickerDialog.xaml"));
             var checkedIdx = cardPickerXaml.IndexOf("Property=\"IsChecked\" Value=\"True\"", StringComparison.Ordinal);
-            var focusedIdx = cardPickerXaml.IndexOf("Property=\"IsKeyboardFocused\" Value=\"True\"", StringComparison.Ordinal);
             Assert.True(checkedIdx >= 0, "CardPickerDialog.xaml missing IsChecked trigger");
-            Assert.True(focusedIdx > checkedIdx, "CardPickerDialog.xaml IsKeyboardFocused trigger must appear after IsChecked trigger");
+            Assert.False(cardPickerXaml.Contains("Property=\"IsKeyboardFocused\"", StringComparison.Ordinal),
+                "CardPickerDialog.xaml must rely on keyboard-only FocusVisualStyle instead of IsKeyboardFocused border triggers.");
+            Assert.Contains("FocusVisualStyle=\"{StaticResource HaaFocusVisualStyle}\"", cardPickerXaml);
             Assert.Contains("Value=\"{DynamicResource HaaAccentBorderBrush}\"", cardPickerXaml);
-            Assert.Contains("Value=\"{DynamicResource HaaFocusRingBrush}\"", cardPickerXaml);
             Assert.Contains("x:Name=\"SearchLabel\"", cardPickerXaml);
         });
 

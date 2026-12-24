@@ -1,11 +1,22 @@
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
+from pathlib import Path
 from types import SimpleNamespace
 import json
 import re
 import unicodedata
 from utils import logger, timeout_mgr, act_mgr, proj_path, info_share, ActionContext
+
+try:
+    from utils import ap_goal
+except (ImportError, ModuleNotFoundError):
+    import importlib.util as _ilu_ag
+
+    _ag_path = Path(__file__).resolve().parents[2] / "utils" / "ap_goal.py"
+    _ag_spec = _ilu_ag.spec_from_file_location("haa_ap_goal", _ag_path)
+    ap_goal = _ilu_ag.module_from_spec(_ag_spec)
+    _ag_spec.loader.exec_module(ap_goal)
 
 try:
     import numpy as np
@@ -70,10 +81,10 @@ QUEST_AP_TINY_ROW_ROIS = (
 )
 ROW_MERGE_Y_TOLERANCE = 30
 RESTORED_AP_KEY = "RestoredAP"
-GOAL_MODE_CONSUME_AP = "consume_ap"
-GOAL_MODE_CHALLENGE_COUNT = "challenge_count"
-VALID_GOAL_MODES = (GOAL_MODE_CONSUME_AP, GOAL_MODE_CHALLENGE_COUNT)
-MAX_PLAUSIBLE_STAGE_AP_COST = 200
+GOAL_MODE_CONSUME_AP = ap_goal.GOAL_MODE_CONSUME_AP
+GOAL_MODE_CHALLENGE_COUNT = ap_goal.GOAL_MODE_CHALLENGE_COUNT
+VALID_GOAL_MODES = ap_goal.VALID_GOAL_MODES
+MAX_PLAUSIBLE_STAGE_AP_COST = ap_goal.MAX_PLAUSIBLE_STAGE_AP_COST
 STAMINA_TINY_ROW_ROIS = (
     [470, 236, 440, 38],
     [470, 324, 440, 38],
@@ -137,28 +148,7 @@ _REMAINING_PATTERNS = (
     re.compile(r"\(\s*[xX×]?\s*(\d+)\s*(?:个|個|本)?\s*\)"),
 )
 
-_STAGE_AP_COST_PATTERNS = (
-    re.compile(r"(?:消耗体力|消耗體力|消費スタミナ|スタミナ消費)\s*[:：]?\s*(\d+)"),
-    re.compile(r"(?:stamina|ap)\s*(?:cost)?\s*[:：]\s*(\d+)\b", re.IGNORECASE),
-    re.compile(r"(?:cost)\s*[:：]?\s*(\d+)\s*(?:ap|stamina)\b", re.IGNORECASE),
-)
-
-
-def parse_stage_ap_cost(text: str) -> int | None:
-    """从关卡列表/弹窗 OCR 文本解析单次关卡消耗体力（排除恢复量 +XX 与当前/上限 XX/YY）。"""
-    norm = unicodedata.normalize("NFKC", text or "").strip()
-    if not norm:
-        return None
-    # 排除体力恢复行（含 +10/+36/+72）与当前体力条（如 36/72）
-    if _RESTORE_PLUS_RE.search(norm) or "/" in norm:
-        return None
-    for pattern in _STAGE_AP_COST_PATTERNS:
-        match = pattern.search(norm)
-        if match:
-            val = int(match.group(1))
-            if 1 <= val <= MAX_PLAUSIBLE_STAGE_AP_COST:
-                return val
-    return None
+parse_stage_ap_cost = ap_goal.parse_stage_ap_cost
 
 
 def try_detect_stage_ap_cost_tiny(
@@ -207,22 +197,7 @@ def try_detect_stage_ap_cost_tiny(
         return None
 
 
-def _safe_nonneg_int(value, default: int = 0) -> int:
-    if isinstance(value, bool) or value is None:
-        return default
-    if isinstance(value, int):
-        return value if value >= 0 else default
-    if isinstance(value, float):
-        iv = int(value)
-        return iv if iv >= 0 else default
-    text = str(value).strip()
-    if not text:
-        return default
-    try:
-        iv = int(text)
-    except ValueError:
-        return default
-    return iv if iv >= 0 else default
+_safe_nonneg_int = ap_goal.safe_nonneg_int
 
 
 def _normalize_box(box) -> list[int] | None:
@@ -818,10 +793,12 @@ class CombatDrink(CustomAction):
 
         if target_ap <= 0:
             if is_pre_drink:
-                logger.error("体力不足且目标补充体力为 0（未启用体力药），停止本次作战")
+                logger.info(
+                    "目标消耗体力为 0（仅消耗当前已有体力，不使用体力药），当前体力不足，停止本次作战"
+                )
             else:
-                logger.warning(
-                    "体力已耗尽且目标补充体力为 0（未启用体力药），结束连刷并返回主页"
+                logger.info(
+                    "当前体力已耗尽且目标值为 0（仅消耗当前已有体力，不使用体力药），结束连刷并返回主页"
                 )
             self._close_popup(context, markers, is_pre_drink)
             return False
@@ -1031,6 +1008,10 @@ class CombatDrink(CustomAction):
             goal_mode = str(param.get("challenge_goal_mode", "") or "").strip().lower()
             if goal_mode == GOAL_MODE_CHALLENGE_COUNT:
                 target_count = _safe_nonneg_int(param.get("challenge_goal_value"), 0)
+                if hasattr(session, "challenge_goal_mode"):
+                    session.challenge_goal_mode = GOAL_MODE_CHALLENGE_COUNT
+                if hasattr(session, "challenge_goal_value"):
+                    session.challenge_goal_value = target_count
                 return self._run_challenge_count(
                     context, session, target_count, markers, is_pre_drink, lang=lang
                 )
@@ -1039,6 +1020,10 @@ class CombatDrink(CustomAction):
                 if raw_goal is None or raw_goal == "":
                     raw_goal = param.get("target_ap")
                 target_ap = _safe_nonneg_int(raw_goal, 0)
+                if hasattr(session, "challenge_goal_mode"):
+                    session.challenge_goal_mode = GOAL_MODE_CONSUME_AP
+                if hasattr(session, "challenge_goal_value"):
+                    session.challenge_goal_value = target_ap
                 stage_ap_cost = self._resolve_stage_ap_cost(
                     context, session, param, lang=lang
                 )
@@ -1055,6 +1040,10 @@ class CombatDrink(CustomAction):
             # 1) 目标补充体力模式（旧版 target_ap 键向后兼容）
             if "target_ap" in param:
                 target_ap = _safe_nonneg_int(param.get("target_ap"), 0)
+                if hasattr(session, "challenge_goal_mode"):
+                    session.challenge_goal_mode = GOAL_MODE_CONSUME_AP
+                if hasattr(session, "challenge_goal_value"):
+                    session.challenge_goal_value = target_ap
                 stage_ap_cost = self._resolve_stage_ap_cost(
                     context, session, param, lang=lang
                 )

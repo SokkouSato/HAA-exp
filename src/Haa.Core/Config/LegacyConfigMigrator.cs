@@ -517,6 +517,7 @@ public static class LegacyConfigMigrator
 
                 if (!options.ContainsKey(OptionCompiler.CombatSupportPresetOptionKey))
                 {
+                    options[OptionCompiler.CombatSupportEnabledOptionKey] = new OptionValue { Value = "true" };
                     options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = legacyCombined };
                 }
 
@@ -525,7 +526,10 @@ public static class LegacyConfigMigrator
                     var matchedSummary = getPresets().FirstOrDefault(p =>
                         string.Equals(p.RelativePath, legacyCombined, StringComparison.OrdinalIgnoreCase));
                     if (matchedSummary is { ActionStepCount: > 0 })
+                    {
+                        options[OptionCompiler.CombatScriptEnabledOptionKey] = new OptionValue { Value = "true" };
                         options[OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = legacyCombined };
+                    }
                 }
 
                 // Strip legacy combined key after migrating into decoupled keys
@@ -549,7 +553,10 @@ public static class LegacyConfigMigrator
                 {
                     var legacySupport = ExtractLegacyInputValue(options, jsonLoadOpt, "select_json_support", "助战文件名");
                     if (!string.IsNullOrWhiteSpace(legacySupport))
+                    {
+                        options[OptionCompiler.CombatSupportEnabledOptionKey] = new OptionValue { Value = "true" };
                         options[OptionCompiler.CombatSupportPresetOptionKey] = new OptionValue { Value = ResolvePresetRelativePath(legacySupport, getPresets) };
+                    }
                 }
             }
 
@@ -580,6 +587,7 @@ public static class LegacyConfigMigrator
                 var legacyScript = ExtractLegacyInputValue(options, jsonLoadOpt, "select_combat_list", "战斗列表文件名");
                 if (!string.IsNullOrWhiteSpace(legacyScript))
                 {
+                    options[OptionCompiler.CombatScriptEnabledOptionKey] = new OptionValue { Value = "true" };
                     options[OptionCompiler.CombatScriptOptionKey] = new OptionValue { Value = legacyScript };
                 }
             }

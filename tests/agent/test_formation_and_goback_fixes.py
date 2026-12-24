@@ -598,6 +598,151 @@ class FormationFixesTests(unittest.TestCase):
                     f"{label}: expected full 3-step disband flow",
                 )
 
+    def test_missing_middle_title_header_preserves_support_slot_and_skips_disband(self):
+        ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "SUPPORT": {"position": 4},
+            }
+        }
+        # Simulate OCR missing 2nd. & 3rd. headers between LEADER (x=45) and SUPPORT (x=561).
+        partial_titles = [
+            NS(text="LEADER", box=[45, 105, 90, 30], score=0.98),
+            NS(text="SUPPORT", box=[561, 105, 90, 30], score=0.98),
+            NS(text="SUB", box=[733, 105, 90, 30], score=0.95),
+        ]
+        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
+            str(target).upper() in str(text).upper()
+        )
+
+        def recognize(entry, image, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            roi = param.get("roi")
+            if roi == self.action.TEAM_COST_ROI:
+                return _ocr(("24/98", [1130, 510, 80, 30]))
+            if roi == self.action.TITLE_ROI:
+                return NS(
+                    filtered_results=partial_titles,
+                    all_results=partial_titles,
+                    best_result=partial_titles[0],
+                )
+            if roi == [20, 420, 1035, 265]:
+                return _ocr(("AR", [65, 610, 50, 26]))
+            if entry == "TraverseMatch":
+                hit = NS(box=[40, 180, 90, 90], score=0.95)
+                return NS(filtered_results=[hit], all_results=[hit], best_result=hit)
+            return _ocr()
+
+        ctx.run_recognition.side_effect = recognize
+
+        with (
+            patch.object(self.module, "avatar_identifier", None),
+            patch.object(
+                self.module.data_io, "find_target_files", return_value=payload
+            ),
+        ):
+            ok = self.action.run(
+                ctx,
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
+            )
+
+        self.assertTrue(ok)
+        ctx.run_task.assert_not_called()
+        ctx.run_action.assert_not_called()
+
+    def test_avatar_identifier_false_mismatch_falls_back_to_traversematch(self):
+        ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "SUPPORT": {"position": 4},
+            }
+        }
+        titles = self._sample_title_results(support_pos=4)
+        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
+            str(target).upper() in str(text).upper()
+        )
+
+        def recognize(entry, image, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            roi = param.get("roi")
+            if roi == self.action.TEAM_COST_ROI:
+                return _ocr(("24/98", [1130, 510, 80, 30]))
+            if roi == self.action.TITLE_ROI:
+                return NS(
+                    filtered_results=titles,
+                    all_results=titles,
+                    best_result=titles[0],
+                )
+            if roi == [20, 420, 1035, 265]:
+                return _ocr(("AR", [65, 610, 50, 26]))
+            if entry == "TraverseMatch":
+                hit = NS(box=[40, 180, 90, 90], score=0.95)
+                return NS(filtered_results=[hit], all_results=[hit], best_result=hit)
+            return _ocr()
+
+        ctx.run_recognition.side_effect = recognize
+        fake_ai = NS(
+            load_v2_index=Mock(return_value={"ready": True}),
+            identify_avatar_fast=Mock(
+                return_value={
+                    "matched": True,
+                    "character_name": "wrong_char",
+                    "character_id": 9,
+                    "element": "fire",
+                    "element_unknown": False,
+                    "score": 0.91,
+                }
+            ),
+        )
+
+        with (
+            patch.object(self.module, "avatar_identifier", fake_ai),
+            patch.object(
+                self.module.data_io, "find_target_files", return_value=payload
+            ),
+        ):
+            ok = self.action.run(
+                ctx,
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
+            )
+
+        self.assertTrue(ok)
+        ctx.run_task.assert_not_called()
+
+    def test_empty_slot_dim_crop_does_not_false_trigger_extra_member(self):
+        img = _make_bgr_frame(homepage=False)
+        img[150:550, 20:160] = 128
+        # Slot 2 is empty and dim (uniform value 12, std < 20)
+        img[150:550, 192:332] = 12
+        fake_ai = NS(
+            load_v2_index=Mock(return_value={"ready": True}),
+            identify_avatar_fast=Mock(return_value={"matched": True, "score": 0.95}),
+        )
+        with patch.object(self.module, "avatar_identifier", fake_ai):
+            has_extra = self.action._check_slot_has_extra_member(
+                img, 184, 164, [_ocr_box_item := NS(text="AR", box=[65, 610, 50, 26])]
+            )
+        self.assertFalse(has_extra)
+        fake_ai.identify_avatar_fast.assert_not_called()
+
 
 class TeamSelectFixesTests(unittest.TestCase):
     def setUp(self):

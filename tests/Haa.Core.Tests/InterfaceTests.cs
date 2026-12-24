@@ -235,6 +235,14 @@ public static class InterfaceTests
             Assert.Equal("formations/team_a.json", decResOn.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
             Assert.Equal("supports/sup_b.json", decResOn.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
             Assert.Equal("combats/fight_c.json", decResOn.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+
+            // Explicit false gates on Support & CombatScript suppress their overrides while leaving Formation intact
+            decoupledDisabledFormation[OptionCompiler.CombatSupportEnabledOptionKey] = new OptionValue { Value = "false" };
+            decoupledDisabledFormation[OptionCompiler.CombatScriptEnabledOptionKey] = new OptionValue { Value = "false" };
+            var decResSupAndScriptOff = OptionCompiler.CompileTaskOverride(doc, "Combat.Entry", decoupledDisabledFormation);
+            Assert.Equal("formations/team_a.json", decResSupAndScriptOff.PipelineOverride["Global.AutoCombat.Formation"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+            Assert.True(decResSupAndScriptOff.PipelineOverride["Global.AutoCombat.SelectSupport"] is null, "Disabled custom support must not emit SelectSupport override.");
+            Assert.True(decResSupAndScriptOff.PipelineOverride["Global.AutoCombat"] is null, "Disabled custom combat script must not emit AutoCombat override.");
         });
 
         runner.Add("Interface.OptionCompiler_InvalidRegexProducesValidationError", () =>

@@ -147,9 +147,6 @@
                                                         <Setter TargetName="TileSurface" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
                                                         <Setter TargetName="TileSurface" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
                                                     </Trigger>
-                                                    <Trigger Property="IsKeyboardFocused" Value="True">
-                                                        <Setter TargetName="TileSurface" Property="BorderBrush" Value="{DynamicResource HaaFocusRingBrush}" />
-                                                    </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </RadioButton.Template>

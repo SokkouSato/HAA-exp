@@ -649,10 +649,14 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         vm.TaskQueue.SelectTask(combat);
         Assert.True(vm.TaskQueue.IsCombatTaskSelected);
         Assert.False(vm.TaskQueue.IsCustomFormationEnabled);
+        Assert.False(vm.TaskQueue.IsCustomSupportEnabled);
+        Assert.False(vm.TaskQueue.IsCustomCombatScriptEnabled);
 
         vm.TaskQueue.IsCustomFormationEnabled = true;
         vm.TaskQueue.SelectedFormationPresetFile = "formations/masakado_farm.json";
+        vm.TaskQueue.IsCustomSupportEnabled = true;
         vm.TaskQueue.SelectedSupportPresetFile = "supports/masakado_support.json";
+        vm.TaskQueue.IsCustomCombatScriptEnabled = true;
         vm.TaskQueue.SelectedCombatScript = "combats/masakado_combat.json";
 
         var compiledAll3 = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
@@ -666,6 +670,16 @@ testRunner.Add("Formation.VisualBuilderSaveAndCombatPresetSync", () =>
         Assert.True(compiledNoFormation.PipelineOverride["Global.AutoCombat.Formation"] is null);
         Assert.Equal("supports/masakado_support.json", compiledNoFormation.PipelineOverride["Global.AutoCombat.SelectSupport"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
         Assert.Equal("combats/masakado_combat.json", compiledNoFormation.PipelineOverride["Global.AutoCombat"]?["action"]?["param"]?["custom_action_param"]?.GetValue<string>());
+
+        // Unchecking support & combat script disables overrides (reverting to highest ATK / official auto combat) while preserving saved selection
+        vm.TaskQueue.IsCustomSupportEnabled = false;
+        vm.TaskQueue.IsCustomCombatScriptEnabled = false;
+        var compiledAllDisabled = OptionCompiler.CompileTaskOverride(interfaceDoc, "Combat.Entry", combat.Model.Options);
+        Assert.True(compiledAllDisabled.PipelineOverride["Global.AutoCombat.Formation"] is null);
+        Assert.True(compiledAllDisabled.PipelineOverride["Global.AutoCombat.SelectSupport"] is null);
+        Assert.True(compiledAllDisabled.PipelineOverride["Global.AutoCombat"] is null);
+        Assert.Equal("supports/masakado_support.json", vm.TaskQueue.SelectedSupportPresetFile);
+        Assert.Equal("combats/masakado_combat.json", vm.TaskQueue.SelectedCombatScript);
 
         // SwipesPerTab (0..10) maps cleanly to MaxPagesPerTab (1..11)
         vm.Copilot.SwipesPerTab = 0;
@@ -3956,11 +3970,23 @@ testRunner.Add("OptionField.SanitizesMiddleDots_CompactNumericGrid_AndCustomStag
         Assert.False(stageField.DisplayCases.Any(c => c.Label.Contains('\u00B7')));
         Assert.Equal("属性 - 火 N3", OptionFieldViewModel.SanitizeDisplayText("属性\u00B7火 N3"));
 
-        // challenge_goal_ap_value single-input ("目标体力") collapses duplicate sub-label and has clear placeholder
+        // challenge_goal renders inline with challenge_goal_ap_value (hidden as separate row) and concise 0-value description
+        var goalField = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal");
         var goalApField = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_ap_value");
+        Assert.True(goalField.HasInlineChild);
+        Assert.True(ReferenceEquals(goalField.InlineNumericInput, goalApField.InputItems[0]));
+        Assert.False(goalApField.IsVisibleInForm);
         Assert.Equal(1, goalApField.InputItems.Count);
         Assert.False(goalApField.InputItems[0].ShowLabel);
+        Assert.Equal(96.0, goalApField.InputItems[0].InputWidth);
         Assert.Contains("0", goalApField.InputItems[0].Placeholder);
+        Assert.Contains("不补药", goalApField.Description);
+
+        goalField.SelectedCase = "challenge_count";
+        var goalCountField = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_count_value");
+        Assert.True(goalField.HasInlineChild);
+        Assert.True(ReferenceEquals(goalField.InlineNumericInput, goalCountField.InputItems[0]));
+        Assert.False(goalCountField.IsVisibleInForm);
 
         // Multi-int schema option ("A") activates compact 2-column numeric grid automatically
         var multiIntSpec = interfaceDoc.Options["A"];
@@ -3999,28 +4025,41 @@ testRunner.Add("CombatPreset.DuplicateSubfolderNamesUseRelativePathAndClearingNe
     {
         var subA = Path.Combine(dir, "data", "auto_combat", "event_a");
         var subB = Path.Combine(dir, "data", "auto_combat", "event_b");
+        var supportsDir = Path.Combine(dir, "data", "auto_combat", "supports");
         Directory.CreateDirectory(subA);
         Directory.CreateDirectory(subB);
+        Directory.CreateDirectory(supportsDir);
         File.WriteAllText(Path.Combine(subA, "boss.json"),
             """{"team":{"LEADER":{"name":"moritaka","id":4}},"fight":{"action":{"1":[]}}}""");
         File.WriteAllText(Path.Combine(subB, "boss.json"),
             """{"team":{"LEADER":{"name":"horkeu","id":10}},"fight":{"action":{"1":[],"2":[]}}}""");
+        File.WriteAllText(Path.Combine(supportsDir, "fast_atk.json"),
+            """{"meta":{"type":"support","name":"fast_atk","description":"高攻速刷"},"team":{"SUPPORT":{"rules":[]}}}""");
+        File.WriteAllText(Path.Combine(supportsDir, "same_note.json"),
+            """{"meta":{"type":"support","name":"same_note","description":"same_note"},"team":{"SUPPORT":{"rules":[]}}}""");
 
         vm.TaskQueue.RefreshCombatPresetChoices();
+
+        var fastSupport = vm.TaskQueue.SupportPresetChoices.FirstOrDefault(c => c.Key == "supports/fast_atk.json");
+        var sameNoteSupport = vm.TaskQueue.SupportPresetChoices.FirstOrDefault(c => c.Key == "supports/same_note.json");
+        Assert.NotNull(fastSupport);
+        Assert.NotNull(sameNoteSupport);
+        Assert.Equal("fast_atk - 高攻速刷", fastSupport!.Label);
+        Assert.Equal("same_note", sameNoteSupport!.Label);
 
         var presetA = vm.TaskQueue.CombatPresetChoices.FirstOrDefault(c => c.Key == "event_a/boss.json");
         var presetB = vm.TaskQueue.CombatPresetChoices.FirstOrDefault(c => c.Key == "event_b/boss.json");
         Assert.NotNull(presetA);
         Assert.NotNull(presetB);
-        Assert.Contains("event_a", presetA!.Label);
-        Assert.Contains("event_b", presetB!.Label);
+        Assert.Equal("event_a/boss", presetA!.Label);
+        Assert.Equal("event_b/boss", presetB!.Label);
 
         var scriptA = vm.TaskQueue.CombatScriptChoices.FirstOrDefault(c => c.Key == "event_a/boss.json");
         var scriptB = vm.TaskQueue.CombatScriptChoices.FirstOrDefault(c => c.Key == "event_b/boss.json");
         Assert.NotNull(scriptA);
         Assert.NotNull(scriptB);
-        Assert.Contains("event_a", scriptA!.Label);
-        Assert.Contains("event_b", scriptB!.Label);
+        Assert.Equal("event_a/boss", scriptA!.Label);
+        Assert.Equal("event_b/boss", scriptB!.Label);
 
         var combat = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Combat.Entry");
         var reward = vm.TaskQueue.Tasks.First(t => t.Model.Entry == "Reward.Entry");
