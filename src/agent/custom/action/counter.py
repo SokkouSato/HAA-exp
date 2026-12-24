@@ -78,7 +78,7 @@ class Counter(CustomAction):
         goal_mode, goal_value = ap_goal.resolve_challenge_goal(
             context, session, getattr(argv, "custom_action_param", None)
         )
-        if goal_mode == ap_goal.GOAL_MODE_CONSUME_AP and goal_value > 0:
+        if goal_mode == ap_goal.GOAL_MODE_CONSUME_AP:
             consumed_ap = ap_goal.safe_nonneg_int(getattr(session, "consumed_ap", 0), 0)
             completed_runs = ap_goal.safe_nonneg_int(
                 getattr(session, "completed_runs", 0), 0
@@ -87,11 +87,14 @@ class Counter(CustomAction):
                 getattr(session, "stage_ap_cost", 0), 0
             )
             effective_consumed = max(consumed_ap, completed_runs * stage_ap_cost)
-            if effective_consumed >= goal_value:
-                logger.info(
-                    f"目标消耗体力已达标（累计消耗 {effective_consumed}/{goal_value} 体力，"
-                    f"完成 {completed_runs} 局），结束连战"
-                )
+            should_stop, reason = ap_goal.should_stop_consume_ap(
+                goal_value, effective_consumed, stage_ap_cost
+            )
+            if should_stop:
+                if goal_value <= 0:
+                    logger.warning(reason)
+                else:
+                    logger.info(f"{reason}（已完成 {completed_runs} 局），结束连战")
                 self._reset_after_finish(session)
                 return False
 

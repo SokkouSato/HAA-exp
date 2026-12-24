@@ -3330,6 +3330,116 @@ testRunner.Add("P1_1.PinnedLogAppend_AvoidsPerAppendThumbnailScansAndPreservesEv
     finally { Cleanup(dir); }
 });
 
+testRunner.AddAsync("Regression.MaxLogThumbnails200_80LogsAndTaskCompletion_RetainsAll80ThumbnailsWithoutEviction", async () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"haa-thumb200-reg-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var dialogs = new FakeDialogService();
+        var env = new FakeEmulatorEnv();
+        var session = new FakeSession();
+        var configStore = new ConfigStore(tempDir, interfaceDoc, TimeSpan.FromMilliseconds(20));
+        var discovery = new EmulatorDiscovery(env);
+        var runtimeFactory = new FakeRuntimeFactory(session);
+        var runner = new TaskRunner(tempDir, runtimeFactory, discovery, postActionSystem: new NoopPostActionSystem());
+        var updateSvc = new UpdateService(tempDir, "2.0.0");
+        var dispatcher = new ManualQueueDispatcher();
+
+        using var vm = new MainViewModel(
+            tempDir, configStore, interfaceDoc, discovery, runtimeFactory, runner, updateSvc, dispatcher, dialogs);
+
+        vm.Settings.MaxLogThumbnails = 200;
+        vm.TaskQueue.ShowDetailedLogs = false;
+        vm.TaskQueue.CompactLogs = true;
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+
+        // Part 1: 80 visible thumbnail logs + 220 hidden Info runner logs + task completion -> 100% of 80 retained
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(DateTime.Now, LogLevel.Info, "HAA", "开始任务：体力作战", IsSectionDivider: true));
+        for (int i = 0; i < 80; i++)
+        {
+            var stepFrame = CreateModule12PatternFrame(320, 180, (byte)(i * 3), (byte)(255 - i * 2), 120);
+            vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+                DateTime.Now,
+                LogLevel.Success,
+                "Agent",
+                $"同步截图步骤 #{i + 1}",
+                Thumbnail: stepFrame));
+
+            // Hidden Info runner logs emitted during combat must not steal MaxLogThumbnails slots when ShowDetailedLogs=false
+            for (int j = 0; j < 3; j++)
+            {
+                vm.TaskQueue.OnRunnerLogEmitted(new HaaLogEntry(
+                    DateTime.Now,
+                    LogLevel.Info,
+                    "Agent",
+                    $"详细过程 #{i}-{j}",
+                    Thumbnail: stepFrame));
+            }
+        }
+        vm.TaskQueue.AppendLogOnUiThread(new HaaLogEntry(
+            DateTime.Now,
+            LogLevel.Success,
+            "HAA",
+            "完成任务：体力作战",
+            DurationText: "用时 0h 1m 20s",
+            Thumbnail: CreateModule12PatternFrame(320, 180, 200, 100, 50)));
+        dispatcher.FlushAll();
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        dispatcher.FlushAll();
+
+        var stepRows = vm.TaskQueue.VisibleLogs.Where(l => l.Message.StartsWith("同步截图步骤 #", StringComparison.Ordinal)).ToList();
+        Assert.Equal(80, stepRows.Count);
+        for (int i = 0; i < 80; i++)
+        {
+            Assert.True(stepRows[i].HasThumbnail, $"Row #{i + 1} lost thumbnail prematurely");
+            Assert.False(stepRows[i].HasEvictedThumbnail, $"Row #{i + 1} was falsely marked evicted");
+            Assert.NotNull(stepRows[i].Thumbnail);
+            AssertValidJpegSoiEoi(stepRows[i].GetCompressedPreviewJpeg()!, $"thumb200-sync-{i + 1}");
+        }
+
+        // Part 2: 80 async runner logs emitted in realistic batches (10 x 8) with background encoding -> 100% retained
+        vm.TaskQueue.ClearLogsCommand.Execute(null);
+        vm.TaskQueue.OnRunnerLogEmitted(new HaaLogEntry(DateTime.Now, LogLevel.Info, "HAA", "开始任务：经验本", IsSectionDivider: true));
+        for (int batch = 0; batch < 10; batch++)
+        {
+            for (int k = 0; k < 8; k++)
+            {
+                var idx = batch * 8 + k;
+                var frame = CreateModule12PatternFrame(320, 180, (byte)(idx * 3), 90, (byte)(240 - idx));
+                vm.TaskQueue.OnRunnerLogEmitted(new HaaLogEntry(
+                    DateTime.Now,
+                    LogLevel.Success,
+                    "Agent",
+                    $"异步截图步骤 #{idx + 1}",
+                    Thumbnail: frame));
+            }
+            dispatcher.FlushAll();
+        }
+        vm.TaskQueue.OnRunnerLogEmitted(new HaaLogEntry(
+            DateTime.Now,
+            LogLevel.Success,
+            "HAA",
+            "完成任务：经验本",
+            DurationText: "用时 0h 2m 0s",
+            Thumbnail: CreateModule12PatternFrame(320, 180, 10, 200, 30)));
+        dispatcher.FlushAll();
+        await vm.TaskQueue.WaitForPendingPreviewEncodesAsync();
+        dispatcher.FlushAll();
+
+        var asyncRows = vm.TaskQueue.VisibleLogs.Where(l => l.Message.StartsWith("异步截图步骤 #", StringComparison.Ordinal)).ToList();
+        Assert.Equal(80, asyncRows.Count);
+        for (int i = 0; i < 80; i++)
+        {
+            Assert.True(asyncRows[i].HasThumbnail, $"Async row #{i + 1} lost thumbnail prematurely");
+            Assert.False(asyncRows[i].HasEvictedThumbnail, $"Async row #{i + 1} was falsely marked evicted");
+            Assert.NotNull(asyncRows[i].Thumbnail);
+            AssertValidJpegSoiEoi(asyncRows[i].GetCompressedPreviewJpeg()!, $"thumb200-async-{i + 1}");
+        }
+    }
+    finally { Cleanup(tempDir); }
+});
+
 testRunner.AddAsync("P1_4.MainViewModel_SaveFailedShowsUnsavedWarning_AndRetrySaveConfigCommandRecovers", async () =>
 {
     var tempDir = Path.Combine(Path.GetTempPath(), $"haa-p14-configsnap-{Guid.NewGuid():N}");
@@ -4041,7 +4151,9 @@ testRunner.Add("OptionField.SanitizesMiddleDots_CompactNumericGrid_AndCustomStag
         Assert.False(goalApField.InputItems[0].ShowLabel);
         Assert.Equal(96.0, goalApField.InputItems[0].InputWidth);
         Assert.Contains("0", goalApField.InputItems[0].Placeholder);
-        Assert.Contains("不补药", goalApField.Description);
+        Assert.Contains("跳过", goalApField.InputItems[0].Placeholder);
+        Assert.Contains("严格不超过", goalApField.Description);
+        Assert.Contains("跳过", goalApField.Description);
 
         goalField.SelectedCase = "challenge_count";
         var goalCountField = vm.TaskQueue.ActiveOptionFields.First(f => f.OptionName == "challenge_goal_count_value");

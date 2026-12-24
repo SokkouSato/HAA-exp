@@ -175,13 +175,13 @@ class QuestSelect(CustomAction):
         ):
             return 0
 
-        row_y = max(0, box_y - 5)
-        row_h = min(720 - row_y, max(50, box_h + 55))
+        row_y = max(0, box_y - 10)
+        row_h = min(720 - row_y, max(85, box_h + 65))
         if lang == "cn" and tiny_ocr_ctypes is not None:
             try:
                 engine = tiny_ocr_ctypes.try_get_engine(max_w=560)
                 if engine is not None:
-                    crop = frame[row_y : row_y + row_h, 720:1040]
+                    crop = frame[row_y : row_y + row_h, 720:1060]
                     text, conf = engine.recognize_bgr(crop, width=256, digit_only=False)
                     if conf is not None and float(conf) >= 0.70:
                         cost = ap_goal.parse_stage_ap_cost(text)
@@ -379,6 +379,24 @@ class QuestSelect(CustomAction):
         finally:
             timeout_mgr.stop_monitoring(argv.node_name)
 
+    @classmethod
+    def _consume_ap_budget_allows_enter(cls, context: Context) -> bool:
+        """在选关进入前预检 consume_ap 预算：target<=0 或 next_cost>remaining 时警告并跳过。"""
+        resolver = getattr(info_share, "session_for", None)
+        session = resolver(context) if callable(resolver) else info_share
+        goal_mode, target_ap = ap_goal.resolve_challenge_goal(context, session)
+        if goal_mode != ap_goal.GOAL_MODE_CONSUME_AP:
+            return True
+        consumed = ap_goal.safe_nonneg_int(getattr(session, "consumed_ap", 0), 0)
+        stage_cost = ap_goal.safe_nonneg_int(getattr(session, "stage_ap_cost", 0), 0)
+        should_stop, reason = ap_goal.should_stop_consume_ap(
+            target_ap, consumed, stage_cost
+        )
+        if should_stop:
+            logger.warning(reason)
+            return False
+        return True
+
     def _select_matched_quest(
         self,
         context: Context,
@@ -394,11 +412,15 @@ class QuestSelect(CustomAction):
             selected_box=getattr(res, "box", None),
             ocr_res=ocr_res,
         )
+        if not self._consume_ap_budget_allows_enter(context):
+            return False
         self._click_box(context, res.box)
         logger.success(f"选定关卡：{matched_text}")
         return True
 
     def _run_impl(self, context: Context, argv: CustomAction.RunArg) -> bool:
+        if not self._consume_ap_budget_allows_enter(context):
+            return False
         param = json.loads(argv.custom_action_param)
         logger.debug(f"原始参数: {param}")
         tile_mode = False
@@ -615,18 +637,13 @@ class QuestSelect(CustomAction):
             get_quest = self._recognize_quests(context, folder_name)
 
             if get_quest and get_quest.best_result:
-                self._record_quest_context(
+                return self._select_matched_quest(
                     context,
                     folder_name,
+                    get_quest.best_result,
                     getattr(get_quest.best_result, "text", ""),
-                    selected_box=getattr(get_quest.best_result, "box", None),
-                    ocr_res=get_quest,
+                    get_quest,
                 )
-                self._click_box(context, get_quest.best_result.box)
-                logger.success(
-                    f"选定关卡：{getattr(get_quest.best_result, 'text', '')}"
-                )
-                return True
             else:
                 logger.info("未识别到任何任务，向下滑动...")
                 self._swipe_list(

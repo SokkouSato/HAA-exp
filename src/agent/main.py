@@ -323,6 +323,9 @@ def main():
         logger.error(f"检查本周首次运行失败: {e}")
     # ============================================================
 
+    # AgentServer 进程仅服务单一 MaaTasker；其 AgentContext.tasker._handle 为临时代理指针，
+    # 启用单 Tasker 会话模式可避免跨节点（QuestSelect/PreDrink/AutoCombat/Drink1）状态割裂。
+    info_share.single_tasker_mode = True
     register_tasker_lifecycle_sink(AgentServer, shared=info_share)
     try:
         AgentServer.start_up(Agent_Identifier)

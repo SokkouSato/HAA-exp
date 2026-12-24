@@ -158,7 +158,7 @@ public sealed class OptionInputItemViewModel : ValidatableObservableObject
             "难度关键词" or "地城难度" => "输入难度关键词（勿填纯数字）",
             "输入队伍ID" or "team" => "1-15（留空不切）",
             "挑战次数" => "如 999",
-            "challenge_goal_value" when displayLabel.Contains("体力", StringComparison.Ordinal) => "0 不补药",
+            "challenge_goal_value" when displayLabel.Contains("体力", StringComparison.Ordinal) => "填 0 将警告并跳过",
             "challenge_goal_value" => "如 5",
             "目标补充体力" => "0 表示不使用（如 200）",
             "DP" => "0 不使用",

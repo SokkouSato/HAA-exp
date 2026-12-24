@@ -13,7 +13,9 @@ MAX_PLAUSIBLE_STAGE_AP_COST = 200
 
 _RESTORE_PLUS_RE = re.compile(r"\+\s*(\d+)")
 _STAGE_AP_COST_PATTERNS = (
-    re.compile(r"(?:消耗体力|消耗體力|消費スタミナ|スタミナ消費)\s*[:：]?\s*(\d+)"),
+    re.compile(
+        r"(?:消耗体力|体力消耗|消耗體力|體力消耗|消費スタミナ|スタミナ消費)\s*[:：]?\s*(\d+)"
+    ),
     re.compile(r"(?:stamina|ap)\s*(?:cost)?\s*[:：]\s*(\d+)\b", re.IGNORECASE),
     re.compile(r"(?:cost)\s*[:：]?\s*(\d+)\s*(?:ap|stamina)\b", re.IGNORECASE),
 )
@@ -51,6 +53,32 @@ def parse_stage_ap_cost(text: str) -> int | None:
             if 1 <= val <= MAX_PLAUSIBLE_STAGE_AP_COST:
                 return val
     return None
+
+
+def remaining_ap_budget(target_ap: int, consumed_ap: int) -> int:
+    """返回目标消耗体力模式下的剩余允许消耗额度（绝不超限）。"""
+    return max(0, safe_nonneg_int(target_ap, 0) - safe_nonneg_int(consumed_ap, 0))
+
+
+def should_stop_consume_ap(
+    target_ap: int, consumed_ap: int, stage_ap_cost: int = 0
+) -> tuple[bool, str]:
+    """严格判断 consume_ap 目标是否应当停止/跳过（填 0 不兜底，且绝不超过输入上限）。"""
+    target = safe_nonneg_int(target_ap, 0)
+    consumed = safe_nonneg_int(consumed_ap, 0)
+    cost = safe_nonneg_int(stage_ap_cost, 0)
+    if target <= 0:
+        return True, "目标消耗体力为 0（不做兜底），直接跳过并结束当前作战任务"
+    if consumed >= target:
+        return True, (
+            f"目标消耗体力已达标（累计消耗 {consumed}/{target} 体力），停止作战"
+        )
+    if cost > 0 and (consumed + cost) > target:
+        return True, (
+            f"剩余允许消耗额度不足一局（已消耗 {consumed}/{target} 体力，"
+            f"单局消耗 {cost} 体力，继续将超限 {consumed + cost}>{target}），立即停止"
+        )
+    return False, ""
 
 
 def parse_action_param_dict(raw_param) -> dict:

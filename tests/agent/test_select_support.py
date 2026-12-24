@@ -683,7 +683,7 @@ class SelectSupportTests(unittest.TestCase):
         sr = self.module.support_rules
         self.shared.select_support_fast = False
 
-        for label, search_level, max_pages, expected_tabs, expected_pages in [
+        for label, search_level, max_pages, _expected_tabs, expected_pages in [
             ("1tab_4pages_mode2", "free", 4, 1, 4),
             ("12tabs_11pages_mode2", 12, 11, 12, 132),
         ]:
@@ -764,8 +764,7 @@ class SelectSupportTests(unittest.TestCase):
                 self.assertEqual(state["view_ocr"], 1)
                 self.assertEqual(state["toggle_clicks"], 0)
                 self.assertAlmostEqual(state["sleep_total"], 0.0, places=5)
-                if expected_tabs > 1:
-                    self.assertEqual(scroll_view_modes, [2] * (expected_tabs - 1))
+                self.assertEqual(scroll_view_modes, [])
 
     def test_v2_dual_view_alternates_scans_reuses_frames_and_merges_info1_to_info2(
         self,
@@ -1427,6 +1426,220 @@ class SelectSupportTests(unittest.TestCase):
 
                 self.assertEqual(len(clicked_tabs), 12)
                 self.assertEqual(clicked_tabs[0], "default")
+
+    def test_v2_serpentine_scan_alternates_down_up_across_tabs_without_scroll_to_top(
+        self,
+    ):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+
+        # 3 tabs (default -> fire -> water) in dual view, 3 pages per tab:
+        # Tab 0 (default): down, down (scroll_depth 0 -> 2)
+        # Tab 1 (fire):    up,   up   (scroll_depth 2 -> 0) — NO scroll_to_top!
+        # Tab 2 (water):   down, down (scroll_depth 0 -> 2) — NO scroll_to_top!
+        # Winner is on Tab 1 (fire) at _scan_page=1 (middle page)
+        self.action.CHAR_DATA = {
+            "c1": {"01": {"element": "fire"}},
+        }
+        ctx, state = self._make_view_harness(initial_mode=2)
+        rule = sr.normalize_support_rule(
+            {
+                "rule": {
+                    "search_level": "custom",
+                    "search_elements": ["default", "fire", "water"],
+                    "max_pages_per_tab": 3,
+                    "filters": [{"field": "ATK", "op": "gte", "value": 8000}],
+                    "sort": {"mode": "atk"},
+                    "fallback": "fail",
+                }
+            }
+        )
+
+        # Simulate per-tab 3-page lists (page 0=top, 1=mid, 2=bot) tracked by swipe direction
+        tab_state = {"tab": "default", "pos": 0}
+        swipe_dirs_by_tab: list[tuple[str, bool]] = []
+        visited_pages: list[tuple[str, int]] = []
+        scroll_top_calls: list[int] = []
+
+        def fake_click_tab(_ctx, _tpl, element=None):
+            tab_state["tab"] = element or "default"
+            return True
+
+        def fake_swipe(_ctx, down=True):
+            swipe_dirs_by_tab.append((tab_state["tab"], bool(down)))
+            tab_state["pos"] = max(0, min(2, tab_state["pos"] + (1 if down else -1)))
+
+        def fake_info2(_ctx, _img, _hint, tab, _poff, _gidx):
+            pos = tab_state["pos"]
+            visited_pages.append((tab, pos))
+            atk = 9999 if (tab == "fire" and pos == 1) else 8500
+            pid = f"{tab}_pos{pos}"
+            return [
+                {
+                    "Level": 80,
+                    "Skill": 100,
+                    "S.A.Lv": 80,
+                    "HP": 9000,
+                    "ATK": atk,
+                    "AR_Lv": 0,
+                    "box": [730, 210, 220, 90],
+                    "_band": [190, 320],
+                    "_identity": {"player": pid, "HP": 9000, "ATK": atk, "Level": 80},
+                }
+            ], [pid]
+
+        with (
+            patch.object(self.action, "_click_support_tab", side_effect=fake_click_tab),
+            patch.object(self.action, "_swipe_support_list", side_effect=fake_swipe),
+            patch.object(
+                self.action,
+                "_scroll_support_to_top",
+                side_effect=lambda _c, swipes_hint=3, view_mode=2: (
+                    scroll_top_calls.append(swipes_hint)
+                ),
+            ),
+            patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
+            patch.object(
+                self.action, "_relocate_selected_box", return_value=[730, 210, 220, 90]
+            ),
+            patch.object(self.action, "_identify_winner_card_if_needed"),
+            patch.object(self.module.time, "sleep"),
+        ):
+            ok = self.action._run_v2_rule(ctx, rule, {})
+
+        self.assertTrue(ok)
+        # During scanning: default goes down, fire goes up, water goes down;
+        # after scanning ends at Tab 2 pos=2, winner relocation swipes down 1 page from top.
+        self.assertEqual(
+            swipe_dirs_by_tab,
+            [
+                ("default", True),
+                ("default", True),
+                ("fire", False),
+                ("fire", False),
+                ("water", True),
+                ("water", True),
+                ("fire", True),
+            ],
+        )
+        self.assertEqual(
+            visited_pages,
+            [
+                ("default", 0),
+                ("default", 1),
+                ("default", 2),
+                ("fire", 2),
+                ("fire", 1),
+                ("fire", 0),
+                ("water", 0),
+                ("water", 1),
+                ("water", 2),
+            ],
+        )
+        # Only 1 scroll_to_top at the very end for winner relocation, ZERO during tab switches
+        self.assertEqual(scroll_top_calls, [2])
+        self.assertEqual(self.action._best_identity["player"], "fire_pos1")
+
+    def test_v2_serpentine_scan_handles_early_top_bottom_and_dual_view_winner_on_last_tab(
+        self,
+    ):
+        sr = self.module.support_rules
+        self.shared.select_support_fast = False
+
+        ctx, state = self._make_view_harness(initial_mode=2)
+        rule = sr.normalize_support_rule(
+            {
+                "rule": {
+                    "search_level": "custom",
+                    "search_elements": ["default", "fire"],
+                    "max_pages_per_tab": 3,
+                    "filters": [
+                        {"field": "ATK", "op": "gte", "value": 8000},
+                        {"field": "AR_Lv", "op": "gte", "value": 50},
+                    ],
+                    "sort": {"mode": "atk"},
+                    "fallback": "fail",
+                }
+            }
+        )
+        tab_state = {"tab": "default", "pos": 0}
+        swipe_dirs: list[tuple[str, bool]] = []
+        scroll_top_calls: list[int] = []
+
+        def fake_click_tab(_ctx, _tpl, element=None):
+            tab_state["tab"] = element or "default"
+            return True
+
+        def fake_swipe(_ctx, down=True):
+            swipe_dirs.append((tab_state["tab"], bool(down)))
+            tab_state["pos"] = max(0, min(2, tab_state["pos"] + (1 if down else -1)))
+
+        def fake_info2(_ctx, _img, _hint, tab, _poff, _gidx):
+            pos = tab_state["pos"]
+            atk = 9800 if (tab == "fire" and pos == 2) else 8400
+            pid = f"{tab}_{pos}"
+            return [
+                {
+                    "Level": 80,
+                    "Skill": 100,
+                    "S.A.Lv": 80,
+                    "HP": 9000,
+                    "ATK": atk,
+                    "AR_Lv": 0,
+                    "box": [730, 210, 220, 90],
+                    "_band": [190, 320],
+                    "_identity": {"player": pid, "HP": 9000, "ATK": atk, "Level": 80},
+                }
+            ], [pid]
+
+        def fake_info1(_ctx, _img, tab, _poff, _gidx, **_kw):
+            pos = tab_state["pos"]
+            return [
+                {
+                    "Level": 0,
+                    "AR_Lv": 80,
+                    "is_friend": True,
+                    "_band": [192, 322],
+                    "_identity": {"player": f"{tab}_{pos}"},
+                }
+            ], [f"I1_{tab}_{pos}"]
+
+        # Last tab ("fire") scans up (pos 2 -> 1 -> 0) ending with scroll_depth=0,
+        # while winner is on "fire" at _scan_page=2 -> MUST relocate even though winner_tab == active_tab!
+        with (
+            patch.object(self.action, "_click_support_tab", side_effect=fake_click_tab),
+            patch.object(self.action, "_swipe_support_list", side_effect=fake_swipe),
+            patch.object(
+                self.action,
+                "_scroll_support_to_top",
+                side_effect=lambda _c, swipes_hint=3, view_mode=2: (
+                    scroll_top_calls.append(swipes_hint)
+                ),
+            ),
+            patch.object(self.action, "_scan_live_page_cards", side_effect=fake_info2),
+            patch.object(self.action, "_scan_info1_fields", side_effect=fake_info1),
+            patch.object(
+                self.action, "_relocate_selected_box", return_value=[730, 210, 220, 90]
+            ),
+            patch.object(self.action, "_identify_winner_card_if_needed"),
+            patch.object(self.module.time, "sleep"),
+        ):
+            ok = self.action._run_v2_rule(ctx, rule, {})
+
+        self.assertTrue(ok)
+        self.assertEqual(scroll_top_calls, [])
+        self.assertEqual(
+            swipe_dirs,
+            [
+                ("default", True),
+                ("default", True),
+                ("fire", False),
+                ("fire", False),
+                ("fire", True),
+                ("fire", True),
+            ],
+        )
+        self.assertEqual(self.action._best_identity["player"], "fire_2")
 
 
 if __name__ == "__main__":

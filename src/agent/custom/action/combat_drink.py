@@ -75,9 +75,9 @@ ITEM_DISPLAY_NAMES = {
 DIALOG_OCR_ROI = [260, 130, 820, 490]
 QUEST_AP_COST_ROI = [600, 260, 560, 420]
 QUEST_AP_TINY_ROW_ROIS = (
-    [760, 320, 220, 40],
-    [760, 455, 220, 40],
-    [760, 590, 220, 40],
+    [760, 335, 260, 50],
+    [760, 466, 260, 50],
+    [760, 598, 260, 50],
 )
 ROW_MERGE_Y_TOLERANCE = 30
 RESTORED_AP_KEY = "RestoredAP"
@@ -819,27 +819,36 @@ class CombatDrink(CustomAction):
     ) -> bool:
         restored = self._get_restored_ap(context)
         consumed = self._get_consumed_ap(context)
-        progress_ap = max(restored, consumed)
-        remaining_need = max(0, target_ap - progress_ap)
 
         if target_ap <= 0:
-            if is_pre_drink:
-                logger.info(
-                    "目标消耗体力为 0（仅消耗当前已有体力，不使用体力药），当前体力不足，停止本次作战"
-                )
-            else:
-                logger.info(
-                    "当前体力已耗尽且目标值为 0（仅消耗当前已有体力，不使用体力药），结束连刷并返回主页"
-                )
-            self._close_popup(context, markers, is_pre_drink)
-            return False
-
-        if remaining_need <= 0:
-            logger.info(
-                f"目标体力已达标（累计进度 {progress_ap}/{target_ap} 体力，已补充 {restored} / 已消耗 {consumed}），停止喝药并结束连刷"
+            logger.warning(
+                "目标消耗体力为 0（不做兜底），不补充体力并跳过结束当前作战任务"
             )
             self._close_popup(context, markers, is_pre_drink)
             return False
+
+        if stage_ap_cost > 0:
+            remaining_ap = ap_goal.remaining_ap_budget(target_ap, consumed)
+            should_stop, stop_reason = ap_goal.should_stop_consume_ap(
+                target_ap, consumed, stage_ap_cost
+            )
+            if should_stop:
+                if consumed == 0:
+                    logger.warning(stop_reason)
+                else:
+                    logger.info(stop_reason)
+                self._close_popup(context, markers, is_pre_drink)
+                return False
+            remaining_need = remaining_ap
+        else:
+            progress_ap = max(restored, consumed)
+            remaining_need = max(0, target_ap - progress_ap)
+            if remaining_need <= 0:
+                logger.info(
+                    f"目标体力已达标（累计进度 {progress_ap}/{target_ap} 体力，已补充 {restored} / 已消耗 {consumed}），停止喝药并结束连刷"
+                )
+                self._close_popup(context, markers, is_pre_drink)
+                return False
 
         if context.tasker.stopping:
             return False
@@ -854,13 +863,22 @@ class CombatDrink(CustomAction):
             + full["remaining"] * full["restore_ap"]
         )
         cost_hint = f"，单关消耗 {stage_ap_cost} 体力" if stage_ap_cost > 0 else ""
-        logger.info(
-            f"当前体力药库存：微体力 {mini['remaining']} 个 (+{mini['restore_ap']}) / "
-            f"半体力 {half['remaining']} 个 (+{half['restore_ap']}) / "
-            f"全体力 {full['remaining']} 个 (+{full['restore_ap']})，"
-            f"总计可补充 {total_available_ap} 体力，本次目标剩余需补充 {remaining_need} 体力"
-            f"（已补充 {restored}/{target_ap}{cost_hint}）"
-        )
+        if stage_ap_cost > 0:
+            logger.info(
+                f"当前体力药库存：微体力 {mini['remaining']} 个 (+{mini['restore_ap']}) / "
+                f"半体力 {half['remaining']} 个 (+{half['restore_ap']}) / "
+                f"全体力 {full['remaining']} 个 (+{full['restore_ap']})，"
+                f"总计可补充 {total_available_ap} 体力，剩余允许消耗 {remaining_need} 体力"
+                f"（已消耗 {consumed}/{target_ap}，已补充 {restored}{cost_hint}）"
+            )
+        else:
+            logger.info(
+                f"当前体力药库存：微体力 {mini['remaining']} 个 (+{mini['restore_ap']}) / "
+                f"半体力 {half['remaining']} 个 (+{half['restore_ap']}) / "
+                f"全体力 {full['remaining']} 个 (+{full['restore_ap']})，"
+                f"总计可补充 {total_available_ap} 体力，本次目标剩余需补充 {remaining_need} 体力"
+                f"（已补充 {restored}/{target_ap}{cost_hint}）"
+            )
 
         if total_available_ap <= 0:
             if is_pre_drink:
@@ -891,12 +909,20 @@ class CombatDrink(CustomAction):
                 restore_ap=restore_ap,
             ):
                 new_restored = self._get_restored_ap(context)
-                new_progress = max(new_restored, self._get_consumed_ap(context))
-                new_remaining = max(0, target_ap - new_progress)
-                logger.info(
-                    f"已使用 1 瓶{ITEM_DISPLAY_NAMES[item]}补充液，恢复 +{restore_ap} 体力，"
-                    f"累计进度 {new_progress}/{target_ap} 体力（剩余目标 {new_remaining} 体力）"
-                )
+                if stage_ap_cost > 0:
+                    cur_consumed = self._get_consumed_ap(context)
+                    cur_remaining = ap_goal.remaining_ap_budget(target_ap, cur_consumed)
+                    logger.info(
+                        f"已使用 1 瓶{ITEM_DISPLAY_NAMES[item]}补充液，恢复 +{restore_ap} 体力，"
+                        f"已消耗 {cur_consumed}/{target_ap} 体力（剩余允许消耗 {cur_remaining} 体力，本轮累计补充 {new_restored} 体力）"
+                    )
+                else:
+                    new_progress = max(new_restored, self._get_consumed_ap(context))
+                    new_remaining = max(0, target_ap - new_progress)
+                    logger.info(
+                        f"已使用 1 瓶{ITEM_DISPLAY_NAMES[item]}补充液，恢复 +{restore_ap} 体力，"
+                        f"累计进度 {new_progress}/{target_ap} 体力（剩余目标 {new_remaining} 体力）"
+                    )
                 return True
             # 已发送消耗请求但结果未确认时，立即结束本次补给避免重复消耗。
             if session.drink_times.get(item, 0) > used_before:

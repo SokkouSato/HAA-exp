@@ -417,6 +417,7 @@ class FormationFixesTests(unittest.TestCase):
             patch.object(
                 self.module.data_io, "find_target_files", return_value=payload
             ),
+            patch.object(self.action, "_validate_team_resources", return_value=[]),
         ):
             ok = self.action.run(
                 ctx,
@@ -715,6 +716,7 @@ class FormationFixesTests(unittest.TestCase):
             patch.object(
                 self.module.data_io, "find_target_files", return_value=payload
             ),
+            patch.object(self.action, "_validate_team_resources", return_value=[]),
         ):
             ok = self.action.run(
                 ctx,
@@ -742,6 +744,176 @@ class FormationFixesTests(unittest.TestCase):
             )
         self.assertFalse(has_extra)
         fake_ai.identify_avatar_fast.assert_not_called()
+
+    def test_empty_slot_static_labels_do_not_trigger_false_extra_member_disband(self):
+        """Reproduces real-device 2026-12-24 log: empty slots #3/#5/#6 render static Level/S.A.Lv/Skill Lv/HP/ATK labels."""
+        ctx = self._make_nonblank_formation_ctx(filled_cols=(0, 1))
+        self.action.CHAR_DATA = {
+            "moritaka": {
+                "05": {
+                    "element": "hero",
+                    "rarity": 5,
+                    "weapon": "shot",
+                    "path": "character/moritaka/05",
+                }
+            },
+            "marchosias": {
+                "03": {
+                    "element": "fire",
+                    "rarity": 4,
+                    "weapon": "slash",
+                    "path": "character/marchosias/03",
+                }
+            },
+        }
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 5},
+                "2": {"name": "marchosias", "id": 3},
+                "SUPPORT": {"position": 4},
+            }
+        }
+        titles = [
+            NS(text="LEADER", box=[64, 105, 110, 32], score=0.99),
+            NS(text="2nd.", box=[251, 104, 70, 35], score=0.99),
+            NS(text="3rd.", box=[424, 107, 62, 30], score=0.99),
+            NS(text="SUPPORT", box=[568, 108, 112, 27], score=0.99),
+            NS(text="5th.", box=[797, 107, 62, 30], score=0.99),
+            NS(text="6th.", box=[967, 107, 63, 30], score=0.99),
+        ]
+        # Exact bottom OCR pattern from real maafw.log:13242
+        real_bottom_items = [
+            ("Level", [26, 439, 53, 24]),
+            ("40/40", [110, 438, 62, 26]),
+            ("S.A.Lv", [24, 460, 62, 29]),
+            ("Skill Lv", [26, 487, 67, 23]),
+            ("HP", [24, 510, 38, 25]),
+            ("6255", [117, 507, 53, 28]),
+            ("ATK", [25, 533, 44, 25]),
+            ("1597", [119, 531, 53, 27]),
+            ("SELECT", [44, 605, 107, 34]),
+            ("AR CARD", [35, 637, 125, 33]),
+            ("Level", [194, 440, 54, 23]),
+            ("40/40", [278, 438, 61, 26]),
+            ("HP", [193, 510, 37, 25]),
+            ("4446", [285, 507, 54, 28]),
+            ("SELECT", [211, 606, 108, 33]),
+            ("AR CARD", [203, 637, 124, 33]),
+            # Empty slots #3, #5, #6 ONLY have static labels, no numbers or AR/SELECT
+            ("Level", [361, 439, 54, 24]),
+            ("S.A.Lv", [359, 460, 64, 29]),
+            ("Skill Lv", [360, 483, 70, 29]),
+            ("HP", [360, 510, 38, 25]),
+            ("ATK", [359, 531, 46, 28]),
+            ("Level", [734, 439, 54, 24]),
+            ("S.A.Lv", [732, 460, 63, 29]),
+            ("Skill Lv", [732, 483, 70, 29]),
+            ("HP", [733, 510, 37, 25]),
+            ("ATK", [732, 531, 47, 28]),
+            ("Level", [904, 439, 53, 24]),
+            ("S.A.Lv", [902, 461, 63, 26]),
+            ("Skill Lv", [902, 483, 71, 29]),
+            ("HP", [904, 509, 36, 26]),
+            ("ATK", [902, 531, 47, 28]),
+        ]
+        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
+            str(target).upper() in str(text).upper()
+        )
+        self.module.logger.success.reset_mock()
+
+        def recognize(entry, image, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            roi = param.get("roi")
+            if roi == self.action.TEAM_COST_ROI:
+                return _ocr(("48/60", [1162, 517, 100, 33]))
+            if roi == self.action.TITLE_ROI:
+                return NS(
+                    filtered_results=titles,
+                    all_results=titles,
+                    best_result=titles[0],
+                )
+            if roi == [20, 420, 1035, 265]:
+                return _ocr(*real_bottom_items)
+            return _ocr()
+
+        ctx.run_recognition.side_effect = recognize
+        call_idx = {"n": 0}
+
+        def identify_by_order(crop):
+            # In empty_slots check: empty cols have std == 0 (black), so only own_slots are checked
+            # in order: slot #1 (3 crops max -> hits on 1st), slot #2 (hits on 1st)
+            if float(crop.mean()) <= 10.0:
+                return {"matched": False}
+            call_idx["n"] += 1
+            if call_idx["n"] == 1:
+                return {
+                    "matched": True,
+                    "character_name": "moritaka",
+                    "character_id": 5,
+                    "element": "hero",
+                    "element_unknown": False,
+                }
+            return {
+                "matched": True,
+                "character_name": "marchosias",
+                "character_id": 3,
+                "element": "fire",
+                "element_unknown": False,
+            }
+
+        fake_ai = NS(
+            load_v2_index=Mock(return_value={"ready": True}),
+            identify_avatar_fast=Mock(side_effect=identify_by_order),
+        )
+
+        with (
+            patch.object(self.module, "avatar_identifier", fake_ai),
+            patch.object(
+                self.module.data_io, "find_target_files", return_value=payload
+            ),
+            patch.object(self.action, "_validate_team_resources", return_value=[]),
+        ):
+            ok = self.action.run(
+                ctx,
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="formations/孝.json",
+                ),
+            )
+
+        self.assertTrue(ok)
+        ctx.run_task.assert_not_called()
+        ctx.run_action.assert_not_called()
+        success_msgs = [
+            str(c.args[0]) for c in self.module.logger.success.call_args_list if c.args
+        ]
+        self.assertTrue(any("跳过解散与重编" in m for m in success_msgs), success_msgs)
+
+    def test_keep_current_team_without_custom_formation_never_disbands(self):
+        """When TeamSelect has no team id and Formation is disabled/empty, keep current team without disband."""
+        ts_mod = load_agent_module(
+            "agent/custom/action/team_select.py", info_share=self.shared
+        )
+        ts = ts_mod.TeamSelect()
+        ctx = self._make_ctx()
+        self.assertTrue(
+            ts.run(
+                ctx,
+                NS(node_name="Global.AutoCombat.TeamSelect", custom_action_param=""),
+            )
+        )
+        self.assertTrue(
+            self.action.run(
+                ctx, NS(node_name="Global.AutoCombat.Formation", custom_action_param="")
+            )
+        )
+        ctx.run_task.assert_not_called()
+        ctx.run_action.assert_not_called()
 
 
 class TeamSelectFixesTests(unittest.TestCase):

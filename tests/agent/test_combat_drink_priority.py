@@ -476,25 +476,27 @@ class CombatDrinkTargetApTests(unittest.TestCase):
             custom_action_param=json.dumps(
                 {
                     "challenge_goal_mode": "consume_ap",
-                    "challenge_goal_value": 50,
-                    "target_ap": 50,
+                    "challenge_goal_value": 90,
+                    "target_ap": 90,
                     "stage_ap_cost": 45,
                 }
             ),
         )
 
-        # 1st Drink1 with ephemeral Tasker wrapper #1 -> drinks Half (+36 -> 36/50)
+        # 1st Drink1 with ephemeral Tasker wrapper #1 -> remaining=90 >= 45 -> drinks Half (+36)
         ctx1 = make_ephemeral_ctx(0x21D12345678)
         self.assertTrue(action.run(ctx1, argv))
         del ctx1
 
-        # 2nd Drink1 with brand-new ephemeral wrapper #2 (same int handle) -> MUST see 36/50, NOT 0/50!
+        # 2nd Drink1 with brand-new ephemeral wrapper #2 (same int handle) -> MUST see RestoredAP=36 and drink again
         ctx2 = make_ephemeral_ctx(0x21D12345678)
         self.assertTrue(action.run(ctx2, argv))
         self.assertEqual(real_shared.session_for(ctx2).drink_times["RestoredAP"], 72)
+        # Simulate 2 runs completed -> consumed_ap = 90
+        real_shared.session_for(ctx2).consumed_ap = 90
         del ctx2
 
-        # 3rd Drink1 with ephemeral wrapper #3 -> 72 >= 50 -> stops drinking!
+        # 3rd Drink1 with ephemeral wrapper #3 -> consumed=90 >= 90 -> stops drinking!
         ctx3 = make_ephemeral_ctx(0x21D12345678)
         self.assertFalse(action.run(ctx3, argv))
         ctx3.run_action.assert_not_called()
@@ -569,7 +571,7 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         self.assertFalse(self.action.run(self.context, argv))
         self.context.run_action.assert_not_called()
 
-    def test_consume_ap_zero_stops_cleanly_without_error_or_drinking(self):
+    def test_consume_ap_zero_skips_with_warning_without_drinking(self):
         self.module.logger.error.reset_mock()
         self.module.logger.warning.reset_mock()
         self.module.logger.info.reset_mock()
@@ -592,16 +594,15 @@ class CombatDrinkTargetApTests(unittest.TestCase):
                 self.context.run_action.assert_not_called()
 
         self.module.logger.error.assert_not_called()
-        self.module.logger.warning.assert_not_called()
-        info_logs = [
-            str(c.args[0]) for c in self.module.logger.info.call_args_list if c.args
+        warn_logs = [
+            str(c.args[0]) for c in self.module.logger.warning.call_args_list if c.args
         ]
         self.assertTrue(
-            any("仅消耗当前已有体力" in m for m in info_logs),
-            info_logs,
+            any("目标消耗体力为 0" in m for m in warn_logs),
+            warn_logs,
         )
 
-    def test_counter_stops_immediately_when_consume_ap_goal_reached_with_999_cap(self):
+    def test_counter_stops_immediately_when_next_run_would_exceed_consume_ap_goal(self):
         info_mod = load_agent_module("agent/utils/info_share.py")
         real_shared = info_mod.InfoShare()
         counter_mod = load_agent_module(
@@ -627,21 +628,15 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         session = real_shared.session_for(ctx)
         session.stage_ap_cost = 25
 
-        # Run 1 completed: 25/45 AP -> Counter allows replay
+        # Run 1 completed: 25/45 AP -> next run would be 25+25=50 > 45 -> MUST stop after Run 1!
         session.completed_runs = 1
         session.consumed_ap = 25
-        self.assertTrue(counter.run(ctx, argv))
-        self.assertEqual(session.counter, 2)
-
-        # Run 2 completed: 50/45 AP -> Counter stops immediately (returns False) and resets state
-        session.completed_runs = 2
-        session.consumed_ap = 50
         self.assertFalse(counter.run(ctx, argv))
         self.assertEqual(session.counter, 1)
         self.assertEqual(session.consumed_ap, 0)
         real_shared.clear_all_sessions()
 
-    def test_counter_does_not_stop_early_when_consume_ap_is_zero(self):
+    def test_counter_stops_immediately_when_consume_ap_is_zero(self):
         info_mod = load_agent_module("agent/utils/info_share.py")
         real_shared = info_mod.InfoShare()
         counter_mod = load_agent_module(
@@ -663,13 +658,189 @@ class CombatDrinkTargetApTests(unittest.TestCase):
         }
         session = real_shared.session_for(ctx)
         session.stage_ap_cost = 45
-        session.completed_runs = 1
-        session.consumed_ap = 45
+        session.completed_runs = 0
+        session.consumed_ap = 0
         argv = NS(node_name="Global.AutoCombat.Count", custom_action_param="999")
 
-        self.assertTrue(counter.run(ctx, argv))
-        self.assertEqual(session.counter, 2)
+        self.assertFalse(counter.run(ctx, argv))
+        self.assertEqual(session.counter, 1)
         real_shared.clear_all_sessions()
+
+    def test_strict_consume_ap_scenarios_target_0_30_45_60_against_45_cost(self):
+        """Covers exact user-required matrix: target=0 skip, target=30 skip, target=45->1 run, target=60->1 run."""
+        info_mod = load_agent_module("agent/utils/info_share.py")
+        real_shared = info_mod.InfoShare(single_tasker_mode=True)
+        qs_mod = load_agent_module(
+            "agent/custom/action/quest_select.py", info_share=real_shared
+        )
+        cd_mod = load_agent_module(
+            "agent/custom/action/combat_drink.py",
+            info_share=real_shared,
+            proj_path=NS(AUTO_COMBAT_DIR="unused"),
+            act_mgr=Mock(
+                detect_lang=Mock(return_value="cn"),
+                task_succeeded=lambda task: task.status.succeeded,
+            ),
+        )
+        ct_mod = load_agent_module(
+            "agent/custom/action/counter.py", info_share=real_shared
+        )
+        qs, cd, ct = qs_mod.QuestSelect(), cd_mod.CombatDrink(), ct_mod.Counter()
+
+        def make_ctx(target_ap: int):
+            ctx = Mock()
+            ctx.tasker = NS(
+                _handle=0xABC,
+                stopping=False,
+                controller=NS(
+                    cached_image=None,
+                    post_screencap=Mock(return_value=NS(wait=Mock())),
+                ),
+            )
+            ctx.run_action.return_value = NS(success=True)
+            ctx.run_task.return_value = NS(status=NS(succeeded=True))
+            selected = NS(text="经验值强化的授课(3)", box=[705, 552, 298, 41])
+            cost_3 = NS(text="消耗体力：45", box=[856, 613, 136, 24])
+            ctx.run_recognition.side_effect = (
+                lambda entry, img, pipeline_override=None: (
+                    NS(
+                        best_result=selected,
+                        filtered_results=[selected],
+                        all_results=[selected, cost_3],
+                    )
+                    if pipeline_override[entry]["recognition"]["param"].get("roi")
+                    == qs.QUEST_ROI
+                    else (
+                        _dialog_ocr_results(mini=0, half=0, full=9, stone=90)
+                        if pipeline_override[entry]["recognition"]["param"].get(
+                            "expected"
+                        )
+                        == [""]
+                        else NS(best_result=_ocr_box("确定", [540, 400, 100, 40]))
+                    )
+                )
+            )
+            ctx.get_node_data.return_value = {
+                "action": {
+                    "param": {
+                        "custom_action_param": {
+                            "challenge_goal_mode": "consume_ap",
+                            "challenge_goal_value": target_ap,
+                            "target_ap": target_ap,
+                        }
+                    }
+                }
+            }
+            return ctx
+
+        # 1) target=0 -> QuestSelect skips immediately with warning, never clicks quest
+        real_shared.clear_all_sessions()
+        qs_mod.logger.warning.reset_mock()
+        ctx0 = make_ctx(0)
+        self.assertFalse(
+            qs.run(
+                ctx0,
+                NS(
+                    node_name="DailyRes.Exp.Entry",
+                    custom_action_param='{"name":"经验","difficulty":"（3）"}',
+                ),
+            )
+        )
+        ctx0.run_action.assert_not_called()
+        qs_mod.logger.warning.assert_called()
+
+        # 2) target=30, cost=45 -> QuestSelect reads 45, skips before clicking; PreDrink also refuses to drink
+        real_shared.clear_all_sessions()
+        ctx30 = make_ctx(30)
+        self.assertFalse(
+            qs.run(
+                ctx30,
+                NS(
+                    node_name="DailyRes.Exp.Entry",
+                    custom_action_param='{"name":"经验","difficulty":"（3）"}',
+                ),
+            )
+        )
+        ctx30.run_action.assert_not_called()
+        self.assertFalse(
+            cd.run(
+                ctx30,
+                NS(
+                    node_name="Global.AutoCombat.PreDrink",
+                    custom_action_param=json.dumps(
+                        {
+                            "challenge_goal_mode": "consume_ap",
+                            "challenge_goal_value": 30,
+                        }
+                    ),
+                ),
+            )
+        )
+
+        # 3) target=45, cost=45 -> QuestSelect enters, PreDrink allows 1 potion, after 1 run Counter & Drink1 stop strictly!
+        for target_ap in (45, 60):
+            with self.subTest(target_ap=target_ap):
+                real_shared.clear_all_sessions()
+                ctx = make_ctx(target_ap)
+                self.assertTrue(
+                    qs.run(
+                        ctx,
+                        NS(
+                            node_name="DailyRes.Exp.Entry",
+                            custom_action_param='{"name":"经验","difficulty":"（3）"}',
+                        ),
+                    )
+                )
+                sess = real_shared.session_for(ctx)
+                self.assertEqual(sess.stage_ap_cost, 45)
+                # PreDrink allowed before 1st run (consumed=0, remaining=target_ap >= 45)
+                drink_argv = NS(
+                    node_name="Global.AutoCombat.PreDrink",
+                    custom_action_param=json.dumps(
+                        {
+                            "challenge_goal_mode": "consume_ap",
+                            "challenge_goal_value": target_ap,
+                        }
+                    ),
+                )
+                self.assertTrue(cd.run(ctx, drink_argv))
+                # 1st battle finishes -> consumed_ap = 45
+                sess.completed_runs = 1
+                sess.consumed_ap = 45
+                # Drink1 refuses to drink another potion (remaining 0 or 15 < 45)
+                self.assertFalse(
+                    cd.run(
+                        ctx,
+                        NS(
+                            node_name="Global.AutoCombat.Drink1",
+                            custom_action_param=json.dumps(
+                                {
+                                    "challenge_goal_mode": "consume_ap",
+                                    "challenge_goal_value": target_ap,
+                                }
+                            ),
+                        ),
+                    )
+                )
+                # Counter stops immediately after 1st battle (45+45=90 > target_ap)
+                self.assertFalse(
+                    ct.run(
+                        ctx,
+                        NS(
+                            node_name="Global.AutoCombat.Count",
+                            custom_action_param="999",
+                        ),
+                    )
+                )
+
+    def test_quest_ap_tiny_row_rois_cover_real_exp_n3_45_box(self):
+        """Ensures real box [856, 613, 136, 24] ('消耗体力：45') is completely inside row 3 ROI."""
+        bx, by, bw, bh = 856, 613, 136, 24
+        rx, ry, rw, rh = self.module.QUEST_AP_TINY_ROW_ROIS[2]
+        self.assertLessEqual(rx, bx)
+        self.assertLessEqual(ry, by)
+        self.assertGreaterEqual(rx + rw, bx + bw)
+        self.assertGreaterEqual(ry + rh, by + bh)
 
     def test_quest_select_records_stage_ap_cost_from_selected_row(self):
         info_mod = load_agent_module("agent/utils/info_share.py")

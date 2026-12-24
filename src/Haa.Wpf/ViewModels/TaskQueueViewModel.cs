@@ -471,7 +471,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         long ClearGeneration,
         MaaImageFrame Frame);
 
-    internal const int PreviewEncodeChannelCapacity = MaxPendingImageFrames * 2;
+    internal const int PreviewEncodeChannelCapacity = 512;
 
     private HaaProfile _profile;
     private TaskItemViewModel? _selectedTask;
@@ -2020,6 +2020,9 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         if (entry.Level == LogLevel.Debug && !entry.IsSectionDivider)
             return;
 
+        if (entry.Level == LogLevel.Info && !entry.IsSectionDivider && entry.Thumbnail is not null && !ShowDetailedLogs)
+            entry = entry with { Thumbnail = null };
+
         bool schedule;
         lock (_pendingLogLock)
         {
@@ -2254,6 +2257,14 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
     {
         _pendingPreviewIds.Remove(previewId);
         _pendingVisibleLogByPreviewId.Remove(previewId);
+        for (int i = _rawLogs.Count - 1; i >= 0; i--)
+        {
+            if (_rawLogs[i].PreviewId == previewId)
+            {
+                _rawLogs[i] = _rawLogs[i] with { PreviewId = null };
+                break;
+            }
+        }
     }
 
     private void DecrementInFlightPreviewEncode()

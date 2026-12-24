@@ -799,7 +799,7 @@
                                     <controls:HelpBadge HelpText="默认仅显示关键进度（OK）、警告与错误日志；开启后将同时显示全部 INFO 过程日志。" />
                                 </StackPanel>
                                 <TextBlock Text="日志缩略图最大数量" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />
-                                <TextBox Text="{Binding MaxLogThumbnails, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="日志缩略图最大数量" Width="120" Padding="6,4" HorizontalAlignment="Left" />
+                                <TextBox Text="{Binding MaxLogThumbnails, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="日志缩略图最大数量" Width="120" Padding="6,4" HorizontalAlignment="Left" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="日期格式字符串" FontSize="{StaticResource HaaFontBody}" Foreground="{DynamicResource HaaTextSecondaryBrush}" Margin="0,0,0,4" />

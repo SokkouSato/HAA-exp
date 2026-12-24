@@ -141,6 +141,7 @@ class InfoShare(SessionState):
         *,
         max_handle_sessions: int = _MAX_HANDLE_SESSIONS,
         max_fallback_sessions: int = _MAX_FALLBACK_SESSIONS,
+        single_tasker_mode: bool = False,
     ) -> None:
         super().__init__()
         self._lock = threading.RLock()
@@ -155,6 +156,8 @@ class InfoShare(SessionState):
         )
         self._max_handle_sessions = max(1, int(max_handle_sessions))
         self._max_fallback_sessions = max(1, int(max_fallback_sessions))
+        self.single_tasker_mode = bool(single_tasker_mode)
+        self._single_session_active = False
 
     def _prune_dead_unhashable_locked(self) -> None:
         dead_keys = [
@@ -204,12 +207,16 @@ class InfoShare(SessionState):
         return session
 
     def session_for(self, context=None) -> SessionState:
-        """返回与当前 Tasker/上下文绑定的独立 SessionState；无归属对象时退回默认状态。"""
+        """返回与当前 Tasker/上下文绑定的独立 SessionState；单 Tasker 进程模式复用共享状态。"""
         owner = _resolve_owner(context)
         if owner is None:
             return self
 
         with self._lock:
+            if self.single_tasker_mode:
+                self._single_session_active = True
+                return self
+
             handle_key = _native_handle_key(owner)
             if handle_key is not None:
                 return self._get_or_create_handle_session_locked(owner, handle_key)
@@ -270,6 +277,9 @@ class InfoShare(SessionState):
             return False
 
         with self._lock:
+            if self.single_tasker_mode:
+                return self._single_session_active
+
             handle_key = _native_handle_key(owner)
             if handle_key is not None:
                 return handle_key in self._handle_sessions
@@ -295,10 +305,17 @@ class InfoShare(SessionState):
         owner = _resolve_owner(context)
         if owner is None:
             with self._lock:
+                self._single_session_active = False
                 self.reset_all()
             return False
 
         with self._lock:
+            if self.single_tasker_mode:
+                was_active = self._single_session_active
+                self._single_session_active = False
+                self.reset_all()
+                return was_active
+
             handle_key = _native_handle_key(owner)
             if handle_key is not None:
                 self._owned_handle_refs.pop(handle_key, None)
@@ -359,6 +376,7 @@ class InfoShare(SessionState):
 
             for session in removed_sessions:
                 session.reset_all()
+            self._single_session_active = False
             self.reset_all()
             return len(removed_sessions)
 

@@ -504,6 +504,32 @@ class InfoShareLifecycleTests(unittest.TestCase):
         gc.collect()
         self.assertTrue(finalized)
 
+    def test_single_tasker_mode_shares_state_across_ephemeral_agent_handles(
+        self,
+    ) -> None:
+        """Mimics MaaAgentServer where each Context.tasker._handle is an ephemeral proxy pointer."""
+        shared = self.mod.InfoShare(single_tasker_mode=True)
+        sink = self.mod.InfoShareTaskerSink(shared=shared)
+        noti = self.mod.NotificationType
+
+        ctx_quest = _WeakContext(_FakeIntHandleTasker(0x11110001))
+        shared.session_for(ctx_quest).stage_ap_cost = 45
+
+        ctx_predrink = _WeakContext(_FakeIntHandleTasker(0x22220002))
+        self.assertEqual(shared.session_for(ctx_predrink).stage_ap_cost, 45)
+        shared.session_for(ctx_predrink).drink_times["RestoredAP"] = 73
+
+        ctx_drink1 = _WeakContext(_FakeIntHandleTasker(0x33330003))
+        self.assertEqual(shared.session_for(ctx_drink1).stage_ap_cost, 45)
+        self.assertEqual(shared.session_for(ctx_drink1).drink_times["RestoredAP"], 73)
+
+        sink.on_tasker_task(
+            _FakeIntHandleTasker(0x44440004), noti.Succeeded, detail=None
+        )
+        self.assertFalse(shared.has_session(ctx_drink1))
+        self.assertEqual(shared.stage_ap_cost, 0)
+        self.assertEqual(shared.drink_times.get("RestoredAP", 0), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

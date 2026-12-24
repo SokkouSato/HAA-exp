@@ -1,6 +1,7 @@
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
+from pathlib import Path
 from utils import (
     logger,
     timeout_mgr,
@@ -12,6 +13,16 @@ from utils import (
 )
 import random
 import time
+
+try:
+    from utils import ap_goal
+except (ImportError, ModuleNotFoundError):
+    import importlib.util as _ilu_ag
+
+    _ag_path = Path(__file__).resolve().parents[2] / "utils" / "ap_goal.py"
+    _ag_spec = _ilu_ag.spec_from_file_location("haa_ap_goal", _ag_path)
+    ap_goal = _ilu_ag.module_from_spec(_ag_spec)
+    _ag_spec.loader.exec_module(ap_goal)
 
 try:
     import numpy as np
@@ -1021,6 +1032,20 @@ class AutoCombat(CustomAction):
         session.leader_pos = []
         if timeout_mgr.check_timeout(argv.node_name):
             return False
+
+        goal_mode, target_ap = ap_goal.resolve_challenge_goal(context, session)
+        if goal_mode == ap_goal.GOAL_MODE_CONSUME_AP:
+            consumed_ap = ap_goal.safe_nonneg_int(getattr(session, "consumed_ap", 0), 0)
+            stage_cost = ap_goal.safe_nonneg_int(
+                getattr(session, "stage_ap_cost", 0), 0
+            )
+            should_stop, reason = ap_goal.should_stop_consume_ap(
+                target_ap, consumed_ap, stage_cost
+            )
+            if should_stop:
+                logger.warning(reason)
+                timeout_mgr.stop_monitoring(argv.node_name)
+                return False
 
         def ensure_speed_4x():
             context.tasker.controller.post_screencap().wait()

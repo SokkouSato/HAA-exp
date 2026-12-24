@@ -169,6 +169,29 @@ public static class InterfaceTests
             Assert.Equal(120, drink1Param["challenge_goal_value"]!.GetValue<int>());
             Assert.Equal(120, drink1Param["target_ap"]!.GetValue<int>());
 
+            // Explicit consume_ap with challenge_goal_value="0" must pass through 0 transparently (no fallback to 100/999)
+            var zeroApSaved = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
+            {
+                ["choose_stage_AP"] = new OptionValue { Value = "金币n3" },
+                ["challenge_goal"] = new OptionValue { Value = "consume_ap" },
+                ["challenge_goal_ap_value"] = new OptionValue
+                {
+                    Inputs = new Dictionary<string, string> { ["challenge_goal_value"] = "0" }
+                },
+            };
+            var zeroApRes = OptionCompiler.CompileTaskOverride(doc, "体力作战", zeroApSaved);
+            Assert.Equal(0, zeroApRes.ValidationErrors.Count, string.Join("; ", zeroApRes.ValidationErrors));
+            var zeroPreDrink = zeroApRes.PipelineOverride["Global.AutoCombat.PreDrink"]?["action"]?["param"]?["custom_action_param"];
+            var zeroDrink1 = zeroApRes.PipelineOverride["Global.AutoCombat.Drink1"]?["action"]?["param"]?["custom_action_param"];
+            Assert.NotNull(zeroPreDrink);
+            Assert.NotNull(zeroDrink1);
+            Assert.Equal("consume_ap", zeroPreDrink!["challenge_goal_mode"]?.GetValue<string>());
+            Assert.Equal(0, zeroPreDrink["challenge_goal_value"]!.GetValue<int>());
+            Assert.Equal(0, zeroPreDrink["target_ap"]!.GetValue<int>());
+            Assert.Equal("consume_ap", zeroDrink1!["challenge_goal_mode"]?.GetValue<string>());
+            Assert.Equal(0, zeroDrink1["challenge_goal_value"]!.GetValue<int>());
+            Assert.Equal(0, zeroDrink1["target_ap"]!.GetValue<int>());
+
             // Check challenge_count mode contract: Count=12, PreDrink/Drink1 receive challenge_goal_mode="challenge_count" + challenge_goal_value=12
             var countModeSaved = new Dictionary<string, OptionValue>(StringComparer.Ordinal)
             {

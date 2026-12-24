@@ -1150,20 +1150,30 @@ class Formation(CustomAction):
             and (getattr(ar_res, "hit", False) or getattr(ar_res, "best_result", None))
         )
 
+    _OCCUPIED_BOTTOM_OCR_RE = re.compile(
+        r"(?:^|\b)ar(?:\b|卡|装備|装备|カード)|ar\s*card|\bselect\b|\d+\s*/\s*\d+|^\d{3,6}\s*[↑↓]?$",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _is_occupied_bottom_ocr_text(cls, text: str) -> bool:
+        """判断底栏 OCR 文本是否来自真实出战角色（排除空槽位静态标签 Level/S.A.Lv/Skill Lv/HP/ATK）。"""
+        norm = str(text or "").strip()
+        if not norm:
+            return False
+        return bool(cls._OCCUPIED_BOTTOM_OCR_RE.search(norm))
+
     def _check_slot_has_extra_member(
         self, current_image, col_x: int, col_w: int, bottom_ocr_items: list
     ) -> bool:
-        """检查预期为空的槽位是否存在多余角色（底栏 OCR 按钮/数值或头像识别命中）。"""
+        """检查预期为空的槽位是否存在多余角色（底栏实装特征 OCR 或头像识别命中）。"""
         for item in bottom_ocr_items:
             box = getattr(item, "box", None)
             if not box or len(box) < 4:
                 continue
             cx = box[0] + box[2] / 2
             if col_x <= cx <= col_x + col_w:
-                txt = str(getattr(item, "text", "") or "").strip().lower()
-                if txt in ("ar", "lv", "hp", "atk") or any(
-                    tok in txt for tok in ("ar", "lv", "hp", "atk")
-                ):
+                if self._is_occupied_bottom_ocr_text(getattr(item, "text", "")):
                     return True
 
         if self._avatar_v2_ready() and self._is_real_nonblank_image(current_image):
@@ -1293,7 +1303,7 @@ class Formation(CustomAction):
                 if bottom_ocr
                 else []
             )
-            # 确认底部状态栏 OCR 对当前已知占位槽位有响应，否则无法安全判定空位无多余成员
+            # 确认底部状态栏 OCR 对当前已知占位槽位有实装响应，否则无法安全判定空位无多余成员
             has_own_evidence = False
             for pos in own_slots:
                 ox, ow = col_bounds[pos]
@@ -1302,11 +1312,11 @@ class Formation(CustomAction):
                     if not box or len(box) < 4:
                         continue
                     cx = box[0] + box[2] / 2
-                    if ox <= cx <= ox + ow:
-                        txt = str(getattr(item, "text", "") or "").strip().lower()
-                        if any(tok in txt for tok in ("ar", "lv", "hp", "atk")):
-                            has_own_evidence = True
-                            break
+                    if ox <= cx <= ox + ow and self._is_occupied_bottom_ocr_text(
+                        getattr(item, "text", "")
+                    ):
+                        has_own_evidence = True
+                        break
                 if has_own_evidence:
                     break
             if not has_own_evidence:

@@ -1815,15 +1815,9 @@ class SelectSupport(CustomAction):
                 continue
             active_tab = tab
 
-            # 切换属性后若滚动条不在顶端，先回顶再从第 1 页完整扫描
-            if scroll_depth > 0:
-                self._scroll_support_to_top(
-                    context,
-                    swipes_hint=scroll_depth,
-                    view_mode=verified_mode or reloc_view,
-                )
-                scroll_depth = 0
-
+            # 游戏内滚动条位置跨属性页签保留：若上次停在底部则直接从下往上蛇形扫描，停在顶部则从上往下扫描
+            scan_down = scroll_depth == 0
+            last_swipe_dir: bool | None = None
             last_fingerprint: list[str] = []
             page_idx = 0
 
@@ -2065,6 +2059,10 @@ class SelectSupport(CustomAction):
                             )
 
                 if not act_mgr.if_bottom(last_fingerprint, cur_fp):
+                    if last_swipe_dir is True:
+                        scroll_depth = max(0, scroll_depth - 1)
+                    elif last_swipe_dir is False:
+                        scroll_depth = 0
                     break
 
                 # 为每张卡片补充 _band、tab、_scan_page 及默认字段
@@ -2075,7 +2073,7 @@ class SelectSupport(CustomAction):
                     c.setdefault("ar_name", "")
                     c.setdefault("is_friend", False)
                     c["tab"] = tab
-                    c["_scan_page"] = page_idx
+                    c["_scan_page"] = scroll_depth
                     if "_band" not in c and c.get("box"):
                         c["_band"] = [
                             max(165, c["box"][1] - 22),
@@ -2098,8 +2096,12 @@ class SelectSupport(CustomAction):
                 pages_scanned += 1
 
                 if page_idx < max_pages:
-                    self._swipe_support_list(context, down=True)
-                    scroll_depth += 1
+                    self._swipe_support_list(context, down=scan_down)
+                    last_swipe_dir = scan_down
+                    if scan_down:
+                        scroll_depth += 1
+                    else:
+                        scroll_depth = max(0, scroll_depth - 1)
 
         best, reason = support_rules.select_best_by_rule(
             all_candidates, rule, self.AR_DATA
@@ -2130,7 +2132,7 @@ class SelectSupport(CustomAction):
             tpl = self._support_tab_template(winner_tab)
             self._click_support_tab(context, tpl, element=winner_tab)
 
-        if scroll_depth > 0 or winner_tab != active_tab:
+        if scroll_depth > 0 or winner_tab != active_tab or winner_page != 0:
             if scroll_depth > 0:
                 self._scroll_support_to_top(
                     context,
