@@ -39,6 +39,10 @@ on:
         description: Record the verified release baseline on main
         type: boolean
         default: true
+      force_run_tests:
+        description: Force running full test-all even if ci.yml already passed on HEAD
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -60,6 +64,9 @@ jobs:
     name: Build, test, package and verify exp (Windows x64)
     if: github.event_name == 'workflow_dispatch' || !github.event.deleted
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 45
     defaults:
       run:
@@ -216,7 +223,36 @@ jobs:
           & .venv\Scripts\python.exe -X utf8 tools/check_fr_dp_matrix.py docs/architecture/fr_dp_matrix.json --base docs/architecture/fr_dp_baseline.json --baseline-lock docs/architecture/fr_dp_baseline.sha256
           & .venv\Scripts\python.exe -X utf8 tools/check_workflow_coverage.py
 
+      - name: Check whether Windows CI already passed for HEAD
+        id: ci_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_COMMIT: ${{ steps.meta.outputs.commit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = $env:TARGET_COMMIT
+          $passed = $false
+          try {
+            $raw = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&status=completed&per_page=10"
+            if ($LASTEXITCODE -eq 0 -and $raw) {
+              $data = $raw | ConvertFrom-Json
+              $match = @($data.workflow_runs | Where-Object { $_.head_sha -eq $commit -and $_.conclusion -eq 'success' })
+              if ($match.Count -gt 0) {
+                $passed = $true
+                Write-Host "Windows CI (ci.yml) already passed for $commit (run $($match[0].id): $($match[0].html_url))"
+              } else {
+                Write-Host "No passing completed ci.yml run found for $commit; will run full test-all."
+              }
+            } else {
+              Write-Warning "Failed to query ci.yml runs for $commit; falling back to running full test-all."
+            }
+          } catch {
+            Write-Warning "Error checking ci.yml status for ${commit}: $_; falling back to running full test-all."
+          }
+          "ci_passed=$($passed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
       - name: Run Core, WPF, Updater, Agent and tools tests
+        if: inputs.force_run_tests || steps.ci_check.outputs.ci_passed != 'true'
         run: '& .venv\Scripts\python.exe -u tools/haa_build.py test-all'
 
       - name: Run Agent-Friendly perf telemetry gate
