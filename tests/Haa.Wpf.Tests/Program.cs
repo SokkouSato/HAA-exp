@@ -4216,6 +4216,7 @@ static void PumpModalDispatcher(System.Windows.Threading.DispatcherPriority prio
     System.Windows.Threading.Dispatcher.PushFrame(frame);
 }
 
+SettingsAccentRadioTests.Register(testRunner, repoRoot, modalStaRunner.Run, EnsureModalWpfResources, () => PumpModalDispatcher());
 testRunner.Add("ModalAccessibility.CardPickerDialog_KeyboardNavigationSelectionAndFilterStability", () =>
 {
     // 1. Verify 6-column grid navigation math including row boundaries and partial last row

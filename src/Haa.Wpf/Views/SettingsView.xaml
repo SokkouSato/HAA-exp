@@ -646,17 +646,24 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Command="{Binding DataContext.SelectAccentPresetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                CommandParameter="{Binding Hex}"
-                                                AutomationProperties.Name="{Binding Name}"
-                                                ToolTip="{Binding Name}"
-                                                MinWidth="24"
-                                                MinHeight="28"
-                                                Margin="0,0,6,6"
-                                                Cursor="Hand"
-                                                FocusVisualStyle="{StaticResource HaaFocusVisualStyle}">
-                                            <Button.Template>
-                                                <ControlTemplate TargetType="Button">
+                                        <RadioButton GroupName="AccentPresets"
+                                                     Command="{Binding DataContext.SelectAccentPresetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                     CommandParameter="{Binding Hex}"
+                                                     AutomationProperties.Name="{Binding Name}"
+                                                     ToolTip="{Binding Name}"
+                                                     MinWidth="24"
+                                                     MinHeight="28"
+                                                     Margin="0,0,6,6"
+                                                     Cursor="Hand"
+                                                     FocusVisualStyle="{StaticResource HaaFocusVisualStyle}">
+                                            <RadioButton.IsChecked>
+                                                <MultiBinding Converter="{StaticResource EqualsIgnoreCase}" Mode="OneWay">
+                                                    <Binding Path="Hex" />
+                                                    <Binding Path="DataContext.AccentColorInput" RelativeSource="{RelativeSource AncestorType=ItemsControl}" />
+                                                </MultiBinding>
+                                            </RadioButton.IsChecked>
+                                            <RadioButton.Template>
+                                                <ControlTemplate TargetType="RadioButton">
                                                     <Border x:Name="PresetChip"
                                                             Background="{DynamicResource HaaSurfaceBrush}"
                                                             BorderBrush="{DynamicResource HaaControlBorderBrush}"
@@ -698,24 +705,18 @@
                                                         <Trigger Property="IsMouseOver" Value="True">
                                                             <Setter TargetName="PresetChip" Property="Background" Value="{DynamicResource HaaHoverSurfaceBrush}" />
                                                         </Trigger>
-                                                        <DataTrigger Value="True">
-                                                            <DataTrigger.Binding>
-                                                                <MultiBinding Converter="{StaticResource EqualsIgnoreCase}">
-                                                                    <Binding Path="Hex" />
-                                                                    <Binding Path="DataContext.AccentColorInput" RelativeSource="{RelativeSource AncestorType=ItemsControl}" />
-                                                                </MultiBinding>
-                                                            </DataTrigger.Binding>
+                                                        <Trigger Property="IsChecked" Value="True">
                                                             <Setter TargetName="PresetChip" Property="BorderBrush" Value="{DynamicResource HaaAccentBorderBrush}" />
                                                             <Setter TargetName="PresetChip" Property="BorderThickness" Value="2" />
                                                             <Setter TargetName="PresetChip" Property="Background" Value="{DynamicResource HaaAccentSoftBrush}" />
                                                             <Setter TargetName="PresetNameText" Property="Foreground" Value="{DynamicResource HaaAccentTextBrush}" />
                                                             <Setter TargetName="PresetNameText" Property="FontWeight" Value="SemiBold" />
                                                             <Setter TargetName="CheckIcon" Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
+                                                        </Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
-                                            </Button.Template>
-                                        </Button>
+                                            </RadioButton.Template>
+                                        </RadioButton>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
