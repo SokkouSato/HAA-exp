@@ -62,7 +62,7 @@ public partial class SettingsView : UserControl
         }
 
         if (_pendingScrollOp is null || _pendingScrollOp.Status != DispatcherOperationStatus.Pending)
-            _pendingScrollOp = Dispatcher.BeginInvoke(ExecutePendingScroll, DispatcherPriority.Input);
+            _pendingScrollOp = Dispatcher.BeginInvoke(ExecutePendingScroll, DispatcherPriority.Loaded);
     }
 
     private void ExecutePendingScroll()
