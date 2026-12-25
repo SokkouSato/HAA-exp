@@ -109,6 +109,9 @@ public sealed class SingleInstanceGuard : IDisposable
     private int _disposed;
 
     public bool IsPrimaryInstance { get; }
+    public string MutexName => _mutexName;
+    public string ActivationEventName => _activationEventName;
+    public string PipeName => _pipeName;
 
     private SingleInstanceGuard(string mutexName, Mutex? mutex, bool ownsMutex)
     {
@@ -124,6 +127,67 @@ public sealed class SingleInstanceGuard : IDisposable
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(mutexName));
         return $"HAA_IPC_{Convert.ToHexString(hash.AsSpan(0, 8))}";
+    }
+
+    /// <summary>
+    /// Normalizes an installation directory (full path, lowercase, no trailing slashes)
+    /// so equivalent paths on Windows map deterministically to the same instance scope.
+    /// </summary>
+    public static string NormalizeInstallDirectory(string? installDirectory)
+    {
+        var raw = string.IsNullOrWhiteSpace(installDirectory)
+            ? ResolveDefaultInstallDirectory()
+            : installDirectory.Trim();
+        if (string.IsNullOrWhiteSpace(raw))
+            return "";
+
+        var full = Path.GetFullPath(raw);
+        return full
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .ToLowerInvariant();
+    }
+
+    public static string ComputeInstallPathHash(string? installDirectory)
+    {
+        var normalized = NormalizeInstallDirectory(installDirectory);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return Convert.ToHexString(hash.AsSpan(0, 8));
+    }
+
+    public static string BuildMutexNameForDirectory(string? installDirectory)
+    {
+        var hash = ComputeInstallPathHash(installDirectory);
+        return $@"{DefaultMutexName}_{hash}";
+    }
+
+    public static string ResolveDefaultInstallDirectory(string? baseDirectory = null, string? processPath = null)
+    {
+        var baseDir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
+        if (!string.IsNullOrWhiteSpace(baseDir))
+            return baseDir;
+
+        var exePath = string.IsNullOrWhiteSpace(processPath) ? Environment.ProcessPath : processPath;
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            var exeDir = Path.GetDirectoryName(exePath);
+            if (!string.IsNullOrWhiteSpace(exeDir))
+                return exeDir;
+        }
+
+        return "";
+    }
+
+    /// <summary>
+    /// Acquires a single-instance guard scoped to the given installation directory (or the current
+    /// executable's directory when omitted), allowing independent HAA installations in different paths
+    /// to run concurrently while still preventing duplicate launches within the same installation path.
+    /// </summary>
+    public static SingleInstanceGuard TryAcquireForDirectory(string? installDirectory = null)
+    {
+        var effectiveDir = string.IsNullOrWhiteSpace(installDirectory)
+            ? ResolveDefaultInstallDirectory()
+            : installDirectory;
+        return TryAcquire(BuildMutexNameForDirectory(effectiveDir));
     }
 
     public static SingleInstanceGuard TryAcquire(string? mutexName = null)

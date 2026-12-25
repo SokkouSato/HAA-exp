@@ -47,6 +47,35 @@ except (ImportError, ModuleNotFoundError):
 class Formation(CustomAction):
     CHARACTER_GRID_ROI = [20, 110, 1020, 580]
     AR_GRID_ROI = [15, 110, 770, 580]
+    TEAM_BTN_ROI = [298, 0, 145, 85]
+    TEAM_CLOSE_ROI = [998, 4, 277, 196]
+    TEAM_MODAL_STATUS_ROI = [1015, 195, 200, 475]
+    TEAM_MODAL_ROW_BTN_ROIS = (
+        (1035, 202, 168, 82),
+        (1035, 325, 168, 83),
+        (1035, 448, 168, 83),
+        (1035, 572, 168, 83),
+    )
+    TEAM_MODAL_SLOT_X = (543, 639, 735, 831, 927)
+    TEAM_MODAL_SLOT_W = 88
+    TEAM_MODAL_SLOT_H = 88
+    TEAM_MODAL_ACTIVE_EXPECTED = ["选择中", "選擇中", "選択中", "Selected"]
+    TEAM_BTN_EXPECTED = [
+        "选择队伍",
+        "队伍选择",
+        "^选择$",
+        "^队伍$",
+        "Select Team",
+        "^Select$",
+        "^Team$",
+        "選擇隊伍",
+        "^選擇$",
+        "^隊伍$",
+        "チーム選択",
+        "チーム",
+        "^選択$",
+        "^チーム$",
+    ]
 
     def __init__(self):
         super().__init__()
@@ -1196,13 +1225,349 @@ class Formation(CustomAction):
                     continue
         return False
 
+    @staticmethod
+    def _is_modal_slot_blank_white(crop) -> bool:
+        """队伍选择弹窗空槽位呈浅灰白底纹（mean>=195, std<24），纯 NumPy 零开销判空。"""
+        return (
+            np is not None
+            and isinstance(crop, np.ndarray)
+            and crop.ndim >= 3
+            and crop.size > 0
+            and float(crop.mean()) >= 195.0
+            and float(crop.std()) < 24.0
+        )
+
+    def _is_team_modal_open(self, context: Context) -> tuple[bool, object]:
+        capture = context.tasker.controller.post_screencap().wait()
+        if hasattr(capture, "status") and not getattr(
+            capture.status, "succeeded", True
+        ):
+            return False, None
+        image = context.tasker.controller.cached_image
+
+        close_res = context.run_recognition("Global.TeamSelectClose", image)
+        if close_res is not None and getattr(close_res, "hit", False):
+            return True, image
+
+        x_res = context.run_recognition(
+            "UtilsTemplateMatch",
+            image,
+            pipeline_override={
+                "UtilsTemplateMatch": {
+                    "recognition": {
+                        "param": {
+                            "template": "fight/team_exist.png",
+                            "threshold": 0.8,
+                            "roi": self.TEAM_CLOSE_ROI,
+                        }
+                    }
+                }
+            },
+        )
+        if x_res is not None and (
+            getattr(x_res, "hit", False) or getattr(x_res, "best_result", None)
+        ):
+            return True, image
+        return False, image
+
+    def _open_team_modal_for_check(self, context: Context) -> bool:
+        already_open, _ = self._is_team_modal_open(context)
+        if already_open:
+            return True
+
+        open_res = context.run_task(
+            "UtilsOCR",
+            pipeline_override={
+                "UtilsOCR": {
+                    "recognition": {
+                        "type": "OCR",
+                        "param": {
+                            "expected": self.TEAM_BTN_EXPECTED,
+                            "roi": self.TEAM_BTN_ROI,
+                        },
+                    },
+                    "action": {"type": "Click"},
+                    "timeout": 4000,
+                }
+            },
+        )
+        if not act_mgr.task_succeeded(open_res):
+            return False
+
+        for poll_idx in range(4):
+            if not ActionContext.sleep_probe(
+                context, poll_idx, schedule=(0.3, 0.35, 0.4)
+            ):
+                return False
+            opened, _ = self._is_team_modal_open(context)
+            if opened:
+                return True
+        return False
+
+    def _close_team_modal_for_check(self, context: Context) -> bool:
+        clicks = 0
+        for attempt in range(8):
+            if getattr(getattr(context, "tasker", None), "stopping", False):
+                return False
+            capture = context.tasker.controller.post_screencap().wait()
+            if hasattr(capture, "status") and not getattr(
+                capture.status, "succeeded", True
+            ):
+                return False
+            image = context.tasker.controller.cached_image
+
+            close_res = context.run_recognition("Global.TeamSelectClose", image)
+            close_box = None
+            if close_res is not None and getattr(close_res, "hit", False):
+                close_box = getattr(close_res, "box", None) or getattr(
+                    getattr(close_res, "best_result", None), "box", None
+                )
+            else:
+                x_res = context.run_recognition(
+                    "UtilsTemplateMatch",
+                    image,
+                    pipeline_override={
+                        "UtilsTemplateMatch": {
+                            "recognition": {
+                                "param": {
+                                    "template": "fight/team_exist.png",
+                                    "threshold": 0.8,
+                                    "roi": self.TEAM_CLOSE_ROI,
+                                }
+                            }
+                        }
+                    },
+                )
+                if x_res is not None and (
+                    getattr(x_res, "hit", False) or getattr(x_res, "best_result", None)
+                ):
+                    best_x = getattr(x_res, "best_result", None)
+                    close_box = getattr(best_x, "box", None) or getattr(
+                        x_res, "box", None
+                    )
+
+            if not close_box or len(close_box) < 4:
+                return True
+
+            if clicks >= 3:
+                break
+            clicked = context.run_action(
+                "UtilsClick",
+                list(close_box),
+                pipeline_override={
+                    "UtilsClick": {"action": {"param": {"target": list(close_box)}}}
+                },
+            )
+            if clicked is None or not getattr(clicked, "success", True):
+                return False
+            clicks += 1
+            if not ActionContext.sleep_probe(context, attempt, schedule=(0.35,)):
+                return False
+        return False
+
+    def _find_active_modal_row_box(
+        self, context: Context, image, lang: str = "cn"
+    ) -> list[int] | None:
+        """在队伍选择弹窗右侧窄 ROI 内定位「选择中」按钮位置。"""
+        if (
+            lang == "cn"
+            and tiny_ocr_ctypes is not None
+            and np is not None
+            and isinstance(image, np.ndarray)
+            and image.ndim == 3
+            and image.shape == (720, 1280, 3)
+            and image.dtype == np.uint8
+            and self._is_real_nonblank_image(image)
+        ):
+            try:
+                engine = tiny_ocr_ctypes.try_get_engine(max_w=256)
+                if engine is not None:
+                    crops = [
+                        image[y : y + h, x : x + w]
+                        for x, y, w, h in self.TEAM_MODAL_ROW_BTN_ROIS
+                    ]
+                    results = engine.recognize_batch_bgr(
+                        crops, width=160, digit_only=False
+                    )
+                    for roi, (txt, conf) in zip(
+                        self.TEAM_MODAL_ROW_BTN_ROIS, results or [], strict=False
+                    ):
+                        cleaned = str(txt or "").strip()
+                        if (
+                            conf is not None
+                            and float(conf) >= 0.70
+                            and "选择中" in cleaned
+                        ):
+                            return list(roi)
+            except Exception as exc:
+                logger.debug(
+                    f"队伍选择弹窗 TinyOCR 定位选择中失败，回退窄域 OCR: {exc}"
+                )
+
+        status_res = context.run_recognition(
+            "UtilsOCR",
+            image,
+            pipeline_override={
+                "UtilsOCR": {
+                    "recognition": {
+                        "param": {
+                            "roi": self.TEAM_MODAL_STATUS_ROI,
+                            "expected": self.TEAM_MODAL_ACTIVE_EXPECTED,
+                        }
+                    }
+                }
+            },
+        )
+        best = getattr(status_res, "best_result", None) if status_res else None
+        box = getattr(best, "box", None) if best is not None else None
+        if box and len(box) >= 4:
+            return [int(box[0]), int(box[1]), int(box[2]), int(box[3])]
+        return None
+
+    def _verify_modal_slot_character(
+        self,
+        context: Context,
+        image,
+        x0: int,
+        y0: int,
+        character: dict,
+    ) -> bool:
+        """在队伍选择弹窗紧凑头像格内校验角色是否与目标一致。"""
+        if not isinstance(character, dict):
+            return False
+        expected_name = str(character.get("name", "")).strip().lower()
+        if not expected_name:
+            return False
+        expected_id = self._normalize_character_id(character.get("id"))
+        expected_id_int = int(expected_id) if expected_id.isdigit() else 0
+        expected_elem = str(character.get("element", "")).strip().lower()
+
+        w, h = self.TEAM_MODAL_SLOT_W, self.TEAM_MODAL_SLOT_H
+        if (
+            np is not None
+            and isinstance(image, np.ndarray)
+            and image.ndim >= 3
+            and self._is_real_nonblank_image(image)
+        ):
+            img_h, img_w = image.shape[:2]
+            cx0 = max(0, min(img_w - 1, x0))
+            cy0 = max(0, min(img_h - 1, y0))
+            cx1 = min(img_w, cx0 + w)
+            cy1 = min(img_h, cy0 + h)
+            crop = image[cy0:cy1, cx0:cx1]
+            if self._is_modal_slot_blank_white(crop):
+                return False
+
+            if self._avatar_v2_ready() and crop.shape[0] >= 32 and crop.shape[1] >= 32:
+                candidates = []
+                if crop.shape[0] >= 40 and crop.shape[1] >= 40:
+                    candidates.append(crop[2:-2, 2:-2])
+                candidates.append(crop)
+                for patch in candidates:
+                    try:
+                        hit = avatar_identifier.identify_avatar_fast(patch)
+                    except Exception as exc:
+                        logger.debug(f"队伍弹窗头像识别异常: {exc}")
+                        hit = None
+                    if not hit or not hit.get("matched"):
+                        continue
+                    got_name = str(hit.get("character_name") or "").strip().lower()
+                    got_id = int(hit.get("character_id") or 0)
+                    got_elem = str(hit.get("element") or "").strip().lower()
+                    elem_unknown = bool(hit.get("element_unknown"))
+                    if got_name != expected_name:
+                        continue
+                    if expected_id_int > 0 and (
+                        got_id == 0 or got_id != expected_id_int
+                    ):
+                        continue
+                    if expected_elem and (elem_unknown or got_elem != expected_elem):
+                        continue
+                    return True
+
+        slot_roi = [max(1, x0), max(1, y0), w, h]
+        choose_finish = context.run_recognition(
+            "TraverseMatch",
+            image,
+            pipeline_override={
+                "TraverseMatch": {
+                    "recognition": {
+                        "type": "Custom",
+                        "param": {
+                            "custom_recognition": "TraverseMatch",
+                            "custom_recognition_param": {
+                                "name": expected_name,
+                                "id": expected_id,
+                                "element": expected_elem,
+                                "roi": slot_roi,
+                                "single_target": True,
+                            },
+                        },
+                    }
+                }
+            },
+        )
+        choose_results = list(getattr(choose_finish, "filtered_results", []) or [])
+        if len(choose_results) == 1:
+            cand_box = getattr(choose_results[0], "box", None)
+            if (
+                cand_box
+                and len(cand_box) >= 4
+                and cand_box[2] >= 20
+                and cand_box[3] >= 20
+                and not (
+                    cand_box[0] == 0
+                    and cand_box[1] == 0
+                    and cand_box[2] == 1
+                    and cand_box[3] == 1
+                )
+            ):
+                return True
+        return False
+
+    def _check_modal_slot_has_extra_member(self, image, x0: int, y0: int) -> bool:
+        """检查队伍选择弹窗中预期为空的槽位是否存在多余角色头像。"""
+        if (
+            np is None
+            or not isinstance(image, np.ndarray)
+            or image.ndim < 3
+            or not self._is_real_nonblank_image(image)
+        ):
+            return False
+        img_h, img_w = image.shape[:2]
+        cx0 = max(0, min(img_w - 1, x0))
+        cy0 = max(0, min(img_h - 1, y0))
+        cx1 = min(img_w, cx0 + self.TEAM_MODAL_SLOT_W)
+        cy1 = min(img_h, cy0 + self.TEAM_MODAL_SLOT_H)
+        crop = image[cy0:cy1, cx0:cx1]
+        if (
+            crop.size == 0
+            or self._is_modal_slot_blank_white(crop)
+            or float(crop.std()) < 20.0
+        ):
+            return False
+
+        if self._avatar_v2_ready():
+            patch = (
+                crop[2:-2, 2:-2]
+                if crop.shape[0] >= 40 and crop.shape[1] >= 40
+                else crop
+            )
+            try:
+                hit = avatar_identifier.identify_avatar_fast(patch)
+                if hit and hit.get("matched") and float(hit.get("score", 1.0)) >= 0.88:
+                    return True
+            except Exception:
+                pass
+        return float(crop.std()) >= 35.0 and float(crop.mean()) < 195.0
+
     def _is_current_team_matching(
         self,
         context: Context,
         team_data: dict,
         pre_cost: tuple[int, int] | None,
     ) -> bool:
-        """在解散旧队伍前检验当前展示队伍是否已与目标配队完全一致（槽位匹配且无多余成员）。"""
+        """先点击队伍选择弹出列表，用极小 ROI 定位「选择中」行及紧凑头像校验当前队伍是否一致。"""
         if pre_cost is not None and pre_cost[0] == 0:
             logger.debug("当前队伍编队消耗为 0，需要重新编队")
             return False
@@ -1215,152 +1580,127 @@ class Formation(CustomAction):
             logger.debug("当前编队截图无效或为空白，回退标准编队流程")
             return False
 
-        raw_title = context.run_recognition(
-            "UtilsOCR",
-            current_image,
-            pipeline_override={
-                "UtilsOCR": {
-                    "recognition": {"param": {"threshold": 0.6, "roi": self.TITLE_ROI}}
-                }
-            },
-        )
-        filtered_titles = (
-            list(getattr(raw_title, "filtered_results", None) or [])
-            if raw_title
-            else []
-        )
-        all_titles = (
-            list(getattr(raw_title, "all_results", None) or []) if raw_title else []
-        )
-        raw_results = (
-            filtered_titles
-            if len(filtered_titles) >= 6 or len(filtered_titles) >= len(all_titles)
-            else all_titles
-        )
-        if not raw_results:
-            logger.debug("同队校验未识别到编队槽位标题，回退标准编队流程")
-            return False
-
-        title_results = self._normalize_title_boxes(list(raw_results), min_slots=6)
-        if len(title_results) < 6:
-            logger.debug(
-                f"同队校验仅识别到 {len(title_results)}/6 个槽位标题，回退标准编队流程"
-            )
-            return False
-
-        support_source_pos = None
-        for idx, title in enumerate(title_results):
-            if match_mgr.fuzzy_match(title.text, "SUPPORT"):
-                support_source_pos = idx + 1
-                break
-        if support_source_pos is None:
-            logger.debug("同队校验未定位到 SUPPORT 槽位，回退标准编队流程")
-            return False
-
         support_target_pos = self._get_support_target_pos(team_data)
-        if support_source_pos != support_target_pos:
-            logger.info(
-                f"当前队伍助战槽位(#{support_source_pos})与目标(#{support_target_pos})不一致，准备重新编队"
-            )
-            return False
-
         target_role_map = self._build_target_role_map(team_data, support_target_pos)
         own_slots = sorted(
             pos for pos, rkey in target_role_map.items() if rkey != "SUPPORT"
         )
-        empty_slots = [pos for pos in range(1, 7) if pos not in target_role_map]
-
-        img_w = current_image.shape[1]
-        col_bounds: dict[int, tuple[int, int]] = {}
-        half_w = 82
-        for idx, title in enumerate(title_results[:6]):
-            cx = int(title.box[0] + title.box[2] // 2)
-            col_x = max(0, cx - half_w)
-            col_w = min(img_w - col_x, 2 * half_w)
-            col_bounds[idx + 1] = (col_x, col_w)
-
-        if empty_slots:
-            bottom_ocr = context.run_recognition(
-                "UtilsOCR",
-                current_image,
-                pipeline_override={
-                    "UtilsOCR": {
-                        "recognition": {
-                            "param": {
-                                "roi": [20, 420, 1035, 265],
-                                "expected": [""],
-                            }
-                        }
-                    }
-                },
+        expected_chars = [
+            (
+                pos,
+                team_data.get("LEADER")
+                if target_role_map[pos] == "LEADER"
+                else team_data.get(target_role_map[pos]),
             )
-            bottom_items = (
-                (
-                    getattr(bottom_ocr, "all_results", None)
-                    or getattr(bottom_ocr, "filtered_results", None)
-                    or []
+            for pos in own_slots
+        ]
+        if not expected_chars or len(expected_chars) > len(self.TEAM_MODAL_SLOT_X):
+            logger.debug("目标队伍自有角色数量超出弹窗槽位上限，回退标准编队流程")
+            return False
+
+        if not self._open_team_modal_for_check(context):
+            logger.debug("未能打开队伍选择弹窗校验同队状态，回退标准编队流程")
+            return False
+
+        lang = str(getattr(self._session(context), "current_lang", "") or "cn")
+        modal_matched = False
+        closed_ok = False
+        try:
+            active_btn_box = None
+            modal_image = None
+            max_pages = 4
+            for page_idx in range(max_pages):
+                if getattr(getattr(context, "tasker", None), "stopping", False):
+                    return False
+                capture = context.tasker.controller.post_screencap().wait()
+                if hasattr(capture, "status") and not getattr(
+                    capture.status, "succeeded", True
+                ):
+                    return False
+                modal_image = context.tasker.controller.cached_image
+                if not self._is_real_nonblank_image(modal_image):
+                    return False
+
+                active_btn_box = self._find_active_modal_row_box(
+                    context, modal_image, lang=lang
                 )
-                if bottom_ocr
-                else []
-            )
-            # 确认底部状态栏 OCR 对当前已知占位槽位有实装响应，否则无法安全判定空位无多余成员
-            has_own_evidence = False
-            for pos in own_slots:
-                ox, ow = col_bounds[pos]
-                for item in bottom_items:
-                    box = getattr(item, "box", None)
-                    if not box or len(box) < 4:
-                        continue
-                    cx = box[0] + box[2] / 2
-                    if ox <= cx <= ox + ow and self._is_occupied_bottom_ocr_text(
-                        getattr(item, "text", "")
-                    ):
-                        has_own_evidence = True
-                        break
-                if has_own_evidence:
+                if active_btn_box is not None:
                     break
-            if not has_own_evidence:
-                logger.debug("无法确认空槽位状态，回退标准编队流程")
+
+                if page_idx + 1 < max_pages:
+                    context.run_action(
+                        "UtilsSwipe",
+                        box=self.TEAM_MODAL_STATUS_ROI,
+                        pipeline_override={
+                            "UtilsSwipe": {
+                                "action": {
+                                    "type": "Swipe",
+                                    "param": {
+                                        "begin": [450, 560, 10, 10],
+                                        "end": [450, 220, 10, 10],
+                                    },
+                                }
+                            }
+                        },
+                    )
+                    if not ActionContext.sleep_probe(context, 0, schedule=(0.35,)):
+                        return False
+
+            if active_btn_box is None or modal_image is None:
+                logger.debug("队伍选择弹窗中未定位到「选择中」行，回退标准编队流程")
                 return False
 
-            for pos in empty_slots:
-                ex, ew = col_bounds[pos]
-                if self._check_slot_has_extra_member(
-                    current_image, ex, ew, bottom_items
+            img_h = modal_image.shape[0]
+            row_cy = int(active_btn_box[1] + active_btn_box[3] // 2)
+            row_y0 = max(0, min(img_h - self.TEAM_MODAL_SLOT_H, row_cy - 44))
+
+            for idx, (pos, current_char) in enumerate(expected_chars):
+                x0 = self.TEAM_MODAL_SLOT_X[idx]
+                if not self._verify_modal_slot_character(
+                    context, modal_image, x0, row_y0, current_char
                 ):
+                    char_disp = (
+                        self._format_character_display(current_char)
+                        if isinstance(current_char, dict)
+                        else str(target_role_map[pos])
+                    )
                     logger.info(
-                        f"当前队伍{self._format_slot_label(pos)}存在多余成员，准备重新编队"
+                        f"当前队伍{self._format_slot_label(pos)}与目标角色「{char_disp}」不一致，准备重新编队"
                     )
                     return False
 
-        for pos in own_slots:
-            col_x, col_w = col_bounds[pos]
-            role_key = target_role_map[pos]
-            current_char = (
-                team_data.get("LEADER")
-                if role_key == "LEADER"
-                else team_data.get(role_key)
-            )
-            if not self._verify_slot_character(
-                context, current_image, col_x, col_w, current_char
-            ):
-                char_disp = (
-                    self._format_character_display(current_char)
-                    if isinstance(current_char, dict)
-                    else str(role_key)
-                )
-                logger.info(
-                    f"当前队伍{self._format_slot_label(pos)}与目标角色「{char_disp}」不一致，准备重新编队"
-                )
-                return False
-            ar_name = current_char.get("AR") if isinstance(current_char, dict) else None
-            if ar_name and not self._verify_slot_ar(
-                context, current_image, col_x, col_w, ar_name
-            ):
-                logger.info(
-                    f"当前队伍{self._format_slot_label(pos)}装备 AR 与目标「{ar_name}」不一致，准备重新编队"
-                )
-                return False
+            for extra_idx in range(len(expected_chars), len(self.TEAM_MODAL_SLOT_X)):
+                x0 = self.TEAM_MODAL_SLOT_X[extra_idx]
+                if self._check_modal_slot_has_extra_member(modal_image, x0, row_y0):
+                    logger.info("当前队伍存在多余成员，准备重新编队")
+                    return False
+
+            modal_matched = True
+        finally:
+            closed_ok = self._close_team_modal_for_check(context)
+
+        if not modal_matched:
+            return False
+        if not closed_ok:
+            logger.warning("校验同队后关闭队伍选择弹窗失败，回退标准编队流程")
+            return False
+
+        # 关闭弹窗后如有配置工会或 AR，再用极轻量特征匹配核对（全程零底栏大面积 OCR）。
+        need_post_check = bool(team_data.get("community")) or any(
+            isinstance(char_cfg, dict) and char_cfg.get("AR")
+            for _, char_cfg in expected_chars
+        )
+        if not need_post_check:
+            return True
+
+        capture = context.tasker.controller.post_screencap().wait()
+        if hasattr(capture, "status") and not getattr(
+            capture.status, "succeeded", True
+        ):
+            return False
+        formation_image = context.tasker.controller.cached_image
+        if not self._is_real_nonblank_image(formation_image):
+            return False
 
         team_community = team_data.get("community")
         if team_community:
@@ -1370,7 +1710,7 @@ class Formation(CustomAction):
                 return False
             comm_res = context.run_recognition(
                 "UtilsFeatureMatch",
-                current_image,
+                formation_image,
                 pipeline_override={
                     "UtilsFeatureMatch": {
                         "recognition": {
@@ -1393,6 +1733,59 @@ class Formation(CustomAction):
                     f"当前队伍工会与目标「{team_community}」不一致，准备重新编队"
                 )
                 return False
+
+        ar_slots = [
+            (pos, char_cfg.get("AR"))
+            for pos, char_cfg in expected_chars
+            if isinstance(char_cfg, dict) and char_cfg.get("AR")
+        ]
+        if ar_slots:
+            raw_title = context.run_recognition(
+                "UtilsOCR",
+                formation_image,
+                pipeline_override={
+                    "UtilsOCR": {
+                        "recognition": {
+                            "param": {"threshold": 0.6, "roi": self.TITLE_ROI}
+                        }
+                    }
+                },
+            )
+            raw_titles = (
+                list(getattr(raw_title, "filtered_results", None) or [])
+                if raw_title
+                else []
+            )
+            title_results = self._normalize_title_boxes(raw_titles, min_slots=6)
+            if len(title_results) < 6:
+                return False
+            support_source_pos = next(
+                (
+                    idx + 1
+                    for idx, title in enumerate(title_results)
+                    if match_mgr.fuzzy_match(title.text, "SUPPORT")
+                ),
+                None,
+            )
+            if support_source_pos != support_target_pos:
+                logger.info(
+                    f"当前队伍助战槽位(#{support_source_pos})与目标(#{support_target_pos})不一致，准备重新编队"
+                )
+                return False
+            img_w = formation_image.shape[1]
+            half_w = 82
+            for pos, ar_name in ar_slots:
+                title = title_results[pos - 1]
+                cx = int(title.box[0] + title.box[2] // 2)
+                col_x = max(0, cx - half_w)
+                col_w = min(img_w - col_x, 2 * half_w)
+                if not self._verify_slot_ar(
+                    context, formation_image, col_x, col_w, ar_name
+                ):
+                    logger.info(
+                        f"当前队伍{self._format_slot_label(pos)}装备 AR 与目标「{ar_name}」不一致，准备重新编队"
+                    )
+                    return False
 
         return True
 

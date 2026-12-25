@@ -4,7 +4,7 @@ from maa.context import Context
 from pathlib import Path
 import json
 import re
-from utils import logger, timeout_mgr, info_share
+from utils import logger, timeout_mgr, info_share, data_io
 
 try:
     import numpy as np
@@ -244,8 +244,20 @@ class QuestSelect(CustomAction):
             lang = str(getattr(session, "current_lang", "") or "cn")
             cost = cls._extract_row_ap_cost(context, ocr_res, selected_box, lang=lang)
             session.stage_ap_cost = cost
+            try:
+                resources = data_io.read_app_state("resources", {})
+                ap_goal.seed_session_ap_from_resources(session, resources)
+            except Exception:
+                pass
+            rem_ap = getattr(session, "remaining_ap", None)
+            upper_ap = ap_goal.safe_nonneg_int(getattr(session, "ap_upper_limit", 0), 0)
             if cost > 0:
-                logger.info(f"选关识别到单局消耗体力: {cost} AP")
+                rem_hint = (
+                    f"，当前剩余体力 {rem_ap}/{upper_ap}"
+                    if rem_ap is not None and upper_ap > 0
+                    else (f"，当前剩余体力 {rem_ap}" if rem_ap is not None else "")
+                )
+                logger.info(f"选关识别到单局消耗体力 {cost} 体力{rem_hint}")
 
     @staticmethod
     def _click_box(context: Context, box):

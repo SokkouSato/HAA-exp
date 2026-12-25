@@ -10,6 +10,7 @@ public partial class SettingsView : UserControl
 {
     private SettingsViewModel? _boundVm;
     private string? _pendingScrollSectionKey;
+    private DispatcherOperation? _pendingScrollOp;
 
     public SettingsView()
     {
@@ -23,28 +24,31 @@ public partial class SettingsView : UserControl
             _boundVm.ScrollToSectionRequested -= OnScrollToSectionRequested;
 
         _pendingScrollSectionKey = null;
+        _pendingScrollOp?.Abort();
+        _pendingScrollOp = null;
         _boundVm = DataContext as SettingsViewModel;
         if (_boundVm is not null)
             _boundVm.ScrollToSectionRequested += OnScrollToSectionRequested;
     }
 
+    private FrameworkElement? ResolveSectionElement(string? sectionKey) => sectionKey switch
+    {
+        "Connection" => SectionConnection,
+        "Startup" => SectionStartup,
+        "Resource" => SectionResource,
+        "Schedule" => SectionSchedule,
+        "UiAndLog" => SectionUiAndLog,
+        "Update" => SectionUpdate,
+        "Feedback" => SectionFeedback,
+        "About" => SectionAbout,
+        "Profiles" => SectionProfiles,
+        "Performance" => SectionPerformance,
+        _ => null
+    };
+
     private void OnScrollToSectionRequested(string sectionKey)
     {
-        FrameworkElement? target = sectionKey switch
-        {
-            "Connection" => SectionConnection,
-            "Startup" => SectionStartup,
-            "Resource" => SectionResource,
-            "Schedule" => SectionSchedule,
-            "UiAndLog" => SectionUiAndLog,
-            "Update" => SectionUpdate,
-            "Feedback" => SectionFeedback,
-            "About" => SectionAbout,
-            "Profiles" => SectionProfiles,
-            "Performance" => SectionPerformance,
-            _ => null
-        };
-
+        var target = ResolveSectionElement(sectionKey);
         if (target is null || target.Visibility != Visibility.Visible)
             return;
 
@@ -52,18 +56,21 @@ public partial class SettingsView : UserControl
         if (target is Expander exp && !exp.IsExpanded)
         {
             exp.IsExpanded = true;
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (string.Equals(_pendingScrollSectionKey, sectionKey, StringComparison.Ordinal) &&
-                    target.Visibility == Visibility.Visible)
-                {
-                    TransitionHelper.SmoothBringIntoView(SettingsScrollViewer, target);
-                }
-            }, DispatcherPriority.Loaded);
+            _pendingScrollOp?.Abort();
+            _pendingScrollOp = Dispatcher.BeginInvoke(ExecutePendingScroll, DispatcherPriority.Loaded);
             return;
         }
 
-        TransitionHelper.SmoothBringIntoView(SettingsScrollViewer, target);
+        if (_pendingScrollOp is null || _pendingScrollOp.Status != DispatcherOperationStatus.Pending)
+            _pendingScrollOp = Dispatcher.BeginInvoke(ExecutePendingScroll, DispatcherPriority.Input);
+    }
+
+    private void ExecutePendingScroll()
+    {
+        _pendingScrollOp = null;
+        var resolved = ResolveSectionElement(_pendingScrollSectionKey);
+        if (resolved is not null && resolved.Visibility == Visibility.Visible)
+            TransitionHelper.SmoothBringIntoView(SettingsScrollViewer, resolved);
     }
 
     internal static bool ShouldAllowBringIntoView(object? originalSource, object? keyboardFocusedElement)

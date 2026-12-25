@@ -523,7 +523,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
     public ObservableCollection<LogRunCard> LogCards { get; } = [];
     public ObservableCollection<LogCardRowViewModel> FlatLogCardRows { get; } = [];
     public bool HasLogs => VisibleLogs.Count > 0;
-    public IReadOnlyList<InterfaceTaskConfig> TaskTemplates => _interfaceDoc.Tasks;
+    public IReadOnlyList<TaskTemplatePreset> TaskTemplates { get; }
     private List<string> _presetFileNames = [];
     private bool _isCustomFormationEnabled;
     private bool _isCustomSupportEnabled;
@@ -553,10 +553,11 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         _dialogs = dialogs;
         _profile = configStore.Current.GetActiveProfile();
         PostAction = new PostActionViewModel(configStore, dialogs);
+        TaskTemplates = TaskPresetCatalog.GetTemplates(interfaceDoc);
 
         SelectTaskCommand = new RelayCommand<TaskItemViewModel>(SelectTask);
         SelectPostActionCommand = new RelayCommand(SelectPostAction);
-        AddTaskCommand = new RelayCommand<InterfaceTaskConfig>(AddTaskFromTemplate, _ => !IsRunning);
+        AddTaskCommand = new RelayCommand<object>(AddTaskFromTemplate, _ => !IsRunning);
         DuplicateTaskCommand = new RelayCommand<TaskItemViewModel>(DuplicateTask, _ => !IsRunning);
         RenameTaskCommand = new RelayCommand<TaskItemViewModel>(RenameTask, _ => !IsRunning);
         DeleteTaskCommand = new RelayCommand<TaskItemViewModel>(DeleteTask, _ => !IsRunning);
@@ -615,7 +616,7 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
 
     public RelayCommand<TaskItemViewModel> SelectTaskCommand { get; }
     public RelayCommand SelectPostActionCommand { get; }
-    public RelayCommand<InterfaceTaskConfig> AddTaskCommand { get; }
+    public RelayCommand<object> AddTaskCommand { get; }
     public RelayCommand<TaskItemViewModel> DuplicateTaskCommand { get; }
     public RelayCommand<TaskItemViewModel> RenameTaskCommand { get; }
     public RelayCommand<TaskItemViewModel> DeleteTaskCommand { get; }
@@ -1685,21 +1686,38 @@ public sealed class TaskQueueViewModel : ObservableObject, IDropTarget, IDisposa
         }
     }
 
-    private void AddTaskFromTemplate(InterfaceTaskConfig? template)
+    private void AddTaskFromTemplate(object? template)
     {
         if (IsRunning || template is null) return;
-        var entry = new TaskEntryConfig
+
+        TaskEntryConfig entry;
+        string displayLabel;
+        if (template is TaskTemplatePreset preset)
         {
-            InstanceId = TaskEntryConfig.CreateInstanceId(),
-            TaskTypeId = template.Entry,
-            DisplayName = template.Name,
-            Entry = template.Entry,
-            Enabled = true
-        };
+            entry = preset.CreateTaskEntry(enabledOverride: true);
+            displayLabel = preset.Label;
+        }
+        else if (template is InterfaceTaskConfig spec)
+        {
+            entry = new TaskEntryConfig
+            {
+                InstanceId = TaskEntryConfig.CreateInstanceId(),
+                TaskTypeId = spec.Entry,
+                DisplayName = spec.Name,
+                Entry = spec.Entry,
+                Enabled = true
+            };
+            displayLabel = spec.Label;
+        }
+        else
+        {
+            return;
+        }
+
         _profile.Tasks.Add(entry);
         var vm = new TaskItemViewModel(
             entry,
-            template.Label,
+            displayLabel,
             OnTaskEnabledChanged,
             isStartupTask: _interfaceDoc.GetTaskCapabilities(entry.EffectiveTaskTypeId).IsStartupPanel);
         Tasks.Add(vm);

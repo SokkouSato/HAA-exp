@@ -2077,6 +2077,90 @@ public static class RunnerTests
             Assert.Equal(1280, fallbackEntry!.Thumbnail!.Width);
             Assert.Equal(0, fallbackEntry.Thumbnail.RawBgrData[0]);
         });
+
+        runner.Add("Runner.PathScopedSingleInstance_AllowsDifferentInstallPathsAndBlocksSamePathDuplicates", () =>
+        {
+            var tag = Guid.NewGuid().ToString("N");
+            var dirA = Path.Combine(Path.GetTempPath(), $"haa-multi-{tag}", "InstA");
+            var dirAVariant = dirA.ToLowerInvariant() + Path.DirectorySeparatorChar;
+            var dirASlashVariant = dirA.Replace('\\', '/') + "/";
+            var dirB = Path.Combine(Path.GetTempPath(), $"haa-multi-{tag}", "InstB");
+
+            Assert.Equal(
+                SingleInstanceGuard.NormalizeInstallDirectory(dirA),
+                SingleInstanceGuard.NormalizeInstallDirectory(dirAVariant));
+            Assert.Equal(
+                SingleInstanceGuard.NormalizeInstallDirectory(dirA),
+                SingleInstanceGuard.NormalizeInstallDirectory(dirASlashVariant));
+            Assert.False(string.Equals(
+                SingleInstanceGuard.NormalizeInstallDirectory(dirA),
+                SingleInstanceGuard.NormalizeInstallDirectory(dirB),
+                StringComparison.Ordinal));
+
+            Assert.Equal(
+                SingleInstanceGuard.BuildMutexNameForDirectory(dirA),
+                SingleInstanceGuard.BuildMutexNameForDirectory(dirAVariant));
+            Assert.False(string.Equals(
+                SingleInstanceGuard.BuildMutexNameForDirectory(dirA),
+                SingleInstanceGuard.BuildMutexNameForDirectory(dirB),
+                StringComparison.Ordinal));
+
+            var activatedA = new ManualResetEventSlim(false);
+            var activatedB = new ManualResetEventSlim(false);
+            var payloadsA = new List<ScheduleTriggerPayload>();
+            var payloadsB = new List<ScheduleTriggerPayload>();
+            var payloadAEvent = new ManualResetEventSlim(false);
+
+            using (var guardA = SingleInstanceGuard.TryAcquireForDirectory(dirA))
+            {
+                Assert.True(guardA.IsPrimaryInstance);
+                guardA.StartActivationListener(
+                    onActivationRequested: () => activatedA.Set(),
+                    onScheduleTriggerReceived: p =>
+                    {
+                        lock (payloadsA) payloadsA.Add(p);
+                        payloadAEvent.Set();
+                    });
+
+                using var guardB = SingleInstanceGuard.TryAcquireForDirectory(dirB);
+                Assert.True(guardB.IsPrimaryInstance, "Installation in a distinct directory must acquire primary cleanly.");
+                Assert.False(string.Equals(guardA.MutexName, guardB.MutexName, StringComparison.Ordinal));
+                Assert.False(string.Equals(guardA.ActivationEventName, guardB.ActivationEventName, StringComparison.Ordinal));
+                Assert.False(string.Equals(guardA.PipeName, guardB.PipeName, StringComparison.Ordinal));
+
+                guardB.StartActivationListener(
+                    onActivationRequested: () => activatedB.Set(),
+                    onScheduleTriggerReceived: p => { lock (payloadsB) payloadsB.Add(p); });
+
+                // Same-directory duplicate (with casing + trailing slash variance) is blocked and signals ONLY dirA
+                using var dupA = SingleInstanceGuard.TryAcquireForDirectory(dirAVariant);
+                Assert.False(dupA.IsPrimaryInstance, "Second launch in same directory must be blocked.");
+                Assert.Equal(guardA.MutexName, dupA.MutexName);
+                Assert.Equal(guardA.PipeName, dupA.PipeName);
+
+                Assert.True(dupA.TrySignalPrimaryInstance());
+                Assert.True(activatedA.Wait(TimeSpan.FromSeconds(2)));
+                Assert.False(activatedB.IsSet, "Same-directory activation must never wake a different installation directory.");
+
+                var triggerA = new ScheduleTriggerPayload(true, 1, new DateTime(2026, 12, 25, 8, 0, 0, DateTimeKind.Local));
+                Assert.True(dupA.TrySignalPrimaryInstance(triggerA));
+                Assert.True(payloadAEvent.Wait(TimeSpan.FromSeconds(3)));
+                lock (payloadsA)
+                {
+                    Assert.Equal(1, payloadsA.Count);
+                    Assert.Equal(1, payloadsA[0].ScheduleSlotIndex);
+                }
+                lock (payloadsB)
+                    Assert.Equal(0, payloadsB.Count);
+
+                // Distinct directory duplicate is blocked against dirB only
+                using var dupB = SingleInstanceGuard.TryAcquireForDirectory(dirB);
+                Assert.False(dupB.IsPrimaryInstance);
+            }
+
+            using var relaunchedA = SingleInstanceGuard.TryAcquireForDirectory(dirA);
+            Assert.True(relaunchedA.IsPrimaryInstance);
+        });
     }
 
     private sealed class DelegateRuntimeFactory(Func<IMaaSession> factory) : IMaaRuntimeFactory

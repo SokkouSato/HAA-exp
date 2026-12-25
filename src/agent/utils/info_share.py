@@ -97,6 +97,10 @@ class SessionState:
     completed_runs: int = 0
     stage_ap_cost: int = 0
     consumed_ap: int = 0
+    remaining_ap: int | None = None
+    ap_upper_limit: int = 0
+    last_loot_summary: str = ""
+    last_loot_run_index: int = 0
     challenge_goal_mode: str = ""
     challenge_goal_value: int = 0
     leader_pos: list = field(default_factory=list)
@@ -112,6 +116,10 @@ class SessionState:
         self.completed_runs = 0
         self.stage_ap_cost = 0
         self.consumed_ap = 0
+        self.remaining_ap = None
+        self.ap_upper_limit = 0
+        self.last_loot_summary = ""
+        self.last_loot_run_index = 0
         self.challenge_goal_mode = ""
         self.challenge_goal_value = 0
         self.drink_times = _default_drink_times()
@@ -127,6 +135,10 @@ class SessionState:
         self.completed_runs = 0
         self.stage_ap_cost = 0
         self.consumed_ap = 0
+        self.remaining_ap = None
+        self.ap_upper_limit = 0
+        self.last_loot_summary = ""
+        self.last_loot_run_index = 0
         self.challenge_goal_mode = ""
         self.challenge_goal_value = 0
         self.leader_pos = []

@@ -11,7 +11,16 @@ namespace Haa.Wpf.Infrastructure;
 /// </summary>
 public static class TransitionHelper
 {
+    private const int MaxAnimationFrameRate = 60;
+    private static readonly CubicEase SharedEaseOut = CreateFrozenEaseOut();
     private static readonly ConditionalWeakTable<ScrollViewer, ScrollOffsetProxy> ActiveScrollProxies = new();
+
+    private static CubicEase CreateFrozenEaseOut()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
 
     public static string CurrentSpeed { get; private set; } = "Normal";
 
@@ -55,12 +64,11 @@ public static class TransitionHelper
             element.RenderTransform = transform;
         }
 
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-
         if (animateOpacity)
         {
             element.Opacity = 0;
-            var opacityAnim = new DoubleAnimation(0, 1, new Duration(dur)) { EasingFunction = ease };
+            var opacityAnim = new DoubleAnimation(0, 1, new Duration(dur)) { EasingFunction = SharedEaseOut };
+            Timeline.SetDesiredFrameRate(opacityAnim, MaxAnimationFrameRate);
             element.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
         }
         else
@@ -72,8 +80,9 @@ public static class TransitionHelper
         var slideDur = animateOpacity ? dur : TimeSpan.FromMilliseconds(Math.Min(dur.TotalMilliseconds, 140));
         if (Math.Abs(offsetX) > 0.1)
         {
-            transform.BeginAnimation(TranslateTransform.XProperty,
-                new DoubleAnimation(offsetX, 0, new Duration(slideDur)) { EasingFunction = ease });
+            var animX = new DoubleAnimation(offsetX, 0, new Duration(slideDur)) { EasingFunction = SharedEaseOut };
+            Timeline.SetDesiredFrameRate(animX, MaxAnimationFrameRate);
+            transform.BeginAnimation(TranslateTransform.XProperty, animX);
         }
         else
         {
@@ -83,8 +92,9 @@ public static class TransitionHelper
 
         if (Math.Abs(offsetY) > 0.1)
         {
-            transform.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(offsetY, 0, new Duration(slideDur)) { EasingFunction = ease });
+            var animY = new DoubleAnimation(offsetY, 0, new Duration(slideDur)) { EasingFunction = SharedEaseOut };
+            Timeline.SetDesiredFrameRate(animY, MaxAnimationFrameRate);
+            transform.BeginAnimation(TranslateTransform.YProperty, animY);
         }
         else
         {
@@ -111,25 +121,14 @@ public static class TransitionHelper
             var desiredOffset = Math.Clamp(viewer.VerticalOffset + pt.Y - 8, 0, viewer.ScrollableHeight);
             var currentOffset = viewer.VerticalOffset;
 
-            if (ActiveScrollProxies.TryGetValue(viewer, out var previousProxy))
-                previousProxy.Cancel();
+            var proxy = ActiveScrollProxies.GetValue(viewer, static v => new ScrollOffsetProxy(v));
+            proxy.Cancel();
 
             if (Math.Abs(desiredOffset - currentOffset) < 1)
                 return;
 
-            if (Duration <= TimeSpan.Zero)
-            {
-                viewer.ScrollToVerticalOffset(desiredOffset);
-                return;
-            }
-
-            var scrollDur = TimeSpan.FromMilliseconds(
-                Math.Clamp(Duration.TotalMilliseconds * 0.55, 60, 140));
-            var proxy = previousProxy ?? new ScrollOffsetProxy(viewer);
-            if (previousProxy is null)
-                ActiveScrollProxies.Add(viewer, proxy);
-
-            proxy.AnimateTo(currentOffset, desiredOffset, scrollDur);
+            // Single-pass offset update avoids per-frame Arrange/Render thrashing over large non-virtualized forms.
+            proxy.JumpTo(desiredOffset);
         }
         catch
         {
@@ -138,41 +137,10 @@ public static class TransitionHelper
 
     private sealed class ScrollOffsetProxy(ScrollViewer viewer) : FrameworkElement
     {
-        private int _generation;
-
-        public static readonly DependencyProperty OffsetProperty = DependencyProperty.Register(
-            nameof(Offset),
-            typeof(double),
-            typeof(ScrollOffsetProxy),
-            new PropertyMetadata(0.0, (d, e) => ((ScrollOffsetProxy)d).OnOffsetChanged((double)e.NewValue)));
-
-        public double Offset
-        {
-            get => (double)GetValue(OffsetProperty);
-            set => SetValue(OffsetProperty, value);
-        }
-
         public void Cancel()
         {
-            _generation++;
-            BeginAnimation(OffsetProperty, null);
         }
 
-        public void AnimateTo(double from, double to, TimeSpan duration)
-        {
-            var gen = ++_generation;
-            var anim = new DoubleAnimation(from, to, new Duration(duration))
-            {
-                EasingFunction = new QuinticEase { EasingMode = EasingMode.EaseOut }
-            };
-            anim.Completed += (_, _) =>
-            {
-                if (_generation == gen)
-                    viewer.ScrollToVerticalOffset(to);
-            };
-            BeginAnimation(OffsetProperty, anim);
-        }
-
-        private void OnOffsetChanged(double val) => viewer.ScrollToVerticalOffset(val);
+        public void JumpTo(double targetOffset) => viewer.ScrollToVerticalOffset(targetOffset);
     }
 }

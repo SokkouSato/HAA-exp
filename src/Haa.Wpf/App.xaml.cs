@@ -43,10 +43,12 @@ public partial class App : Application
         };
         DispatcherUnhandledException += OnDispatcherUnhandledException;
 
-        // 1. Single-instance guard (skip in smoke-ui mode if another instance exists)
+        // 1. Path-scoped single-instance guard (skip in smoke-ui mode if another instance exists).
+        //    Installations in different directories use isolated mutex/IPC names and may run concurrently;
+        //    re-launching from the same directory activates the existing instance or forwards --autorun.
         if (!_smokeUiMode)
         {
-            _singleInstanceGuard = SingleInstanceGuard.TryAcquire();
+            _singleInstanceGuard = SingleInstanceGuard.TryAcquireForDirectory();
             if (!_singleInstanceGuard.IsPrimaryInstance)
             {
                 if (_launchOptions.AutoRun)
@@ -60,7 +62,7 @@ public partial class App : Application
                 else
                 {
                     if (!_singleInstanceGuard.TrySignalPrimaryInstance())
-                        MessageBox.Show("HAA 已在运行中，请勿重复启动。", "HAA", MessageBoxButton.OK, MessageBoxImage.Information);
+                        MessageBox.Show("当前目录的 HAA 已在运行中，请勿重复启动。", "HAA", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
                 _singleInstanceGuard.Dispose();
                 _singleInstanceGuard = null;

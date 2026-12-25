@@ -331,13 +331,22 @@ class FormationFixesTests(unittest.TestCase):
         self.assertTrue(ready)
         self.assertEqual(cost, (0, 98))
 
-    def _make_nonblank_formation_ctx(self, *, filled_cols=(0,)):
+    def _make_nonblank_formation_ctx(self, *, filled_modal_slots=(0,)):
         ctx = self._make_ctx()
-        img = _make_bgr_frame(homepage=False)
-        for col_idx in filled_cols:
-            x0 = 20 + col_idx * 172
-            img[150:550, x0 : x0 + 140] = 128
-        ctx.tasker.controller.cached_image = img
+        # Formation background frame (non-blank)
+        form_img = _make_bgr_frame(homepage=False)
+        form_img[150:550, 20:160] = 128
+        # Modal frame with white background on trailing empty slots and rich pixels on filled slots
+        modal_img = np.full((720, 1280, 3), 232, dtype=np.uint8)
+        for slot_idx in filled_modal_slots:
+            x0 = self.action.TEAM_MODAL_SLOT_X[slot_idx]
+            modal_img[198 : 198 + 88, x0 : x0 + 88] = 90
+            # Give non-uniform portrait texture so std >= 24
+            modal_img[210:270, x0 + 10 : x0 + 70] = 160
+        ctx._form_img = form_img
+        ctx._modal_img = modal_img
+        ctx._modal_open = False
+        ctx.tasker.controller.cached_image = form_img
         return ctx
 
     @staticmethod
@@ -349,8 +358,10 @@ class FormationFixesTests(unittest.TestCase):
             for i, lbl in enumerate(labels)
         ]
 
-    def test_matching_team_skips_disband_and_rebuild_via_avatar_identifier(self):
-        ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
+    def test_matching_team_via_modal_skips_disband_and_never_runs_large_bottom_ocr(
+        self,
+    ):
+        ctx = self._make_nonblank_formation_ctx(filled_modal_slots=(0,))
         self.action.AR_DATA = {
             "ar_coin": {"rarity": 4, "path": "ar/ar_coin.png"},
         }
@@ -369,6 +380,25 @@ class FormationFixesTests(unittest.TestCase):
             str(target).upper() in str(text).upper()
         )
         self.module.logger.success.reset_mock()
+        seen_rois = []
+
+        def run_task(entry, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            if param.get("roi") == self.action.TEAM_BTN_ROI:
+                ctx._modal_open = True
+                ctx.tasker.controller.cached_image = ctx._modal_img
+            return _task_result(True)
+
+        def run_action(entry, box=None, pipeline_override=None):
+            if box and len(box) >= 4 and box[0] >= 998 and box[1] < 200:
+                ctx._modal_open = False
+                ctx.tasker.controller.cached_image = ctx._form_img
+            return NS(success=True)
 
         def recognize(entry, image, pipeline_override=None):
             param = (
@@ -378,46 +408,54 @@ class FormationFixesTests(unittest.TestCase):
                 .get("param", {})
             )
             roi = param.get("roi")
+            if roi:
+                seen_rois.append(list(roi))
             if roi == self.action.TEAM_COST_ROI:
                 return _ocr(("24/98", [1130, 510, 80, 30]))
+            if entry == "Global.TeamSelectClose":
+                return (
+                    NS(hit=True, box=[1194, 55, 55, 30])
+                    if ctx._modal_open
+                    else NS(hit=False)
+                )
+            if roi == self.action.TEAM_MODAL_STATUS_ROI:
+                return _ocr(("选择中", [1039, 202, 159, 82]))
             if roi == self.action.TITLE_ROI:
                 return NS(
                     filtered_results=titles,
                     all_results=titles,
                     best_result=titles[0],
                 )
-            if roi == [20, 420, 1035, 265]:
-                # Only slot #1 (LEADER) has AR button; slots 2, 3, 5, 6 are empty
-                return _ocr(("AR", [65, 610, 50, 26]))
             if entry == "UtilsFeatureMatch" and roi == [1086, 87, 189, 400]:
                 return NS(hit=True, best_result=NS(box=[1100, 120, 80, 80]))
             return _ocr()
 
+        ctx.run_task.side_effect = run_task
+        ctx.run_action.side_effect = run_action
         ctx.run_recognition.side_effect = recognize
         fake_ai = NS(
             load_v2_index=Mock(return_value={"ready": True}),
             identify_avatar_fast=Mock(
-                side_effect=lambda crop: (
-                    {
-                        "matched": True,
-                        "character_name": "moritaka",
-                        "character_id": 4,
-                        "element": "hero",
-                        "element_unknown": False,
-                    }
-                    if float(crop.mean()) > 10.0
-                    else {"matched": False}
-                )
+                return_value={
+                    "matched": True,
+                    "character_name": "moritaka",
+                    "character_id": 4,
+                    "element": "hero",
+                    "element_unknown": False,
+                    "score": 0.98,
+                }
             ),
             identify_ar_fast=Mock(return_value={"matched": True, "ar_key": "ar_coin"}),
         )
 
         with (
             patch.object(self.module, "avatar_identifier", fake_ai),
+            patch.object(self.module, "tiny_ocr_ctypes", None),
             patch.object(
                 self.module.data_io, "find_target_files", return_value=payload
             ),
             patch.object(self.action, "_validate_team_resources", return_value=[]),
+            patch.object(self.module.ActionContext, "sleep_probe", return_value=True),
         ):
             ok = self.action.run(
                 ctx,
@@ -428,26 +466,176 @@ class FormationFixesTests(unittest.TestCase):
             )
 
         self.assertTrue(ok)
-        # Never disbands or clicks character selection slots
-        ctx.run_task.assert_not_called()
-        ctx.run_action.assert_not_called()
+        # Never runs large bottom OCR [20, 420, 1035, 265] and never disbands
+        self.assertNotIn([20, 420, 1035, 265], seen_rois)
+        self.assertIn(self.action.TEAM_MODAL_STATUS_ROI, seen_rois)
+        disband_calls = [
+            c
+            for c in ctx.run_task.call_args_list
+            if (
+                c.kwargs.get("pipeline_override", {})
+                .get("UtilsOCR", {})
+                .get("recognition", {})
+                .get("param", {})
+                .get("roi")
+                == self.action.DISBAND_ROI
+            )
+        ]
+        self.assertEqual(disband_calls, [])
         success_msgs = [
             str(c.args[0]) for c in self.module.logger.success.call_args_list if c.args
         ]
         self.assertTrue(any("跳过解散与重编" in m for m in success_msgs), success_msgs)
 
-    def test_matching_team_skips_disband_via_traversematch_fallback(self):
-        ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
+    def test_matching_team_without_ar_skips_title_ocr_and_uses_tiny_ocr_on_modal(self):
+        ctx = self._make_nonblank_formation_ctx(filled_modal_slots=(0, 1))
+        self.action.CHAR_DATA["marchosias"] = {
+            "03": {
+                "element": "fire",
+                "rarity": 4,
+                "weapon": "slash",
+                "path": "character/marchosias/03",
+            }
+        }
+        payload = {
+            "team": {
+                "LEADER": {"name": "moritaka", "id": 4},
+                "2": {"name": "marchosias", "id": 3},
+                "SUPPORT": {"position": 4},
+            }
+        }
+        seen_rois = []
+
+        def run_task(entry, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            if param.get("roi") == self.action.TEAM_BTN_ROI:
+                ctx._modal_open = True
+                ctx.tasker.controller.cached_image = ctx._modal_img
+            return _task_result(True)
+
+        def run_action(entry, box=None, pipeline_override=None):
+            if box and len(box) >= 4 and box[0] >= 998 and box[1] < 200:
+                ctx._modal_open = False
+                ctx.tasker.controller.cached_image = ctx._form_img
+            return NS(success=True)
+
+        def recognize(entry, image, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            roi = param.get("roi")
+            if roi:
+                seen_rois.append(list(roi))
+            if roi == self.action.TEAM_COST_ROI:
+                return _ocr(("48/60", [1130, 510, 80, 30]))
+            if entry == "Global.TeamSelectClose":
+                return (
+                    NS(hit=True, box=[1194, 55, 55, 30])
+                    if ctx._modal_open
+                    else NS(hit=False)
+                )
+            return _ocr()
+
+        ctx.run_task.side_effect = run_task
+        ctx.run_action.side_effect = run_action
+        ctx.run_recognition.side_effect = recognize
+
+        fake_engine = Mock(
+            recognize_batch_bgr=Mock(
+                return_value=[
+                    ("选择中", 0.98),
+                    ("选择", 0.99),
+                    ("选择", 0.99),
+                    ("选择", 0.99),
+                ]
+            )
+        )
+        fake_tiny_mod = NS(try_get_engine=Mock(return_value=fake_engine))
+        slot_calls = {"n": 0}
+
+        def _identify(crop):
+            slot_calls["n"] += 1
+            if slot_calls["n"] == 1:
+                return {
+                    "matched": True,
+                    "character_name": "moritaka",
+                    "character_id": 4,
+                    "element": "hero",
+                    "element_unknown": False,
+                    "score": 0.98,
+                }
+            return {
+                "matched": True,
+                "character_name": "marchosias",
+                "character_id": 3,
+                "element": "fire",
+                "element_unknown": False,
+                "score": 0.99,
+            }
+
+        fake_ai = NS(
+            load_v2_index=Mock(return_value={"ready": True}),
+            identify_avatar_fast=Mock(side_effect=_identify),
+        )
+
+        with (
+            patch.object(self.module, "avatar_identifier", fake_ai),
+            patch.object(self.module, "tiny_ocr_ctypes", fake_tiny_mod),
+            patch.object(
+                self.module.data_io, "find_target_files", return_value=payload
+            ),
+            patch.object(self.action, "_validate_team_resources", return_value=[]),
+            patch.object(self.module.ActionContext, "sleep_probe", return_value=True),
+        ):
+            ok = self.action.run(
+                ctx,
+                NS(
+                    node_name="Global.AutoCombat.Formation",
+                    custom_action_param="preset.json",
+                ),
+            )
+
+        self.assertTrue(ok)
+        fake_engine.recognize_batch_bgr.assert_called_once()
+        # Neither TITLE_ROI nor large bottom OCR nor TEAM_MODAL_STATUS_ROI PaddleOCR ran
+        self.assertNotIn(self.action.TITLE_ROI, seen_rois)
+        self.assertNotIn([20, 420, 1035, 265], seen_rois)
+        self.assertNotIn(self.action.TEAM_MODAL_STATUS_ROI, seen_rois)
+
+    def test_matching_team_skips_disband_via_traversematch_fallback_in_modal(self):
+        ctx = self._make_nonblank_formation_ctx(filled_modal_slots=(0,))
         payload = {
             "team": {
                 "LEADER": {"name": "moritaka", "id": 4},
                 "SUPPORT": {"position": 4},
             }
         }
-        titles = self._sample_title_results(support_pos=4)
-        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
-            str(target).upper() in str(text).upper()
-        )
+
+        def run_task(entry, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            if param.get("roi") == self.action.TEAM_BTN_ROI:
+                ctx._modal_open = True
+                ctx.tasker.controller.cached_image = ctx._modal_img
+            return _task_result(True)
+
+        def run_action(entry, box=None, pipeline_override=None):
+            if box and len(box) >= 4 and box[0] >= 998 and box[1] < 200:
+                ctx._modal_open = False
+                ctx.tasker.controller.cached_image = ctx._form_img
+            return NS(success=True)
 
         def recognize(entry, image, pipeline_override=None):
             param = (
@@ -459,26 +647,34 @@ class FormationFixesTests(unittest.TestCase):
             roi = param.get("roi")
             if roi == self.action.TEAM_COST_ROI:
                 return _ocr(("24/98", [1130, 510, 80, 30]))
-            if roi == self.action.TITLE_ROI:
-                return NS(
-                    filtered_results=titles,
-                    all_results=titles,
-                    best_result=titles[0],
+            if entry == "Global.TeamSelectClose":
+                return (
+                    NS(hit=True, box=[1194, 55, 55, 30])
+                    if ctx._modal_open
+                    else NS(hit=False)
                 )
-            if roi == [20, 420, 1035, 265]:
-                return _ocr(("AR", [65, 610, 50, 26]))
+            if roi == self.action.TEAM_MODAL_STATUS_ROI:
+                return _ocr(("选择中", [1039, 202, 159, 82]))
             if entry == "TraverseMatch":
-                hit = NS(box=[40, 180, 90, 90], score=0.95)
+                # Compact 88x88 slot ROI on modal row
+                tm_roi = param.get("custom_recognition_param", {}).get("roi")
+                self.assertEqual(tm_roi[2], self.action.TEAM_MODAL_SLOT_W)
+                self.assertEqual(tm_roi[3], self.action.TEAM_MODAL_SLOT_H)
+                hit = NS(box=[tm_roi[0] + 4, tm_roi[1] + 4, 80, 80], score=0.95)
                 return NS(filtered_results=[hit], all_results=[hit], best_result=hit)
             return _ocr()
 
+        ctx.run_task.side_effect = run_task
+        ctx.run_action.side_effect = run_action
         ctx.run_recognition.side_effect = recognize
 
         with (
             patch.object(self.module, "avatar_identifier", None),
+            patch.object(self.module, "tiny_ocr_ctypes", None),
             patch.object(
                 self.module.data_io, "find_target_files", return_value=payload
             ),
+            patch.object(self.module.ActionContext, "sleep_probe", return_value=True),
         ):
             ok = self.action.run(
                 ctx,
@@ -489,10 +685,10 @@ class FormationFixesTests(unittest.TestCase):
             )
 
         self.assertTrue(ok)
-        ctx.run_task.assert_not_called()
-        ctx.run_action.assert_not_called()
 
-    def test_mismatched_character_extra_member_or_support_pos_runs_disband(self):
+    def test_mismatched_character_or_extra_member_in_modal_closes_and_runs_disband(
+        self,
+    ):
         self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
             str(target).upper() in str(text).upper()
         )
@@ -504,29 +700,38 @@ class FormationFixesTests(unittest.TestCase):
         }
 
         cases = [
-            ("wrong_character", 4, "kyouma", 2, [("AR", [65, 610, 50, 26])]),
-            (
-                "extra_member_in_slot2",
-                4,
-                "moritaka",
-                4,
-                [("AR", [65, 610, 50, 26]), ("AR", [237, 610, 50, 26])],
-            ),
-            ("wrong_support_position", 6, "moritaka", 4, [("AR", [65, 610, 50, 26])]),
+            ("wrong_character", (0,), "kyouma", 2),
+            ("extra_member_in_slot2", (0, 1), "moritaka", 4),
         ]
-        for label, support_pos, detected_name, detected_id, bottom_items in cases:
+        for label, filled_slots, detected_name, detected_id in cases:
             with self.subTest(case=label):
-                ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
-                titles = self._sample_title_results(support_pos=support_pos)
+                ctx = self._make_nonblank_formation_ctx(filled_modal_slots=filled_slots)
                 cost_reads = {"n": 0}
+
+                def run_task(entry, pipeline_override=None, _ctx=ctx):
+                    param = (
+                        (pipeline_override or {})
+                        .get(entry, {})
+                        .get("recognition", {})
+                        .get("param", {})
+                    )
+                    if param.get("roi") == self.action.TEAM_BTN_ROI:
+                        _ctx._modal_open = True
+                        _ctx.tasker.controller.cached_image = _ctx._modal_img
+                    return _task_result(True)
+
+                def run_action(entry, box=None, pipeline_override=None, _ctx=ctx):
+                    if box and len(box) >= 4 and box[0] >= 998 and box[1] < 200:
+                        _ctx._modal_open = False
+                        _ctx.tasker.controller.cached_image = _ctx._form_img
+                    return NS(success=True)
 
                 def recognize(
                     entry,
                     image,
                     pipeline_override=None,
                     _cost_reads=cost_reads,
-                    _bottom=bottom_items,
-                    _titles=titles,
+                    _ctx=ctx,
                 ):
                     param = (
                         (pipeline_override or {})
@@ -540,16 +745,16 @@ class FormationFixesTests(unittest.TestCase):
                         if _cost_reads["n"] == 1:
                             return _ocr(("24/98", [1130, 510, 80, 30]))
                         return _ocr(("0/98", [1130, 510, 80, 30]))
+                    if entry == "Global.TeamSelectClose":
+                        return (
+                            NS(hit=True, box=[1194, 55, 55, 30])
+                            if _ctx._modal_open
+                            else NS(hit=False)
+                        )
+                    if roi == self.action.TEAM_MODAL_STATUS_ROI:
+                        return _ocr(("选择中", [1039, 202, 159, 82]))
                     if roi == self.action.TITLE_ROI:
-                        if _cost_reads["n"] <= 1:
-                            return NS(
-                                filtered_results=_titles,
-                                all_results=_titles,
-                                best_result=_titles[0],
-                            )
                         return None
-                    if roi == [20, 420, 1035, 265]:
-                        return _ocr(*_bottom)
                     return _ocr()
 
                 def _fake_identify(
@@ -557,16 +762,19 @@ class FormationFixesTests(unittest.TestCase):
                     _name=detected_name,
                     _id=detected_id,
                 ):
-                    if float(crop.mean()) > 10.0:
+                    if float(crop.std()) >= 20.0:
                         return {
                             "matched": True,
                             "character_name": _name,
                             "character_id": _id,
                             "element": "hero",
                             "element_unknown": False,
+                            "score": 0.95,
                         }
                     return {"matched": False}
 
+                ctx.run_task.side_effect = run_task
+                ctx.run_action.side_effect = run_action
                 ctx.run_recognition.side_effect = recognize
                 fake_ai = NS(
                     load_v2_index=Mock(return_value={"ready": True}),
@@ -575,8 +783,12 @@ class FormationFixesTests(unittest.TestCase):
 
                 with (
                     patch.object(self.module, "avatar_identifier", fake_ai),
+                    patch.object(self.module, "tiny_ocr_ctypes", None),
                     patch.object(
                         self.module.data_io, "find_target_files", return_value=payload
+                    ),
+                    patch.object(
+                        self.module.ActionContext, "sleep_probe", return_value=True
                     ),
                 ):
                     ok = self.action.run(
@@ -588,10 +800,19 @@ class FormationFixesTests(unittest.TestCase):
                     )
 
                 self.assertFalse(ok)
+                # Modal was closed cleanly before disband ran
+                self.assertFalse(ctx._modal_open)
                 disband_calls = [
                     c
                     for c in ctx.run_task.call_args_list
-                    if c.args and c.args[0] == "UtilsOCR"
+                    if (
+                        c.kwargs.get("pipeline_override", {})
+                        .get("UtilsOCR", {})
+                        .get("recognition", {})
+                        .get("param", {})
+                        .get("expected")
+                        in (["解散队伍", "解散"], "OK", "确定")
+                    )
                 ]
                 self.assertEqual(
                     len(disband_calls),
@@ -599,23 +820,26 @@ class FormationFixesTests(unittest.TestCase):
                     f"{label}: expected full 3-step disband flow",
                 )
 
-    def test_missing_middle_title_header_preserves_support_slot_and_skips_disband(self):
-        ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
+    def test_modal_open_failure_falls_back_safely_to_disband(self):
+        ctx = self._make_nonblank_formation_ctx(filled_modal_slots=(0,))
         payload = {
             "team": {
                 "LEADER": {"name": "moritaka", "id": 4},
                 "SUPPORT": {"position": 4},
             }
         }
-        # Simulate OCR missing 2nd. & 3rd. headers between LEADER (x=45) and SUPPORT (x=561).
-        partial_titles = [
-            NS(text="LEADER", box=[45, 105, 90, 30], score=0.98),
-            NS(text="SUPPORT", box=[561, 105, 90, 30], score=0.98),
-            NS(text="SUB", box=[733, 105, 90, 30], score=0.95),
-        ]
-        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
-            str(target).upper() in str(text).upper()
-        )
+        cost_reads = {"n": 0}
+
+        def run_task(entry, pipeline_override=None):
+            param = (
+                (pipeline_override or {})
+                .get(entry, {})
+                .get("recognition", {})
+                .get("param", {})
+            )
+            if param.get("roi") == self.action.TEAM_BTN_ROI:
+                return _task_result(False)
+            return _task_result(True)
 
         def recognize(entry, image, pipeline_override=None):
             param = (
@@ -626,27 +850,22 @@ class FormationFixesTests(unittest.TestCase):
             )
             roi = param.get("roi")
             if roi == self.action.TEAM_COST_ROI:
-                return _ocr(("24/98", [1130, 510, 80, 30]))
+                cost_reads["n"] += 1
+                if cost_reads["n"] == 1:
+                    return _ocr(("24/98", [1130, 510, 80, 30]))
+                return _ocr(("0/98", [1130, 510, 80, 30]))
             if roi == self.action.TITLE_ROI:
-                return NS(
-                    filtered_results=partial_titles,
-                    all_results=partial_titles,
-                    best_result=partial_titles[0],
-                )
-            if roi == [20, 420, 1035, 265]:
-                return _ocr(("AR", [65, 610, 50, 26]))
-            if entry == "TraverseMatch":
-                hit = NS(box=[40, 180, 90, 90], score=0.95)
-                return NS(filtered_results=[hit], all_results=[hit], best_result=hit)
+                return None
             return _ocr()
 
+        ctx.run_task.side_effect = run_task
         ctx.run_recognition.side_effect = recognize
 
         with (
-            patch.object(self.module, "avatar_identifier", None),
             patch.object(
                 self.module.data_io, "find_target_files", return_value=payload
             ),
+            patch.object(self.module.ActionContext, "sleep_probe", return_value=True),
         ):
             ok = self.action.run(
                 ctx,
@@ -656,243 +875,29 @@ class FormationFixesTests(unittest.TestCase):
                 ),
             )
 
-        self.assertTrue(ok)
-        ctx.run_task.assert_not_called()
-        ctx.run_action.assert_not_called()
-
-    def test_avatar_identifier_false_mismatch_falls_back_to_traversematch(self):
-        ctx = self._make_nonblank_formation_ctx(filled_cols=(0,))
-        payload = {
-            "team": {
-                "LEADER": {"name": "moritaka", "id": 4},
-                "SUPPORT": {"position": 4},
-            }
-        }
-        titles = self._sample_title_results(support_pos=4)
-        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
-            str(target).upper() in str(text).upper()
-        )
-
-        def recognize(entry, image, pipeline_override=None):
-            param = (
-                (pipeline_override or {})
-                .get(entry, {})
+        self.assertFalse(ok)
+        # Disband still proceeded cleanly after modal open failed
+        disband_step1 = [
+            c
+            for c in ctx.run_task.call_args_list
+            if (
+                c.kwargs.get("pipeline_override", {})
+                .get("UtilsOCR", {})
                 .get("recognition", {})
                 .get("param", {})
+                .get("roi")
+                == self.action.DISBAND_ROI
             )
-            roi = param.get("roi")
-            if roi == self.action.TEAM_COST_ROI:
-                return _ocr(("24/98", [1130, 510, 80, 30]))
-            if roi == self.action.TITLE_ROI:
-                return NS(
-                    filtered_results=titles,
-                    all_results=titles,
-                    best_result=titles[0],
-                )
-            if roi == [20, 420, 1035, 265]:
-                return _ocr(("AR", [65, 610, 50, 26]))
-            if entry == "TraverseMatch":
-                hit = NS(box=[40, 180, 90, 90], score=0.95)
-                return NS(filtered_results=[hit], all_results=[hit], best_result=hit)
-            return _ocr()
-
-        ctx.run_recognition.side_effect = recognize
-        fake_ai = NS(
-            load_v2_index=Mock(return_value={"ready": True}),
-            identify_avatar_fast=Mock(
-                return_value={
-                    "matched": True,
-                    "character_name": "wrong_char",
-                    "character_id": 9,
-                    "element": "fire",
-                    "element_unknown": False,
-                    "score": 0.91,
-                }
-            ),
-        )
-
-        with (
-            patch.object(self.module, "avatar_identifier", fake_ai),
-            patch.object(
-                self.module.data_io, "find_target_files", return_value=payload
-            ),
-            patch.object(self.action, "_validate_team_resources", return_value=[]),
-        ):
-            ok = self.action.run(
-                ctx,
-                NS(
-                    node_name="Global.AutoCombat.Formation",
-                    custom_action_param="preset.json",
-                ),
-            )
-
-        self.assertTrue(ok)
-        ctx.run_task.assert_not_called()
-
-    def test_empty_slot_dim_crop_does_not_false_trigger_extra_member(self):
-        img = _make_bgr_frame(homepage=False)
-        img[150:550, 20:160] = 128
-        # Slot 2 is empty and dim (uniform value 12, std < 20)
-        img[150:550, 192:332] = 12
-        fake_ai = NS(
-            load_v2_index=Mock(return_value={"ready": True}),
-            identify_avatar_fast=Mock(return_value={"matched": True, "score": 0.95}),
-        )
-        with patch.object(self.module, "avatar_identifier", fake_ai):
-            has_extra = self.action._check_slot_has_extra_member(
-                img, 184, 164, [_ocr_box_item := NS(text="AR", box=[65, 610, 50, 26])]
-            )
-        self.assertFalse(has_extra)
-        fake_ai.identify_avatar_fast.assert_not_called()
-
-    def test_empty_slot_static_labels_do_not_trigger_false_extra_member_disband(self):
-        """Reproduces real-device 2026-12-24 log: empty slots #3/#5/#6 render static Level/S.A.Lv/Skill Lv/HP/ATK labels."""
-        ctx = self._make_nonblank_formation_ctx(filled_cols=(0, 1))
-        self.action.CHAR_DATA = {
-            "moritaka": {
-                "05": {
-                    "element": "hero",
-                    "rarity": 5,
-                    "weapon": "shot",
-                    "path": "character/moritaka/05",
-                }
-            },
-            "marchosias": {
-                "03": {
-                    "element": "fire",
-                    "rarity": 4,
-                    "weapon": "slash",
-                    "path": "character/marchosias/03",
-                }
-            },
-        }
-        payload = {
-            "team": {
-                "LEADER": {"name": "moritaka", "id": 5},
-                "2": {"name": "marchosias", "id": 3},
-                "SUPPORT": {"position": 4},
-            }
-        }
-        titles = [
-            NS(text="LEADER", box=[64, 105, 110, 32], score=0.99),
-            NS(text="2nd.", box=[251, 104, 70, 35], score=0.99),
-            NS(text="3rd.", box=[424, 107, 62, 30], score=0.99),
-            NS(text="SUPPORT", box=[568, 108, 112, 27], score=0.99),
-            NS(text="5th.", box=[797, 107, 62, 30], score=0.99),
-            NS(text="6th.", box=[967, 107, 63, 30], score=0.99),
         ]
-        # Exact bottom OCR pattern from real maafw.log:13242
-        real_bottom_items = [
-            ("Level", [26, 439, 53, 24]),
-            ("40/40", [110, 438, 62, 26]),
-            ("S.A.Lv", [24, 460, 62, 29]),
-            ("Skill Lv", [26, 487, 67, 23]),
-            ("HP", [24, 510, 38, 25]),
-            ("6255", [117, 507, 53, 28]),
-            ("ATK", [25, 533, 44, 25]),
-            ("1597", [119, 531, 53, 27]),
-            ("SELECT", [44, 605, 107, 34]),
-            ("AR CARD", [35, 637, 125, 33]),
-            ("Level", [194, 440, 54, 23]),
-            ("40/40", [278, 438, 61, 26]),
-            ("HP", [193, 510, 37, 25]),
-            ("4446", [285, 507, 54, 28]),
-            ("SELECT", [211, 606, 108, 33]),
-            ("AR CARD", [203, 637, 124, 33]),
-            # Empty slots #3, #5, #6 ONLY have static labels, no numbers or AR/SELECT
-            ("Level", [361, 439, 54, 24]),
-            ("S.A.Lv", [359, 460, 64, 29]),
-            ("Skill Lv", [360, 483, 70, 29]),
-            ("HP", [360, 510, 38, 25]),
-            ("ATK", [359, 531, 46, 28]),
-            ("Level", [734, 439, 54, 24]),
-            ("S.A.Lv", [732, 460, 63, 29]),
-            ("Skill Lv", [732, 483, 70, 29]),
-            ("HP", [733, 510, 37, 25]),
-            ("ATK", [732, 531, 47, 28]),
-            ("Level", [904, 439, 53, 24]),
-            ("S.A.Lv", [902, 461, 63, 26]),
-            ("Skill Lv", [902, 483, 71, 29]),
-            ("HP", [904, 509, 36, 26]),
-            ("ATK", [902, 531, 47, 28]),
-        ]
-        self.module.match_mgr.fuzzy_match.side_effect = lambda text, target, *a, **kw: (
-            str(target).upper() in str(text).upper()
-        )
-        self.module.logger.success.reset_mock()
+        self.assertEqual(len(disband_step1), 1)
 
-        def recognize(entry, image, pipeline_override=None):
-            param = (
-                (pipeline_override or {})
-                .get(entry, {})
-                .get("recognition", {})
-                .get("param", {})
-            )
-            roi = param.get("roi")
-            if roi == self.action.TEAM_COST_ROI:
-                return _ocr(("48/60", [1162, 517, 100, 33]))
-            if roi == self.action.TITLE_ROI:
-                return NS(
-                    filtered_results=titles,
-                    all_results=titles,
-                    best_result=titles[0],
-                )
-            if roi == [20, 420, 1035, 265]:
-                return _ocr(*real_bottom_items)
-            return _ocr()
-
-        ctx.run_recognition.side_effect = recognize
-        call_idx = {"n": 0}
-
-        def identify_by_order(crop):
-            # In empty_slots check: empty cols have std == 0 (black), so only own_slots are checked
-            # in order: slot #1 (3 crops max -> hits on 1st), slot #2 (hits on 1st)
-            if float(crop.mean()) <= 10.0:
-                return {"matched": False}
-            call_idx["n"] += 1
-            if call_idx["n"] == 1:
-                return {
-                    "matched": True,
-                    "character_name": "moritaka",
-                    "character_id": 5,
-                    "element": "hero",
-                    "element_unknown": False,
-                }
-            return {
-                "matched": True,
-                "character_name": "marchosias",
-                "character_id": 3,
-                "element": "fire",
-                "element_unknown": False,
-            }
-
-        fake_ai = NS(
-            load_v2_index=Mock(return_value={"ready": True}),
-            identify_avatar_fast=Mock(side_effect=identify_by_order),
-        )
-
-        with (
-            patch.object(self.module, "avatar_identifier", fake_ai),
-            patch.object(
-                self.module.data_io, "find_target_files", return_value=payload
-            ),
-            patch.object(self.action, "_validate_team_resources", return_value=[]),
-        ):
-            ok = self.action.run(
-                ctx,
-                NS(
-                    node_name="Global.AutoCombat.Formation",
-                    custom_action_param="formations/孝.json",
-                ),
-            )
-
-        self.assertTrue(ok)
-        ctx.run_task.assert_not_called()
-        ctx.run_action.assert_not_called()
-        success_msgs = [
-            str(c.args[0]) for c in self.module.logger.success.call_args_list if c.args
-        ]
-        self.assertTrue(any("跳过解散与重编" in m for m in success_msgs), success_msgs)
+    def test_modal_blank_white_slot_is_rejected_without_ocr(self):
+        # White modal background (mean >= 195, std < 24) must be recognized as empty
+        blank_white = np.full((88, 88, 3), 232, dtype=np.uint8)
+        self.assertTrue(self.action._is_modal_slot_blank_white(blank_white))
+        rich_portrait = np.zeros((88, 88, 3), dtype=np.uint8)
+        rich_portrait[:44, :] = 200
+        self.assertFalse(self.action._is_modal_slot_blank_white(rich_portrait))
 
     def test_keep_current_team_without_custom_formation_never_disbands(self):
         """When TeamSelect has no team id and Formation is disabled/empty, keep current team without disband."""

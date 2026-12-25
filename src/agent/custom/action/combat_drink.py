@@ -559,12 +559,14 @@ class CombatDrink(CustomAction):
         return 0
 
     def _record_use(self, item, context=None, restore_ap: int | None = None):
-        drinks = self._session(context or self._active_context).drink_times
+        session = self._session(context or self._active_context)
+        drinks = session.drink_times
         drinks[item] = drinks.get(item, 0) + 1
         if restore_ap is not None and restore_ap > 0:
             drinks[RESTORED_AP_KEY] = _safe_nonneg_int(
                 drinks.get(RESTORED_AP_KEY, 0), 0
             ) + int(restore_ap)
+            ap_goal.record_ap_restored(session, int(restore_ap))
 
     @staticmethod
     def _parse_action_param(raw_param) -> dict:

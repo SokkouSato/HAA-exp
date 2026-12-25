@@ -221,6 +221,7 @@ public sealed class ConfigStore : IDisposable, IAsyncDisposable
         var fresh = new HaaConfig();
         fresh.Profiles.Add(HaaProfile.CreateDefault());
         NormalizeConfig(fresh, interfaceDoc);
+        TaskPresetCatalog.AppendBuiltInPresetsForFreshProfile(fresh.Profiles[0], interfaceDoc);
         return fresh;
     }
 

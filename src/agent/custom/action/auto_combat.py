@@ -53,6 +53,7 @@ class AutoCombat(CustomAction):
         self._exit_confirm_hits = 0
         self._menu_visible_ticks = 0
         self._active_defeat_check_interval = 0
+        self._captured_loot = ""
         self.UNIT_LENGTH = 110
 
     def _move_data(self, action_list, start_pos=None):
@@ -720,6 +721,9 @@ class AutoCombat(CustomAction):
                 logger.info(
                     f"检测到返回按钮文本: {back_res.best_result.text}，正在点击继续..."
                 )
+                self._captured_loot = ap_goal.extract_settlement_loot(
+                    context, current_image, allow_ocr_fallback=True
+                )
                 self.if_complete = True
                 return True
             elif self._detect_defeat_or_exit(context, current_image, menu_absent=True):
@@ -1321,6 +1325,12 @@ class AutoCombat(CustomAction):
             return False
 
         try:
+            try:
+                ap_goal.seed_session_ap_from_resources(
+                    session, data_io.read_app_state("resources", {})
+                )
+            except Exception:
+                pass
             result = main()
             if self._defeat_detected and not context.tasker.stopping:
                 self._handle_defeat_retreat(context)
@@ -1331,15 +1341,51 @@ class AutoCombat(CustomAction):
                 and not context.tasker.stopping
             )
             if succeeded and self.if_complete:
+                prev_runs = ap_goal.safe_nonneg_int(
+                    getattr(session, "completed_runs", 0), 0
+                )
+                run_index = max(
+                    prev_runs + 1,
+                    ap_goal.safe_nonneg_int(getattr(session, "counter", 1), 1),
+                )
                 if hasattr(session, "completed_runs"):
-                    session.completed_runs = (
-                        int(getattr(session, "completed_runs", 0) or 0) + 1
-                    )
-                stage_cost = int(getattr(session, "stage_ap_cost", 0) or 0)
-                if stage_cost > 0 and hasattr(session, "consumed_ap"):
-                    session.consumed_ap = (
-                        int(getattr(session, "consumed_ap", 0) or 0) + stage_cost
-                    )
+                    session.completed_runs = run_index
+                stage_cost = ap_goal.safe_nonneg_int(
+                    getattr(session, "stage_ap_cost", 0), 0
+                )
+                ap_goal.record_ap_consumed(session, stage_cost)
+                loot_summary = str(self._captured_loot or "").strip()
+                if hasattr(session, "last_loot_summary"):
+                    session.last_loot_summary = loot_summary
+                if hasattr(session, "last_loot_run_index"):
+                    session.last_loot_run_index = run_index
+
+                goal_mode_now, goal_val_now = ap_goal.resolve_challenge_goal(
+                    context, session
+                )
+                target_runs = (
+                    goal_val_now
+                    if goal_mode_now == ap_goal.GOAL_MODE_CHALLENGE_COUNT
+                    else 0
+                )
+                target_ap_val = (
+                    goal_val_now if goal_mode_now == ap_goal.GOAL_MODE_CONSUME_AP else 0
+                )
+                run_log = ap_goal.format_battle_run_log(
+                    run_index,
+                    target_runs=target_runs,
+                    stage_cost=stage_cost,
+                    consumed_ap=ap_goal.safe_nonneg_int(
+                        getattr(session, "consumed_ap", 0), 0
+                    ),
+                    target_ap=target_ap_val,
+                    remaining_ap=getattr(session, "remaining_ap", None),
+                    ap_upper_limit=ap_goal.safe_nonneg_int(
+                        getattr(session, "ap_upper_limit", 0), 0
+                    ),
+                    loot_summary=loot_summary,
+                )
+                logger.info(run_log)
             return succeeded
         finally:
             session.leader_pos = []
@@ -1350,4 +1396,5 @@ class AutoCombat(CustomAction):
             self._defeat_detected = False
             self._exit_confirm_hits = 0
             self._menu_visible_ticks = 0
+            self._captured_loot = ""
             timeout_mgr.stop_monitoring(argv.node_name)

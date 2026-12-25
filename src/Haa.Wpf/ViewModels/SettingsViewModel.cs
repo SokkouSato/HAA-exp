@@ -104,6 +104,7 @@ public sealed class SettingsCategoryItem : ObservableObject
     public string Title { get; }
     public string Keywords { get; }
     public bool IsAdvanced { get; }
+    public string VisibilityPropertyName { get; }
 
     public bool IsVisible
     {
@@ -117,12 +118,13 @@ public sealed class SettingsCategoryItem : ObservableObject
         set => SetProperty(ref _isHighlighted, value);
     }
 
-    public SettingsCategoryItem(string key, string title, string keywords, bool isAdvanced = false)
+    public SettingsCategoryItem(string key, string title, string keywords, bool isAdvanced = false, string? visibilityPropertyName = null)
     {
         Key = key;
         Title = title;
         Keywords = keywords;
         IsAdvanced = isAdvanced;
+        VisibilityPropertyName = visibilityPropertyName ?? $"Is{key}SectionVisible";
     }
 }
 
@@ -150,6 +152,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly Func<bool>? _isRunnerBusy;
     private readonly SemaphoreSlim _scheduleSyncGate = new(1, 1);
     private readonly ResourceHotfixHintStore _hotfixHintStore;
+    private readonly Dictionary<string, SettingsCategoryItem> _categoriesByKey = new(StringComparer.Ordinal);
     private int _disposed;
 
     private string _searchQuery = "";
@@ -292,16 +295,18 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _showAdvancedSettings = configStore.Current.Ui.ShowAdvancedSettings;
         _accentColorInput = App.NormalizeHexColor(configStore.Current.Ui.AccentColor);
 
-        Categories.Add(new SettingsCategoryItem("Connection", "连接设置", "连接 adb 模拟器 雷电 mumu 蓝叠 夜神 逍遥 触控 增强 端口 超时 ld 预设"));
-        Categories.Add(new SettingsCategoryItem("Startup", "启动设置", "启动 开机自启 自动运行 最小化 等待模拟器 附加命令"));
-        Categories.Add(new SettingsCategoryItem("Resource", "运行设置", "运行 游戏 客户端 简中 日服 繁中 英服 脚本 限制时长 截图 调试 阻止休眠"));
-        Categories.Add(new SettingsCategoryItem("Schedule", "定时执行", "定时 计划任务 唤醒 通知 强制定时 每天"));
-        Categories.Add(new SettingsCategoryItem("UiAndLog", "界面设置", "界面 主题 主题色 颜色 配色 浅色 深色 过渡动画 标题栏 托盘 关闭 隐藏 通知 提示 弹窗 自动关闭 停留 时长 卡片 日志 缩略图 日期格式 悬停 右键 背景 模糊 不透明度"));
-        Categories.Add(new SettingsCategoryItem("Update", "更新设置", "更新 版本 ota 完整包 渠道 canary beta stable 金丝雀 公测 代理 自动安装 检查"));
-        Categories.Add(new SettingsCategoryItem("Feedback", "调试反馈", "日志 压缩包 文件夹 调试清理 截图"));
-        Categories.Add(new SettingsCategoryItem("About", "关于", "关于 版本 公告 许可 开源 maa haa"));
-        Categories.Add(new SettingsCategoryItem("Profiles", "切换配置", "多方案 配置 切换 新建 重命名 删除", isAdvanced: true));
-        Categories.Add(new SettingsCategoryItem("Performance", "性能设置", "性能 gpu directml webgpu 推理 超时 agent 调试图 保留天数", isAdvanced: true));
+        Categories.Add(new SettingsCategoryItem("Connection", "连接设置", "连接 adb 模拟器 雷电 mumu 蓝叠 夜神 逍遥 触控 增强 端口 超时 ld 预设", visibilityPropertyName: nameof(IsConnectionSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("Startup", "启动设置", "启动 开机自启 自动运行 最小化 等待模拟器 附加命令", visibilityPropertyName: nameof(IsStartupSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("Resource", "运行设置", "运行 游戏 客户端 简中 日服 繁中 英服 脚本 限制时长 截图 调试 阻止休眠", visibilityPropertyName: nameof(IsResourceSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("Schedule", "定时执行", "定时 计划任务 唤醒 通知 强制定时 每天", visibilityPropertyName: nameof(IsScheduleSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("UiAndLog", "界面设置", "界面 主题 主题色 颜色 配色 浅色 深色 过渡动画 标题栏 托盘 关闭 隐藏 通知 提示 弹窗 自动关闭 停留 时长 卡片 日志 缩略图 日期格式 悬停 右键 背景 模糊 不透明度", visibilityPropertyName: nameof(IsUiAndLogSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("Update", "更新设置", "更新 版本 ota 完整包 渠道 canary beta stable 金丝雀 公测 代理 自动安装 检查", visibilityPropertyName: nameof(IsUpdateSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("Feedback", "调试反馈", "日志 压缩包 文件夹 调试清理 截图", visibilityPropertyName: nameof(IsFeedbackSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("About", "关于", "关于 版本 公告 许可 开源 maa haa", visibilityPropertyName: nameof(IsAboutSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("Profiles", "切换配置", "多方案 配置 切换 新建 重命名 删除", isAdvanced: true, visibilityPropertyName: nameof(IsProfilesSectionVisible)));
+        Categories.Add(new SettingsCategoryItem("Performance", "性能设置", "性能 gpu directml webgpu 推理 超时 agent 调试图 保留天数", isAdvanced: true, visibilityPropertyName: nameof(IsPerformanceSectionVisible)));
+        foreach (var cat in Categories)
+            _categoriesByKey[cat.Key] = cat;
 
         foreach (var p in configStore.Current.Profiles)
             Profiles.Add(p);
@@ -2143,6 +2148,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         var profile = HaaProfile.CreateDefault($"p_{Guid.NewGuid():N}"[..10], name.Trim());
         LegacyConfigMigrator.EnsureProfileTasksMatchInterface(profile, _interfaceDoc);
+        TaskPresetCatalog.AppendBuiltInPresetsForFreshProfile(profile, _interfaceDoc);
         _configStore.Current.Profiles.Add(profile);
         Profiles.Add(profile);
         ActiveProfile = profile;
@@ -2183,44 +2189,30 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private void ApplyFilter()
     {
         var q = _searchQuery.Trim();
+        var hasQuery = q.Length > 0;
         var advVisible = EffectiveShowAdvanced;
-        foreach (var cat in Categories)
+        for (int i = 0; i < Categories.Count; i++)
         {
+            var cat = Categories[i];
             var prevVisible = cat.IsVisible;
             var advAllowed = !cat.IsAdvanced || advVisible;
-            var match = string.IsNullOrEmpty(q)
+            var match = !hasQuery
                      || cat.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
                      || cat.Keywords.Contains(q, StringComparison.OrdinalIgnoreCase);
 
             var nextVisible = advAllowed && match;
-            cat.IsVisible = nextVisible;
-            cat.IsHighlighted = !string.IsNullOrEmpty(q) && match;
-
             if (prevVisible != nextVisible)
-            {
-                var propName = cat.Key switch
-                {
-                    "Connection" => nameof(IsConnectionSectionVisible),
-                    "Startup" => nameof(IsStartupSectionVisible),
-                    "Resource" => nameof(IsResourceSectionVisible),
-                    "Schedule" => nameof(IsScheduleSectionVisible),
-                    "UiAndLog" => nameof(IsUiAndLogSectionVisible),
-                    "Update" => nameof(IsUpdateSectionVisible),
-                    "Feedback" => nameof(IsFeedbackSectionVisible),
-                    "About" => nameof(IsAboutSectionVisible),
-                    "Profiles" => nameof(IsProfilesSectionVisible),
-                    "Performance" => nameof(IsPerformanceSectionVisible),
-                    _ => null
-                };
-                if (propName is not null)
-                    OnPropertyChanged(propName);
-            }
+                cat.IsVisible = nextVisible;
+
+            var nextHighlight = hasQuery && match;
+            if (cat.IsHighlighted != nextHighlight)
+                cat.IsHighlighted = nextHighlight;
+
+            if (prevVisible != nextVisible && !string.IsNullOrEmpty(cat.VisibilityPropertyName))
+                OnPropertyChanged(cat.VisibilityPropertyName);
         }
     }
 
     private bool MatchesSection(string key)
-    {
-        var cat = Categories.FirstOrDefault(c => c.Key == key);
-        return cat?.IsVisible ?? true;
-    }
+        => !_categoriesByKey.TryGetValue(key, out var cat) || cat.IsVisible;
 }

@@ -5244,6 +5244,108 @@ testRunner.AddAsync("ActiveRunLocks.TaskQueueCommandsAndSettingsProfileGuards_Di
     finally { Cleanup(tempDir); }
 });
 
+testRunner.Add("TaskQueue.RemainingApPreset_AddsConfiguredCombatTaskAndCompilesCleanly", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var preset = vm.TaskQueue.TaskTemplates.FirstOrDefault(t =>
+            string.Equals(t.Id, TaskPresetCatalog.RemainingApPresetId, StringComparison.Ordinal));
+        Assert.NotNull(preset);
+        Assert.Equal("剩余体力", preset!.Label);
+        Assert.True(vm.TaskQueue.AddTaskCommand.CanExecute(preset));
+
+        var countBefore = vm.TaskQueue.Tasks.Count;
+        vm.TaskQueue.AddTaskCommand.Execute(preset);
+        Assert.Equal(countBefore + 1, vm.TaskQueue.Tasks.Count);
+
+        var added = vm.TaskQueue.Tasks[^1];
+        Assert.Equal("剩余体力", added.DisplayName);
+        Assert.Equal("Combat.Entry", added.TaskTypeId);
+        Assert.True(added.IsEnabled);
+        Assert.Equal("challenge_count", added.Model.Options["challenge_goal"].Value);
+        Assert.Equal("1", added.Model.Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
+
+        var compiled = OptionCompiler.CompileTaskOverride(interfaceDoc, added.Model.Entry, added.Model.Options);
+        Assert.Equal(0, compiled.ValidationErrors.Count);
+    }
+    finally { Cleanup(dir); }
+});
+
+testRunner.Add("Settings.RapidCategorySwitching_CoalescesScrollAndEmitsZeroFilterChurn", () =>
+{
+    using var vm = CreateMainVm(out var dir, out _, out _, out _);
+    try
+    {
+        var sectionPropsChanged = 0;
+        var scrolledKeys = new List<string>();
+        vm.Settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null && e.PropertyName.EndsWith("SectionVisible", StringComparison.Ordinal))
+                sectionPropsChanged++;
+        };
+        vm.Settings.ScrollToSectionRequested += key => scrolledKeys.Add(key);
+
+        foreach (var cat in vm.Settings.Categories.Where(c => !c.IsAdvanced))
+            vm.Settings.SelectedCategory = cat;
+        foreach (var cat in vm.Settings.Categories.Where(c => !c.IsAdvanced).Reverse())
+            vm.Settings.SelectedCategory = cat;
+
+        Assert.Equal(0, sectionPropsChanged);
+        Assert.True(scrolledKeys.Count >= 8);
+    }
+    finally { Cleanup(dir); }
+
+    modalStaRunner.Run(() =>
+    {
+        EnsureModalWpfResources();
+        using var vm = CreateMainVm(out var dir, out _, out _, out _);
+        var view = new Haa.Wpf.Views.SettingsView { DataContext = vm.Settings };
+        var host = new System.Windows.Window
+        {
+            Content = view,
+            Width = 980,
+            Height = 660,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+            Left = -20000,
+            Top = -20000,
+            ShowInTaskbar = false,
+        };
+
+        try
+        {
+            host.Show();
+            host.UpdateLayout();
+            PumpModalDispatcher();
+
+            var sv = (System.Windows.Controls.ScrollViewer)view.FindName("SettingsScrollViewer")!;
+            Assert.NotNull(sv);
+
+            // Rapidly cycle categories including a collapsed section and verify final offset targets the last category cleanly
+            vm.Settings.IsAboutExpanded = false;
+            PumpModalDispatcher();
+
+            vm.Settings.SelectedCategory = vm.Settings.Categories.First(c => c.Key == "UiAndLog");
+            vm.Settings.SelectedCategory = vm.Settings.Categories.First(c => c.Key == "Schedule");
+            vm.Settings.SelectedCategory = vm.Settings.Categories.First(c => c.Key == "About");
+            PumpModalDispatcher(System.Windows.Threading.DispatcherPriority.Loaded);
+
+            Assert.True(vm.Settings.IsAboutExpanded, "Collapsed target section should expand on category selection.");
+            Assert.True(sv.VerticalOffset >= 0);
+
+            vm.Settings.SelectedCategory = vm.Settings.Categories.First(c => c.Key == "Connection");
+            PumpModalDispatcher(System.Windows.Threading.DispatcherPriority.Loaded);
+            Assert.True(sv.VerticalOffset < 20.0, $"Expected scroll back to top for Connection, got {sv.VerticalOffset}");
+        }
+        finally
+        {
+            if (host.IsVisible)
+                host.Close();
+            Cleanup(dir);
+        }
+    });
+});
+
 DecorativeTooltipAndHeartpickFocusTests.Register(testRunner, repoRoot);
 return await testRunner.RunAsync();
 

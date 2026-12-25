@@ -1430,6 +1430,91 @@ public static class ConfigTests
                 CleanupDir(dir);
             }
         });
+
+        runner.Add("Config.TaskPresetCatalog_RemainingApPreset_CompilesCleanlyAndDoesNotMutateExistingConfigs", () =>
+        {
+            var templates = TaskPresetCatalog.GetTemplates(doc);
+            var remainingPreset = templates.FirstOrDefault(t =>
+                string.Equals(t.Id, TaskPresetCatalog.RemainingApPresetId, StringComparison.Ordinal));
+            Assert.NotNull(remainingPreset);
+            Assert.Equal("剩余体力", remainingPreset!.Label);
+            Assert.Equal("剩余体力", remainingPreset.DisplayName);
+            Assert.Equal("Combat.Entry", remainingPreset.Entry);
+
+            var sampleEntry = remainingPreset.CreateTaskEntry(enabledOverride: true);
+            Assert.Equal("Combat.Entry", sampleEntry.TaskTypeId);
+            Assert.Equal("剩余体力", sampleEntry.DisplayName);
+            Assert.True(sampleEntry.Enabled);
+            Assert.Equal("challenge_count", sampleEntry.Options["challenge_goal"].Value);
+            Assert.Equal("1", sampleEntry.Options["challenge_goal_count_value"].Inputs!["challenge_goal_value"]);
+
+            var compiled = OptionCompiler.CompileTaskOverride(doc, sampleEntry.Entry, sampleEntry.Options);
+            Assert.Equal(0, compiled.ValidationErrors.Count);
+            Assert.Equal(1, compiled.PipelineOverride["Global.AutoCombat.Count"]?["action"]?["param"]?["custom_action_param"]?.GetValue<int>());
+
+            // Brand-new fresh ConfigStore seeds "剩余体力" disabled by default and reloads idempotently
+            var freshDir = CreateTempDir();
+            try
+            {
+                string freshJson;
+                using (var store = new ConfigStore(freshDir, doc))
+                {
+                    var tasks = store.Current.GetActiveProfile().Tasks;
+                    var seeded = tasks.FirstOrDefault(t =>
+                        string.Equals(t.Entry, "Combat.Entry", StringComparison.Ordinal) &&
+                        string.Equals(t.DisplayName, "剩余体力", StringComparison.Ordinal));
+                    Assert.NotNull(seeded);
+                    Assert.False(seeded!.Enabled);
+                    store.SaveImmediate();
+                    freshJson = JsonSerializer.Serialize(store.Current, ConfigStore.SerializerOptions);
+                }
+
+                using (var reloaded = new ConfigStore(freshDir, doc))
+                {
+                    Assert.Equal(freshJson, JsonSerializer.Serialize(reloaded.Current, ConfigStore.SerializerOptions));
+                }
+            }
+            finally
+            {
+                CleanupDir(freshDir);
+            }
+
+            // Existing user config without "剩余体力" must NOT have it injected on load or migration
+            var existingDir = CreateTempDir();
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(existingDir, "config"));
+                File.WriteAllText(Path.Combine(existingDir, "config", "haa.json"), """
+                    {
+                      "version": 1,
+                      "activeProfileId": "default",
+                      "profiles": [
+                        {
+                          "id": "default",
+                          "name": "默认配置",
+                          "resource": "Official_CN",
+                          "tasks": [
+                            { "name": "启动游戏", "entry": "Startup.Entry", "enabled": true },
+                            { "name": "体力作战", "entry": "Combat.Entry", "enabled": true }
+                          ]
+                        }
+                      ]
+                    }
+                    """);
+
+                using var existingStore = new ConfigStore(existingDir, doc);
+                var existingTasks = existingStore.Current.GetActiveProfile().Tasks;
+                Assert.False(existingTasks.Any(t => string.Equals(t.DisplayName, "剩余体力", StringComparison.Ordinal)));
+
+                var snapshotBefore = JsonSerializer.Serialize(existingStore.Current, ConfigStore.SerializerOptions);
+                LegacyConfigMigrator.EnsureProfileTasksMatchInterface(existingStore.Current.GetActiveProfile(), doc);
+                Assert.Equal(snapshotBefore, JsonSerializer.Serialize(existingStore.Current, ConfigStore.SerializerOptions));
+            }
+            finally
+            {
+                CleanupDir(existingDir);
+            }
+        });
     }
 
     private sealed class FakeRunnerSession : IMaaSession

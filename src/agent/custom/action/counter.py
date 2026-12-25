@@ -99,10 +99,50 @@ class Counter(CustomAction):
                 return False
 
         current_count = session.counter
-        print(f"[COUNTER] count={current_count} target={target}", flush=True)
+        try:
+            if (
+                ap_goal.safe_nonneg_int(getattr(session, "last_loot_run_index", 0), 0)
+                == current_count
+                and not str(getattr(session, "last_loot_summary", "") or "").strip()
+            ):
+                ctrl = getattr(getattr(context, "tasker", None), "controller", None)
+                frame = (
+                    getattr(ctrl, "cached_image", None) if ctrl is not None else None
+                )
+                if (
+                    frame is None
+                    and ctrl is not None
+                    and hasattr(ctrl, "post_screencap")
+                ):
+                    ctrl.post_screencap().wait()
+                    frame = getattr(ctrl, "cached_image", None)
+                loot = ap_goal.extract_settlement_loot(
+                    context, frame, allow_ocr_fallback=False
+                )
+                if loot:
+                    if hasattr(session, "last_loot_summary"):
+                        session.last_loot_summary = loot
+                    logger.info(f"第 {current_count} 次结算战利品：{loot}")
+        except Exception:
+            pass
 
+        has_bounded_target = (
+            goal_mode != ap_goal.GOAL_MODE_CONSUME_AP and 0 < target < 999
+        )
         if current_count < target:
+            if has_bounded_target:
+                logger.info(
+                    f"连战进度：已完成 {current_count}/{target} 次，准备第 {current_count + 1}/{target} 次连战"
+                )
+            else:
+                logger.info(
+                    f"连战进度：已完成第 {current_count} 次，准备第 {current_count + 1} 次连战"
+                )
             session.counter = current_count + 1
             return True
+        if has_bounded_target:
+            logger.info(f"已完成全部 {current_count}/{target} 次连战，结束作战")
+        else:
+            logger.info(f"连战已结束，累计完成 {current_count} 次作战")
         self._reset_after_finish(session)
         return False
