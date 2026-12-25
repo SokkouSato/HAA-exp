@@ -51,6 +51,20 @@ def _ensure_agent_import_paths() -> None:
 
 _ensure_agent_import_paths()
 
+_skip_handlers_mod = importlib.import_module("skip_handlers")
+_SKIP_HANDLERS = _skip_handlers_mod.parse_skip_handlers()
+_skip_guard = None
+if _SKIP_HANDLERS:
+    try:
+        from maa.agent.agent_server import AgentServer as _early_agent_server
+    except ImportError:
+        _early_agent_server = None
+    if _early_agent_server is not None:
+        _skip_guard = _skip_handlers_mod.SkipHandlerRegistrationGuard(
+            _early_agent_server, _SKIP_HANDLERS
+        )
+        _skip_guard.install()
+
 # ---------------------------------------------------------------------------
 # 日志系统（在 sys.path 就绪后初始化）
 # ---------------------------------------------------------------------------
@@ -283,8 +297,19 @@ except ImportError as exc:
 
 logger.debug("MAA 框架导入成功")
 
+if _SKIP_HANDLERS and _skip_guard is None:
+    _skip_guard = _skip_handlers_mod.SkipHandlerRegistrationGuard(
+        AgentServer, _SKIP_HANDLERS
+    )
+    _skip_guard.install()
+
 # 导入 custom 包，触发所有 @AgentServer 装饰器注册
-importlib.import_module("custom")
+try:
+    importlib.import_module("custom")
+finally:
+    if _skip_guard is not None:
+        _skip_guard.uninstall()
+        _skip_guard.log_summary(logger)
 logger.debug("所有 custom action/recognition 已注册")
 
 
