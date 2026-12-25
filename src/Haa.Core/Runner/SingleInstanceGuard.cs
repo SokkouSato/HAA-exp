@@ -298,7 +298,7 @@ public sealed class SingleInstanceGuard : IDisposable
             PipeDirection.In,
             NamedPipeServerStream.MaxAllowedServerInstances,
             PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous);
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     private async Task RunPipeListenerLoopAsync(
         NamedPipeServerStream? initialServer,
@@ -428,7 +428,7 @@ public sealed class SingleInstanceGuard : IDisposable
         var effectiveTimeout = Math.Clamp(timeoutMs, 100, 15000);
         try
         {
-            using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out, PipeOptions.None);
+            using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(effectiveTimeout);
             var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload));
             client.Write(bytes, 0, bytes.Length);

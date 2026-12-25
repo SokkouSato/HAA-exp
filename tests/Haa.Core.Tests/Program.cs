@@ -26,6 +26,7 @@ HeartpickCatalogTests.Register(runner);
 HeartpickEngineTests.Register(runner);
 HeartpickCompatibilityTests.Register(runner);
 MaaConnectOptionsBuilderTests.Register(runner);
+EngineBridgeTests.Register(runner, repoRoot);
 NativeMaaSmokeTests.Register(runner, repoRoot);
 
 return await runner.RunAsync();

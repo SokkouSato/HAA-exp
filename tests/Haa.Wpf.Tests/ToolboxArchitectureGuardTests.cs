@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Haa.Core.Config;
 using Haa.Core.Emulator;
+using Haa.Core.EngineBridge;
 using Haa.Core.Interface;
 using Haa.Core.Maa;
 using Haa.Core.Runner;
@@ -24,6 +25,8 @@ public static class ToolboxArchitectureGuardTests
         typeof(HaaProfile),
         typeof(TaskRunner),
         typeof(ScheduledTaskService),
+        typeof(IHaaEngineClient),
+        typeof(HaaEnginePipeClient),
         typeof(MainViewModel),
         typeof(TaskQueueViewModel),
         typeof(SettingsViewModel),
