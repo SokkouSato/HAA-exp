@@ -48,6 +48,11 @@ EXCLUDED_MAA_DLLS = {
     "dxil.dll",
 }
 
+PYTHON_AGENT_MAA_DLLS = {
+    "maaagentclient.dll",
+    "maaagentserver.dll",
+}
+
 # Debug/diagnostic files stripped from self-contained .NET publish output
 STRIPPED_DOTNET_FILES = {
     "createdump.exe",
@@ -1181,7 +1186,9 @@ def assemble_embeddable_python(
     compileall.compile_dir(str(dst_site), quiet=2, force=False)
 
 
-def copy_shared_maa_dlls(maa_bin_src: Path, dist_root: Path) -> list[str]:
+def copy_shared_maa_dlls(
+    maa_bin_src: Path, dist_root: Path, *, zero_python: bool = False
+) -> list[str]:
     copied: list[str] = []
     for item in sorted(maa_bin_src.iterdir()):
         if not item.is_file():
@@ -1190,6 +1197,8 @@ def copy_shared_maa_dlls(maa_bin_src: Path, dist_root: Path) -> list[str]:
         if not low.endswith(".dll"):
             continue
         if low in EXCLUDED_MAA_DLLS:
+            continue
+        if zero_python and low in PYTHON_AGENT_MAA_DLLS:
             continue
         shutil.copy2(item, dist_root / item.name)
         copied.append(item.name)
@@ -1473,7 +1482,9 @@ def stage_agent(repo_agent: Path, dist_agent: Path) -> None:
     compileall.compile_dir(str(dist_agent), quiet=2, force=False)
 
 
-def write_docs_and_filelist(dist_root: Path, version: str) -> list[str]:
+def write_docs_and_filelist(
+    dist_root: Path, version: str, *, zero_python: bool = False
+) -> list[str]:
     lic_src = REPO_ROOT / "LICENSE"
     if lic_src.is_file():
         shutil.copy2(lic_src, dist_root / "LICENSE.txt")
@@ -1482,15 +1493,21 @@ def write_docs_and_filelist(dist_root: Path, version: str) -> list[str]:
             "GNU General Public License v3.0\n", encoding="utf-8"
         )
 
+    python_notices = (
+        ""
+        if zero_python
+        else "- Python 3.12 (PSF License)\n"
+        "- NumPy (BSD-3-Clause)\n"
+        "- hanzidentifier / zhon (MIT)\n"
+    )
+
     (dist_root / "THIRD_PARTY_NOTICES.md").write_text(
         "# Third-Party Notices\n\n"
         "- MAH / MaaAssistantHousamo (MIT)\n"
         "- MaaFramework (LGPL-3.0)\n"
         "- HandyControls (MIT)\n"
         "- gong-wpf-dragdrop (BSD-3-Clause)\n"
-        "- Python 3.12 (PSF License)\n"
-        "- NumPy (BSD-3-Clause)\n"
-        "- hanzidentifier / zhon (MIT)\n\n"
+        f"{python_notices}\n"
         "## Application Icon Notice\n\n"
         "The application icon (`assets/icon.png`, `src/Haa.Wpf/Assets/haa.png`, "
         "`src/Haa.Wpf/Assets/haa.ico`, and icons embedded in compiled binaries) is cropped "
@@ -1743,11 +1760,26 @@ def cmd_build(args: argparse.Namespace) -> int:
         if item.is_file() and item.name.lower() != "haa.updater.exe":
             item.unlink(missing_ok=True)
 
+    zero_python = bool(getattr(args, "zero_python", False))
+    engine_exe_arg = (
+        getattr(args, "engine_exe", None)
+        or os.environ.get("HAA_ENGINE_EXE", "").strip()
+        or None
+    )
+    engine_exe_path: Path | None = None
+    if engine_exe_arg:
+        engine_exe_path = Path(engine_exe_arg).resolve()
+        if not engine_exe_path.is_file():
+            raise FileNotFoundError(
+                f"Configured HAA-engine executable not found: {engine_exe_path}"
+            )
+
     # 3. Copy single shared set of MaaFramework native DLLs into dist/HAA root
     maa_bin = VENV_SITE / "maa" / "bin"
-    copied_dlls = copy_shared_maa_dlls(maa_bin, dist_root)
+    copied_dlls = copy_shared_maa_dlls(maa_bin, dist_root, zero_python=zero_python)
     print(
-        f"[INFO] Copied {len(copied_dlls)} shared MaaFramework native DLLs to {dist_root}"
+        f"[INFO] Copied {len(copied_dlls)} shared MaaFramework native DLLs to {dist_root} "
+        f"(zero_python={zero_python})"
     )
 
     # 4. Copy MaaAgentBinary (ADB touch helpers; omit unused 12.3 MB minicap since Default screencap disables it)
@@ -1805,14 +1837,21 @@ def cmd_build(args: argparse.Namespace) -> int:
         f"(mode={mode}, bumped={res_decision.bumped}, reason={res_decision.reason}, "
         f"files={res_decision.file_count}, hash={res_decision.content_hash[:16]}...)"
     )
-    stage_agent(REPO_ROOT / "src" / "agent", dist_root / "agent")
+    if zero_python:
+        if engine_exe_path is not None:
+            shutil.copy2(engine_exe_path, dist_root / "haa.exe")
+            print(f"[INFO] Staged NativeAOT HAA-engine binary -> {dist_root / 'haa.exe'}")
+    else:
+        stage_agent(REPO_ROOT / "src" / "agent", dist_root / "agent")
 
-    # 6. Assemble lean embeddable CPython 3.12 runtime
-    base_prefix = Path(sys.base_prefix)
-    assemble_embeddable_python(dist_root / "runtime" / "python", base_prefix, VENV_SITE)
+        # 6. Assemble lean embeddable CPython 3.12 runtime
+        base_prefix = Path(sys.base_prefix)
+        assemble_embeddable_python(
+            dist_root / "runtime" / "python", base_prefix, VENV_SITE
+        )
 
     # 7. Docs + filelist.txt
-    managed = write_docs_and_filelist(dist_root, version)
+    managed = write_docs_and_filelist(dist_root, version, zero_python=zero_python)
 
     total_bytes = sum(p.stat().st_size for p in dist_root.rglob("*") if p.is_file())
     done_tag = "[SMOKE DONE]" if mode == "smoke" else "[RELEASE DONE]"
@@ -2055,6 +2094,16 @@ def main(argv: list[str] | None = None) -> int:
         "--lean-jpg-avatars",
         action="store_true",
         help="Experimental: convert staged character/ and ar/ PNG templates to RGB JPEG Q85 and rewrite staged indexes to .jpg",
+    )
+    p_build.add_argument(
+        "--zero-python",
+        action="store_true",
+        help="Omit embedded CPython runtime, src/agent, and MaaAgentClient/Server DLLs for native HAA-engine bundles",
+    )
+    p_build.add_argument(
+        "--engine-exe",
+        default=None,
+        help="Optional path to NativeAOT haa.exe to stage into bundle root when using --zero-python",
     )
 
     p_rec = sub.add_parser(

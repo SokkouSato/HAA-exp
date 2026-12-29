@@ -867,6 +867,98 @@ class HaaBuildTests(unittest.TestCase):
             msg=f"Expected 6 functions in test_exp_lean_pack.py, got {lean_pack_tests}",
         )
 
+    def test_copy_shared_maa_dlls_zero_python_excludes_agent_ipc_dlls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "bin"
+            dst = Path(tmp) / "dist"
+            src.mkdir()
+            dst.mkdir()
+            for name in (
+                "MaaFramework.dll",
+                "MaaAdbControlUnit.dll",
+                "MaaAgentClient.dll",
+                "MaaAgentServer.dll",
+            ):
+                (src / name).write_bytes(b"dll")
+
+            copied = haa_build.copy_shared_maa_dlls(src, dst, zero_python=True)
+            self.assertEqual(
+                sorted(copied),
+                ["MaaAdbControlUnit.dll", "MaaFramework.dll"],
+            )
+            self.assertFalse((dst / "MaaAgentClient.dll").exists())
+            self.assertFalse((dst / "MaaAgentServer.dll").exists())
+
+    def test_cmd_build_zero_python_omits_python_agent_and_stages_engine_exe(self):
+        import argparse
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_site = tmp_path / "site-packages"
+            maa_bin = fake_site / "maa" / "bin"
+            maa_bin.mkdir(parents=True)
+            for name in (
+                "MaaFramework.dll",
+                "MaaAdbControlUnit.dll",
+                "MaaAgentClient.dll",
+                "MaaAgentServer.dll",
+            ):
+                (maa_bin / name).write_bytes(b"dll")
+
+            fake_engine = tmp_path / "haa.exe"
+            fake_engine.write_bytes(b"MZ-aot")
+
+            fake_assets = tmp_path / "assets"
+            (fake_assets / "resource" / "base").mkdir(parents=True)
+            (fake_assets / "interface.json").write_text(
+                '{"interface_version":2,"version":"1.0.0"}', encoding="utf-8"
+            )
+
+            out_dir = tmp_path / "dist" / "HAA"
+            args = argparse.Namespace(
+                mode="smoke",
+                version="2.0.0",
+                output=str(out_dir),
+                no_zip=True,
+                aot=False,
+                resource_state_file=None,
+                baseline_manifest=None,
+                baseline_zip=None,
+                allow_dirty=True,
+                ocr_profile="legacy",
+                v6_ocr_dir=None,
+                include_tiny_ocr=False,
+                tiny_ocr_dir=None,
+                lean_jpg_avatars=False,
+                zero_python=True,
+                engine_exe=str(fake_engine),
+            )
+
+            with (
+                mock.patch.object(haa_build, "VENV_SITE", fake_site),
+                mock.patch.object(haa_build, "REPO_ROOT", tmp_path),
+                mock.patch.object(haa_build, "run_cmd") as mock_run,
+                mock.patch.object(haa_build, "stage_agent") as mock_stage_agent,
+                mock.patch.object(
+                    haa_build, "assemble_embeddable_python"
+                ) as mock_asm_py,
+            ):
+                rc = haa_build.cmd_build(args)
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_run.call_count, 2)
+            mock_stage_agent.assert_not_called()
+            mock_asm_py.assert_not_called()
+            self.assertFalse((out_dir / "runtime" / "python").exists())
+            self.assertFalse((out_dir / "agent").exists())
+            self.assertFalse((out_dir / "MaaAgentClient.dll").exists())
+            self.assertFalse((out_dir / "MaaAgentServer.dll").exists())
+            self.assertTrue((out_dir / "MaaFramework.dll").is_file())
+            self.assertTrue((out_dir / "haa.exe").is_file())
+            notices = (out_dir / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+            self.assertNotIn("Python 3.12", notices)
+
 
 if __name__ == "__main__":
     unittest.main()
