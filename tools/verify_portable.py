@@ -79,7 +79,9 @@ FORBIDDEN_PATH_TOKENS = (
 )
 
 
-def audit_bundle_structure(dist_root: Path, zip_path: Path | None = None) -> dict:
+def audit_bundle_structure(
+    dist_root: Path, zip_path: Path | None = None, *, zero_python: bool = False
+) -> dict:
     errors: list[str] = []
     if not dist_root.is_dir():
         raise FileNotFoundError(f"Bundle directory not found: {dist_root}")
@@ -89,26 +91,55 @@ def audit_bundle_structure(dist_root: Path, zip_path: Path | None = None) -> dic
     unpacked_mb = total_bytes / (1024 * 1024)
 
     # 1. Required root layout (supports compressed SingleFile HAA.exe)
-    required = [
-        "HAA.exe",
-        "MaaFramework.dll",
-        "MaaAgentClient.dll",
-        "MaaAgentServer.dll",
-        "MaaAdbControlUnit.dll",
-        "webgpu_dawn_maa.dll",
-        "assets/interface.json",
-        "assets/icon.png",
-        "assets/resource/base/model/ocr/det.onnx",
-        "agent/main.py",
-        "runtime/python/python.exe",
-        "runtime/python/python312.zip",
-        "runtime/python/python312._pth",
-        "updater/HAA.Updater.exe",
-        "filelist.txt",
-    ]
+    if zero_python:
+        required = [
+            "HAA.exe",
+            "haa.exe",
+            "MaaFramework.dll",
+            "MaaAdbControlUnit.dll",
+            "webgpu_dawn_maa.dll",
+            "assets/interface.json",
+            "assets/icon.png",
+            "assets/resource/base/model/ocr/det.onnx",
+            "assets/model/ocr_tiny/haa_ocr_tiny.dll",
+            "assets/model/ocr_tiny/rec_v6_tiny.f16.bin",
+            "assets/model/ocr_tiny/keys_v6_tiny.txt",
+            "updater/HAA.Updater.exe",
+            "filelist.txt",
+        ]
+    else:
+        required = [
+            "HAA.exe",
+            "MaaFramework.dll",
+            "MaaAgentClient.dll",
+            "MaaAgentServer.dll",
+            "MaaAdbControlUnit.dll",
+            "webgpu_dawn_maa.dll",
+            "assets/interface.json",
+            "assets/icon.png",
+            "assets/resource/base/model/ocr/det.onnx",
+            "agent/main.py",
+            "runtime/python/python.exe",
+            "runtime/python/python312.zip",
+            "runtime/python/python312._pth",
+            "updater/HAA.Updater.exe",
+            "filelist.txt",
+        ]
     for rel in required:
         if not (dist_root / rel).is_file():
             errors.append(f"Missing required file: {rel}")
+
+    if zero_python:
+        for forbidden_file in ("MaaAgentClient.dll", "MaaAgentServer.dll"):
+            if (dist_root / forbidden_file).exists():
+                errors.append(
+                    f"Zero-Python bundle must not contain: {forbidden_file}"
+                )
+        for forbidden_dir in ("agent", "runtime/python"):
+            if (dist_root / forbidden_dir).exists():
+                errors.append(
+                    f"Zero-Python bundle must not contain: {forbidden_dir}/"
+                )
 
     # Single-file updater check
     updater_files = (
@@ -176,89 +207,160 @@ def audit_bundle_structure(dist_root: Path, zip_path: Path | None = None) -> dic
     }
 
 
-def run_isolated_smoke(dist_root: Path, capture_dir: Path | None = None) -> dict:
+def run_isolated_smoke(
+    dist_root: Path, capture_dir: Path | None = None, *, zero_python: bool = False
+) -> dict:
     with tempfile.TemporaryDirectory(prefix="haa-portable-verify-") as tmp:
         stage = Path(tmp) / "HAA"
         shutil.copytree(dist_root, stage)
 
-        # 1A. Verify embeddable Python + shared root MaaAgentServer.dll + Agent custom registration
-        py_exe = stage / "runtime" / "python" / "python.exe"
-        py_env = os.environ.copy()
-        py_env["MAAFW_BINARY_PATH"] = str(stage)
-        py_check = subprocess.run(
-            [
-                str(py_exe),
-                "-c",
-                "import time, os; os.add_dll_directory(os.getcwd()); "
-                "t0=time.perf_counter(); import utils.logger; t1=time.perf_counter(); "
-                "from maa.agent.agent_server import AgentServer; import custom; t2=time.perf_counter(); "
-                "print(f'AGENT_LOGGER_MS={(t1-t0)*1000:.1f}'); "
-                "print(f'AGENT_TOTAL_MS={(t2-t0)*1000:.1f}'); "
-                "print('AGENT_OK')",
-            ],
-            cwd=str(stage),
-            env=py_env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-        )
-        if py_check.returncode != 0 or "AGENT_OK" not in py_check.stdout:
-            raise RuntimeError(
-                f"Embeddable Python agent import failed (rc={py_check.returncode}):\n"
-                f"STDOUT:\n{py_check.stdout}\nSTDERR:\n{py_check.stderr}"
+        raw_metrics_lines: list[str] = []
+        if zero_python:
+            doctor_proc = subprocess.run(
+                [
+                    str(stage / "haa.exe"),
+                    "doctor",
+                    "--root",
+                    str(stage),
+                    "--backend",
+                    "maa",
+                    "--no-agent",
+                ],
+                cwd=str(stage),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
             )
-        if "| ERROR" in py_check.stderr:
-            raise RuntimeError(
-                f"Unexpected ERROR logs during portable Agent import:\n{py_check.stderr}"
-            )
+            if doctor_proc.returncode != 0:
+                raise RuntimeError(
+                    f"Portable haa.exe doctor failed (rc={doctor_proc.returncode}):\n"
+                    f"STDOUT:\n{doctor_proc.stdout}\nSTDERR:\n{doctor_proc.stderr}"
+                )
+            try:
+                doctor_report = json.loads(doctor_proc.stdout)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Portable haa.exe doctor returned invalid JSON: {exc}\n"
+                    f"STDOUT:\n{doctor_proc.stdout}\nSTDERR:\n{doctor_proc.stderr}"
+                ) from exc
 
-        # 1B. Verify shared root MaaFramework.dll + OCR models load base resource bundle cleanly
-        res_check = subprocess.run(
-            [
-                str(py_exe),
-                "-c",
-                "import os; os.add_dll_directory(os.getcwd()); "
-                "from maa.resource import Resource; res = Resource(); "
-                "job = res.post_bundle(os.path.join(os.getcwd(), 'assets', 'resource', 'base')).wait(); "
-                "assert job.succeeded, 'MaaResource base bundle load failed'; print('RESOURCE_OK')",
-            ],
-            cwd=str(stage),
-            env=py_env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-        )
-        if res_check.returncode != 0 or "RESOURCE_OK" not in res_check.stdout:
-            raise RuntimeError(
-                f"Portable MaaFramework base resource load failed (rc={res_check.returncode}):\n"
-                f"STDOUT:\n{res_check.stdout}\nSTDERR:\n{res_check.stderr}"
+            checks = (
+                doctor_report.get("checks")
+                if isinstance(doctor_report, dict)
+                else None
             )
+            if isinstance(checks, list):
+                check_map = {
+                    str(c.get("id")): str(c.get("status"))
+                    for c in checks
+                    if isinstance(c, dict) and c.get("id") is not None
+                }
+            elif isinstance(checks, dict):
+                check_map = {
+                    str(k): str(v.get("status") if isinstance(v, dict) else v)
+                    for k, v in checks.items()
+                }
+            else:
+                raise RuntimeError(
+                    f"Portable haa.exe doctor JSON missing 'checks':\n{doctor_proc.stdout}"
+                )
+
+            for required_id in (
+                "maa.runtime",
+                "native_agent.handlers",
+                "native_agent.tiny_ocr",
+            ):
+                status = check_map.get(required_id)
+                if status != "ok":
+                    raise RuntimeError(
+                        f"Portable haa.exe doctor check {required_id!r} status={status!r} "
+                        f"(expected 'ok'):\n{doctor_proc.stdout}"
+                    )
+            raw_metrics_lines.append("ENGINE_DOCTOR=OK")
+        else:
+            # 1A. Verify embeddable Python + shared root MaaAgentServer.dll + Agent custom registration
+            py_exe = stage / "runtime" / "python" / "python.exe"
+            py_env = os.environ.copy()
+            py_env["MAAFW_BINARY_PATH"] = str(stage)
+            py_check = subprocess.run(
+                [
+                    str(py_exe),
+                    "-c",
+                    "import time, os; os.add_dll_directory(os.getcwd()); "
+                    "t0=time.perf_counter(); import utils.logger; t1=time.perf_counter(); "
+                    "from maa.agent.agent_server import AgentServer; import custom; t2=time.perf_counter(); "
+                    "print(f'AGENT_LOGGER_MS={(t1-t0)*1000:.1f}'); "
+                    "print(f'AGENT_TOTAL_MS={(t2-t0)*1000:.1f}'); "
+                    "print('AGENT_OK')",
+                ],
+                cwd=str(stage),
+                env=py_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            if py_check.returncode != 0 or "AGENT_OK" not in py_check.stdout:
+                raise RuntimeError(
+                    f"Embeddable Python agent import failed (rc={py_check.returncode}):\n"
+                    f"STDOUT:\n{py_check.stdout}\nSTDERR:\n{py_check.stderr}"
+                )
+            if "| ERROR" in py_check.stderr:
+                raise RuntimeError(
+                    f"Unexpected ERROR logs during portable Agent import:\n{py_check.stderr}"
+                )
+            raw_metrics_lines.append(py_check.stdout)
+
+            # 1B. Verify shared root MaaFramework.dll + OCR models load base resource bundle cleanly
+            res_check = subprocess.run(
+                [
+                    str(py_exe),
+                    "-c",
+                    "import os; os.add_dll_directory(os.getcwd()); "
+                    "from maa.resource import Resource; res = Resource(); "
+                    "job = res.post_bundle(os.path.join(os.getcwd(), 'assets', 'resource', 'base')).wait(); "
+                    "assert job.succeeded, 'MaaResource base bundle load failed'; print('RESOURCE_OK')",
+                ],
+                cwd=str(stage),
+                env=py_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            if res_check.returncode != 0 or "RESOURCE_OK" not in res_check.stdout:
+                raise RuntimeError(
+                    f"Portable MaaFramework base resource load failed (rc={res_check.returncode}):\n"
+                    f"STDOUT:\n{res_check.stdout}\nSTDERR:\n{res_check.stderr}"
+                )
 
         # 2. Verify real HAA.exe --smoke-ui directly under isolated temp dir (default %TEMP%)
-        report_file = Path(tmp) / "smoke_report.txt"
-        ui_env = os.environ.copy()
-        ui_env["HAA_SMOKE_REPORT"] = str(report_file)
-        ui_args = [str(stage / "HAA.exe"), "--smoke-ui"]
-        if capture_dir is not None:
-            capture_dir.mkdir(parents=True, exist_ok=True)
-            ui_args.extend(["--capture-ui", str(capture_dir)])
+        if (stage / "HAA.exe").is_file():
+            report_file = Path(tmp) / "smoke_report.txt"
+            ui_env = os.environ.copy()
+            ui_env["HAA_SMOKE_REPORT"] = str(report_file)
+            ui_args = [str(stage / "HAA.exe"), "--smoke-ui"]
+            if capture_dir is not None:
+                capture_dir.mkdir(parents=True, exist_ok=True)
+                ui_args.extend(["--capture-ui", str(capture_dir)])
 
-        ui_proc = subprocess.run(ui_args, cwd=str(stage), env=ui_env, timeout=45)
-        report_text = (
-            report_file.read_text(encoding="utf-8") if report_file.is_file() else ""
-        )
-        if (
-            ui_proc.returncode != 0
-            or "STATUS=OK" not in report_text
-            or "UNHANDLED_EXCEPTIONS=0" not in report_text
-        ):
-            raise RuntimeError(
-                f"Portable HAA.exe --smoke-ui failed (rc={ui_proc.returncode}):\n{report_text}"
+            ui_proc = subprocess.run(ui_args, cwd=str(stage), env=ui_env, timeout=45)
+            report_text = (
+                report_file.read_text(encoding="utf-8") if report_file.is_file() else ""
             )
+            if (
+                ui_proc.returncode != 0
+                or "STATUS=OK" not in report_text
+                or "UNHANDLED_EXCEPTIONS=0" not in report_text
+            ):
+                raise RuntimeError(
+                    f"Portable HAA.exe --smoke-ui failed (rc={ui_proc.returncode}):\n{report_text}"
+                )
+            raw_metrics_lines.append(report_text)
 
         # 3. Surface captured screenshots (capture_dir is outside the temp stage, so it survives).
         if capture_dir is not None and capture_dir.is_dir():
@@ -268,7 +370,7 @@ def run_isolated_smoke(dist_root: Path, capture_dir: Path | None = None) -> dict
                 print(f"  - {name}")
 
         metrics = {}
-        for line in (py_check.stdout + "\n" + report_text).splitlines():
+        for line in "\n".join(raw_metrics_lines).splitlines():
             if "=" in line:
                 k, v = line.split("=", 1)
                 metrics[k.strip()] = v.strip()
@@ -690,6 +792,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional expected resource version (e.g. v1.0.6)",
     )
+    parser.add_argument(
+        "--zero-python",
+        action="store_true",
+        help="Verify a zero-Python native HAA-engine bundle",
+    )
     args = parser.parse_args(argv)
 
     if args.candidate_version is not None:
@@ -723,7 +830,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _audit_and_run(args: argparse.Namespace) -> int:
-    audit = audit_bundle_structure(args.dist, args.zip)
+    zero_python = bool(getattr(args, "zero_python", False)) or (
+        (args.dist / "haa.exe").is_file()
+        and not (args.dist / "runtime" / "python").exists()
+    )
+    audit = audit_bundle_structure(args.dist, args.zip, zero_python=zero_python)
     print(
         f"[AUDIT] files={audit['file_count']}, unpacked={audit['unpacked_mb']} MB, zip={audit['zip_mb']} MB"
     )
@@ -733,7 +844,9 @@ def _audit_and_run(args: argparse.Namespace) -> int:
         return 1
 
     if not args.skip_runtime:
-        metrics = run_isolated_smoke(args.dist, args.capture_ui)
+        metrics = run_isolated_smoke(
+            args.dist, args.capture_ui, zero_python=zero_python
+        )
         print("[RUNTIME] " + ", ".join(f"{k}={v}" for k, v in sorted(metrics.items())))
 
     print("[PASS] Portable distribution verification passed all gates.")

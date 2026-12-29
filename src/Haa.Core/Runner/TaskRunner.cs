@@ -1,9 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using Haa.Core.Config;
 using Haa.Core.Emulator;
+using Haa.Core.EngineBridge;
 using Haa.Core.Interface;
 using Haa.Core.Maa;
+using Haa.Core.Primitives;
 
 namespace Haa.Core.Runner;
 
@@ -170,6 +173,8 @@ public sealed class TaskRunner : IDisposable
     private readonly IPostActionSystem _postActionSystem;
     private readonly Func<string, string, bool> _launchEmulatorFunc;
     private readonly IMaaConnectOptionsBuilder _connectOptionsBuilder;
+    private readonly Func<string, IHaaEngineClient> _engineClientFactory;
+    private readonly bool _hasCustomEngineClientFactory;
     private readonly LogCompactor _logCompactor = new();
 
     private readonly object _stateLock = new();
@@ -181,6 +186,8 @@ public sealed class TaskRunner : IDisposable
     private CancellationTokenSource? _runCts;
     private IMaaSession? _activeSession;
     private IAgentProcessHandle? _activeAgentProc;
+    private IHaaEngineClient? _activeBridgeClient;
+    private string? _activeBridgeIntentId;
     private RunnerPhase _phase = RunnerPhase.Idle;
     private long _lastThumbnailTickMs;
 
@@ -205,7 +212,8 @@ public sealed class TaskRunner : IDisposable
         IAgentProcessLauncher? agentLauncher = null,
         IPostActionSystem? postActionSystem = null,
         Func<string, string, bool>? launchEmulatorFunc = null,
-        IMaaConnectOptionsBuilder? connectOptionsBuilder = null)
+        IMaaConnectOptionsBuilder? connectOptionsBuilder = null,
+        Func<string, IHaaEngineClient>? engineClientFactory = null)
     {
         _appRoot = Path.GetFullPath(appRoot);
         _runtimeFactory = runtimeFactory;
@@ -214,6 +222,8 @@ public sealed class TaskRunner : IDisposable
         _postActionSystem = postActionSystem ?? new DefaultPostActionSystem();
         _launchEmulatorFunc = launchEmulatorFunc ?? DefaultLaunchEmulator;
         _connectOptionsBuilder = connectOptionsBuilder ?? new MaaConnectOptionsBuilder(_discovery);
+        _engineClientFactory = engineClientFactory ?? (root => HaaEnginePipeClient.ForInstallDirectory(root));
+        _hasCustomEngineClientFactory = engineClientFactory is not null;
     }
 
     public async Task<TaskRunOutcome> RunAsync(
@@ -393,6 +403,8 @@ public sealed class TaskRunner : IDisposable
             {
                 _activeAgentProc = null;
                 _activeSession = null;
+                _activeBridgeClient = null;
+                _activeBridgeIntentId = null;
                 _runCts?.Dispose();
                 _runCts = null;
                 _phase = RunnerPhase.Idle;
@@ -509,6 +521,34 @@ public sealed class TaskRunner : IDisposable
                 {
                     Emit(LogLevel.Error, $"缺少资源目录：{bp}");
                     return new TaskRunOutcome(false, true, $"缺少资源目录：{bp}", states, []);
+                }
+            }
+
+            if (interfaceDoc.Agent is not null)
+            {
+                var (pyExe, agentScript) = ResolveAgentPaths(interfaceDoc.Agent);
+                bool pythonMissing = string.IsNullOrEmpty(pyExe) || string.IsNullOrEmpty(agentScript);
+                if (pythonMissing && (_hasCustomEngineClientFactory || File.Exists(Path.Combine(_appRoot, "haa.exe"))))
+                {
+                    return await ExecuteViaEngineBridgeAsync(
+                        profile,
+                        interfaceDoc,
+                        compiledTasks,
+                        adbPath,
+                        address,
+                        emuPath,
+                        runId,
+                        runStartTs,
+                        states,
+                        RecordStage,
+                        () => startupRecorded = true,
+                        count => executedTaskCount = count,
+                        succeeded =>
+                        {
+                            shouldExecuteExitAction = true;
+                            exitActionRunSucceeded = succeeded;
+                        },
+                        ct).ConfigureAwait(false);
                 }
             }
 
@@ -864,6 +904,377 @@ public sealed class TaskRunner : IDisposable
         }
     }
 
+    private async Task<TaskRunOutcome> ExecuteViaEngineBridgeAsync(
+        HaaProfile profile,
+        InterfaceDocument interfaceDoc,
+        IReadOnlyList<(TaskEntryConfig Task, string RunEntry, string OverrideJson)> compiledTasks,
+        string adbPath,
+        string address,
+        string emuPath,
+        string runId,
+        long runStartTs,
+        Dictionary<string, TaskRunState> states,
+        Action<StageTimingRecord> recordStage,
+        Action markStartupRecorded,
+        Action<int> setExecutedTaskCount,
+        Action<bool> setExitActionRunSucceeded,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(profile.Runtime.PreRunScript))
+        {
+            Emit(LogLevel.Info, $"执行开始前脚本：{profile.Runtime.PreRunScript}");
+            await RunShellCommandLineAsync(profile.Runtime.PreRunScript, ct).ConfigureAwait(false);
+        }
+
+        if (ct.IsCancellationRequested)
+        {
+            Emit(LogLevel.Warning, "任务已由用户手动停止。");
+            return new TaskRunOutcome(false, false, "任务已停止。", states, []);
+        }
+
+        SetPhase(RunnerPhase.Connecting);
+        var client = _engineClientFactory(_appRoot);
+        Process? spawnedEngineProc = null;
+
+        try
+        {
+            var hostAvailable = await client.IsHostAvailableAsync(ct).ConfigureAwait(false);
+            if (!hostAvailable)
+            {
+                var engineExePath = Path.Combine(_appRoot, "haa.exe");
+                if (File.Exists(engineExePath))
+                {
+                    Emit(LogLevel.Info, "启动内置 HAA-engine 服务...");
+                    spawnedEngineProc = StartSupervisedEngineProcess(
+                        engineExePath,
+                        _appRoot,
+                        interfaceDoc.AssetsDirectory,
+                        client.PipeName,
+                        adbPath);
+
+                    var pollDeadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 10;
+                    while (Stopwatch.GetTimestamp() < pollDeadline && !ct.IsCancellationRequested)
+                    {
+                        if (spawnedEngineProc.HasExited)
+                            break;
+                        if (await client.IsHostAvailableAsync(ct).ConfigureAwait(false))
+                        {
+                            hostAvailable = true;
+                            break;
+                        }
+                        await Task.Delay(100, ct).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            if (!hostAvailable)
+            {
+                const string errMsg = "无法连接内置 HAA-engine 服务。";
+                Emit(LogLevel.Error, errMsg);
+                return new TaskRunOutcome(false, false, errMsg, states, []);
+            }
+
+            var engineTasks = compiledTasks
+                .Select(item => new EngineTaskDraft(
+                    TaskEntry: item.RunEntry,
+                    Options: ConvertOptionsMap(item.Task.Options)))
+                .ToList();
+            var draft = new EngineRunDraft(
+                Tasks: engineTasks,
+                Budget: new EngineRunBudget(AllowPremium: false),
+                DeviceId: address,
+                LanguageCode: "zh_cn");
+
+            var preview = await client.PreviewRunAsync(draft, ct).ConfigureAwait(false);
+            if (!preview.Ok || preview.Commitment is null)
+            {
+                var errMsg = preview.Errors.Count > 0
+                    ? string.Join("; ", preview.Errors.Select(e => e.Message))
+                    : "HAA-engine 预检编译失败。";
+                Emit(LogLevel.Error, errMsg);
+                return new TaskRunOutcome(false, true, errMsg, states, []);
+            }
+
+            var snapshot = await client.GetStateSnapshotAsync(ct).ConfigureAwait(false);
+            var cursor = snapshot.LastEventSeq;
+            var submit = await client.SubmitRunAsync(
+                new EngineRunSubmitRequest(
+                    PreviewDigest: preview.Commitment.ContentDigest,
+                    IdempotencyKey: $"core_{runId}",
+                    Caller: "haa-core-zero-python"),
+                ct).ConfigureAwait(false);
+
+            if (!submit.Ok || string.IsNullOrWhiteSpace(submit.IntentId))
+            {
+                var errMsg = string.IsNullOrWhiteSpace(submit.Message)
+                    ? $"HAA-engine 提交任务失败（{submit.ErrorCode ?? "SUBMIT_FAILED"}）。"
+                    : submit.Message;
+                Emit(LogLevel.Error, errMsg);
+                return new TaskRunOutcome(false, false, errMsg, states, []);
+            }
+
+            var intentId = submit.IntentId;
+            lock (_stateLock)
+            {
+                _activeBridgeClient = client;
+                _activeBridgeIntentId = intentId;
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await client.CancelRunAsync(
+                        new EngineRunCancelRequest(intentId, Force: false),
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { }
+            }
+
+            recordStage(new StageTimingRecord(runId, "startup", GetElapsedMs(runStartTs), true, "ready"));
+            markStartupRecorded();
+
+            SetPhase(RunnerPhase.Running);
+            setExecutedTaskCount(compiledTasks.Count);
+            foreach (var (task, runEntry, _) in compiledTasks)
+            {
+                var displayLabel = string.IsNullOrWhiteSpace(task.DisplayName) ? runEntry : task.DisplayName;
+                states[task.InstanceId] = TaskRunState.Running;
+                TaskStateChanged?.Invoke(task.InstanceId, TaskRunState.Running);
+                EmitSection($"开始任务：{displayLabel}");
+            }
+
+            EngineRunState? terminalState = null;
+            string? terminalMessage = null;
+            while (terminalState is null)
+            {
+                EngineEventsReadResult readResult;
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    readResult = await client.ReadEventsAsync(
+                        new EngineEventsReadRequest(
+                            AfterSeq: cursor,
+                            Limit: 100,
+                            IntentId: intentId,
+                            WaitTimeoutMs: 1000),
+                        ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    try
+                    {
+                        using var cancelCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        await client.CancelRunAsync(
+                            new EngineRunCancelRequest(intentId, Force: false),
+                            cancelCts.Token).ConfigureAwait(false);
+                        var finalRead = await client.ReadEventsAsync(
+                            new EngineEventsReadRequest(
+                                AfterSeq: cursor,
+                                Limit: 100,
+                                IntentId: intentId,
+                                WaitTimeoutMs: 500),
+                            cancelCts.Token).ConfigureAwait(false);
+                        ProcessBridgeEvents(finalRead, ref cursor, ref terminalState, ref terminalMessage);
+                    }
+                    catch
+                    {
+                    }
+
+                    terminalState ??= EngineRunState.Stopped;
+                    break;
+                }
+
+                ProcessBridgeEvents(readResult, ref cursor, ref terminalState, ref terminalMessage);
+            }
+
+            var wasCanceled = ct.IsCancellationRequested ||
+                terminalState is EngineRunState.Stopped or EngineRunState.Cancelled;
+            var runSucceeded = !wasCanceled && terminalState == EngineRunState.Succeeded;
+            var finalTaskState = wasCanceled
+                ? TaskRunState.Stopped
+                : runSucceeded ? TaskRunState.Succeeded : TaskRunState.Failed;
+
+            foreach (var (task, runEntry, _) in compiledTasks)
+            {
+                var instanceId = task.InstanceId;
+                var displayLabel = string.IsNullOrWhiteSpace(task.DisplayName) ? runEntry : task.DisplayName;
+                states[instanceId] = finalTaskState;
+                TaskStateChanged?.Invoke(instanceId, finalTaskState);
+                if (finalTaskState == TaskRunState.Succeeded)
+                    Emit(LogLevel.Success, $"完成任务：{displayLabel}");
+                else if (finalTaskState == TaskRunState.Stopped)
+                    Emit(LogLevel.Warning, $"任务已停止：{displayLabel}");
+                else
+                    Emit(LogLevel.Error, $"任务失败：{displayLabel}（{terminalState}）");
+            }
+
+            var postActions = await PostActionPolicy.ExecuteNonExitActionsAsync(
+                profile.PostAction,
+                emuPath,
+                runSucceeded: runSucceeded,
+                _postActionSystem,
+                CancellationToken.None).ConfigureAwait(false);
+            setExitActionRunSucceeded(runSucceeded);
+
+            if (!string.IsNullOrWhiteSpace(profile.Runtime.PostRunScript) &&
+                (!wasCanceled || profile.Runtime.RunScriptsOnManualStop))
+            {
+                Emit(LogLevel.Info, $"执行结束后脚本：{profile.Runtime.PostRunScript}");
+                await RunShellCommandLineAsync(profile.Runtime.PostRunScript, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            var logSummary = wasCanceled
+                ? "任务已由用户手动停止。"
+                : runSucceeded
+                    ? "全部任务执行完成。"
+                    : (string.IsNullOrWhiteSpace(terminalMessage) ? "部分任务执行失败。" : terminalMessage);
+            Emit(runSucceeded ? LogLevel.Success : LogLevel.Warning, logSummary);
+
+            return new TaskRunOutcome(runSucceeded, false, logSummary, states, postActions);
+        }
+        finally
+        {
+            lock (_stateLock)
+            {
+                _activeBridgeClient = null;
+                _activeBridgeIntentId = null;
+            }
+
+            if (spawnedEngineProc is not null)
+            {
+                try
+                {
+                    if (!spawnedEngineProc.HasExited)
+                        spawnedEngineProc.Kill(entireProcessTree: true);
+                }
+                catch { }
+                try { spawnedEngineProc.Dispose(); } catch { }
+            }
+        }
+    }
+
+    private void ProcessBridgeEvents(
+        EngineEventsReadResult readResult,
+        ref long cursor,
+        ref EngineRunState? terminalState,
+        ref string? terminalMessage)
+    {
+        foreach (var ev in readResult.Events)
+        {
+            if (ev.Seq > cursor)
+                cursor = ev.Seq;
+
+            if (!string.IsNullOrWhiteSpace(ev.Message))
+            {
+                var level = ev.State switch
+                {
+                    EngineRunState.Succeeded => LogLevel.Success,
+                    EngineRunState.Failed or EngineRunState.OutcomeUnknown => LogLevel.Error,
+                    EngineRunState.Stopped or EngineRunState.Cancelled => LogLevel.Warning,
+                    _ => LogLevel.Info
+                };
+                Emit(level, ev.Message);
+            }
+
+            if (ev.State.IsTerminal())
+            {
+                terminalState = ev.State;
+                if (!string.IsNullOrWhiteSpace(ev.Message))
+                    terminalMessage = ev.Message;
+            }
+        }
+
+        if (readResult.NextAfterSeq > cursor)
+            cursor = readResult.NextAfterSeq;
+
+        if (readResult.LatestReceipt is not null && readResult.LatestReceipt.TerminalState.IsTerminal())
+        {
+            terminalState = readResult.LatestReceipt.TerminalState;
+            if (!string.IsNullOrWhiteSpace(readResult.LatestReceipt.Message))
+                terminalMessage = readResult.LatestReceipt.Message;
+        }
+    }
+
+    private Process StartSupervisedEngineProcess(
+        string engineExePath,
+        string appRoot,
+        string assetsDir,
+        string pipeName,
+        string adbPath)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = engineExePath,
+            WorkingDirectory = appRoot,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        psi.ArgumentList.Add("serve");
+        psi.ArgumentList.Add("--root");
+        psi.ArgumentList.Add(appRoot);
+        psi.ArgumentList.Add("--assets");
+        psi.ArgumentList.Add(assetsDir);
+        psi.ArgumentList.Add("--pipe");
+        psi.ArgumentList.Add(pipeName);
+        psi.ArgumentList.Add("--backend");
+        psi.ArgumentList.Add("maa");
+        psi.ArgumentList.Add("--no-agent");
+        if (!string.IsNullOrWhiteSpace(adbPath))
+        {
+            psi.ArgumentList.Add("--adb");
+            psi.ArgumentList.Add(adbPath);
+        }
+
+        var proc = Process.Start(psi)
+            ?? throw new InvalidOperationException($"无法启动内置 HAA-engine：{engineExePath}");
+
+        void IngestEngineLine(string? line)
+        {
+            if (string.IsNullOrWhiteSpace(line) || line.StartsWith("READY ", StringComparison.Ordinal))
+                return;
+            var entry = _logCompactor.IngestRawLine(line, "Agent", LogLevel.Info);
+            if (entry is not null)
+                InvokeLogEmitted(entry);
+        }
+
+        proc.OutputDataReceived += (_, e) => IngestEngineLine(e.Data);
+        proc.ErrorDataReceived += (_, e) => IngestEngineLine(e.Data);
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        return proc;
+    }
+
+    private static Dictionary<string, EngineOptionValue>? ConvertOptionsMap(
+        IReadOnlyDictionary<string, OptionValue>? options)
+    {
+        if (options is null || options.Count == 0)
+            return null;
+
+        var result = new Dictionary<string, EngineOptionValue>(options.Count, StringComparer.Ordinal);
+        foreach (var (key, value) in options)
+        {
+            if (value is not null)
+                result[key] = ConvertOptionValue(value);
+        }
+        return result.Count > 0 ? result : null;
+    }
+
+    private static EngineOptionValue ConvertOptionValue(OptionValue src)
+    {
+        return new EngineOptionValue
+        {
+            Value = src.Value,
+            SelectedCases = src.SelectedCases is not null ? new List<string>(src.SelectedCases) : null,
+            Inputs = src.Inputs is not null ? new Dictionary<string, string>(src.Inputs, StringComparer.Ordinal) : null,
+            Children = ConvertOptionsMap(src.Children)
+        };
+    }
+
     private async Task<IReadOnlyList<string>> ExecutePostIdleExitActionAsync(
         HaaProfile profile,
         bool runSucceeded)
@@ -942,6 +1353,8 @@ public sealed class TaskRunner : IDisposable
     {
         IMaaSession? session;
         IAgentProcessHandle? agentProc;
+        IHaaEngineClient? bridgeClient;
+        string? bridgeIntentId;
         CancellationTokenSource? cts;
         bool alreadyStopping;
         lock (_stateLock)
@@ -951,6 +1364,8 @@ public sealed class TaskRunner : IDisposable
             _phase = RunnerPhase.Stopping;
             session = _activeSession;
             agentProc = _activeAgentProc;
+            bridgeClient = _activeBridgeClient;
+            bridgeIntentId = _activeBridgeIntentId;
             cts = _runCts;
         }
 
@@ -958,6 +1373,19 @@ public sealed class TaskRunner : IDisposable
         Emit(LogLevel.Warning, alreadyStopping ? "正在强制停止任务..." : "正在停止任务...");
         try { cts?.Cancel(); } catch { }
         try { session?.PostStop(); } catch { }
+        if (bridgeClient is not null && !string.IsNullOrWhiteSpace(bridgeIntentId))
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await bridgeClient.CancelRunAsync(
+                        new EngineRunCancelRequest(bridgeIntentId, Force: alreadyStopping),
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { }
+            });
+        }
 
         if (alreadyStopping)
         {

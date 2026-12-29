@@ -909,6 +909,11 @@ class HaaBuildTests(unittest.TestCase):
             fake_engine = tmp_path / "haa.exe"
             fake_engine.write_bytes(b"MZ-aot")
 
+            tiny_ocr_src = tmp_path / "src" / "native" / "ocr_tiny"
+            (tiny_ocr_src / "build").mkdir(parents=True)
+            for fname in haa_build.TINY_OCR_REQUIRED_FILES:
+                (tiny_ocr_src / "build" / fname).write_bytes(b"tiny")
+
             fake_assets = tmp_path / "assets"
             (fake_assets / "resource" / "base").mkdir(parents=True)
             (fake_assets / "interface.json").write_text(
@@ -938,6 +943,7 @@ class HaaBuildTests(unittest.TestCase):
             with (
                 mock.patch.object(haa_build, "VENV_SITE", fake_site),
                 mock.patch.object(haa_build, "REPO_ROOT", tmp_path),
+                mock.patch.object(haa_build, "TINY_OCR_SRC_DIR", tiny_ocr_src),
                 mock.patch.object(haa_build, "run_cmd") as mock_run,
                 mock.patch.object(haa_build, "stage_agent") as mock_stage_agent,
                 mock.patch.object(
@@ -956,8 +962,97 @@ class HaaBuildTests(unittest.TestCase):
             self.assertFalse((out_dir / "MaaAgentServer.dll").exists())
             self.assertTrue((out_dir / "MaaFramework.dll").is_file())
             self.assertTrue((out_dir / "haa.exe").is_file())
+            for fname in haa_build.TINY_OCR_REQUIRED_FILES:
+                self.assertTrue(
+                    (out_dir / "assets" / "model" / "ocr_tiny" / fname).is_file(),
+                    f"Expected Tiny OCR file {fname} in zero-python bundle",
+                )
             notices = (out_dir / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
             self.assertNotIn("Python 3.12", notices)
+
+    def test_cmd_build_zero_python_requires_engine_exe(self):
+        import argparse
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(
+                mode="smoke",
+                version="2.0.0",
+                output=str(Path(tmp) / "dist" / "HAA"),
+                no_zip=True,
+                aot=False,
+                resource_state_file=None,
+                baseline_manifest=None,
+                baseline_zip=None,
+                allow_dirty=True,
+                ocr_profile="legacy",
+                v6_ocr_dir=None,
+                include_tiny_ocr=False,
+                tiny_ocr_dir=None,
+                lean_jpg_avatars=False,
+                zero_python=True,
+                engine_exe=None,
+            )
+            with mock.patch.dict(os.environ, {"HAA_ENGINE_EXE": ""}, clear=False):
+                with self.assertRaises(ValueError) as ctx:
+                    haa_build.cmd_build(args)
+            self.assertIn("--zero-python requires --engine-exe", str(ctx.exception))
+
+    def test_stage_assets_zero_python_prunes_legacy_descriptors_and_requires_tiny_ocr(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo_assets = tmp_path / "assets"
+            (repo_assets / "resource" / "base").mkdir(parents=True)
+            (repo_assets / "index").mkdir(parents=True)
+            (repo_assets / "interface.json").write_text(
+                '{"interface_version":2,"version":"1.0.0"}', encoding="utf-8"
+            )
+            (repo_assets / "index" / "avatar_descriptors.npz").write_bytes(b"legacy")
+            (repo_assets / "index" / "avatar_descriptors_v2.npz").write_bytes(b"v2")
+
+            tiny_dir = tmp_path / "tiny_ocr"
+            tiny_dir.mkdir()
+            for fname in haa_build.TINY_OCR_REQUIRED_FILES:
+                (tiny_dir / fname).write_bytes(b"tiny")
+
+            # zero_python=True with v2 present prunes legacy avatar_descriptors.npz
+            dist_zp = tmp_path / "dist_zp_assets"
+            haa_build.stage_assets(
+                repo_assets,
+                dist_zp,
+                include_tiny_ocr=True,
+                tiny_ocr_dir=tiny_dir,
+                zero_python=True,
+                tiny_ocr_required=True,
+            )
+            self.assertTrue((dist_zp / "index" / "avatar_descriptors_v2.npz").is_file())
+            self.assertFalse((dist_zp / "index" / "avatar_descriptors.npz").exists())
+
+            # zero_python=False keeps legacy avatar_descriptors.npz
+            dist_std = tmp_path / "dist_std_assets"
+            haa_build.stage_assets(
+                repo_assets,
+                dist_std,
+                include_tiny_ocr=False,
+                zero_python=False,
+            )
+            self.assertTrue((dist_std / "index" / "avatar_descriptors.npz").is_file())
+
+            # tiny_ocr_required=True raises when tiny_ocr files are missing
+            empty_tiny = tmp_path / "empty_tiny"
+            empty_tiny.mkdir()
+            with self.assertRaises(FileNotFoundError):
+                haa_build.stage_assets(
+                    repo_assets,
+                    tmp_path / "dist_missing_tiny",
+                    include_tiny_ocr=True,
+                    tiny_ocr_dir=empty_tiny,
+                    zero_python=True,
+                    tiny_ocr_required=True,
+                )
 
 
 if __name__ == "__main__":

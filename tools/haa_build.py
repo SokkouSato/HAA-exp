@@ -1009,6 +1009,24 @@ def has_msvc_linker() -> bool:
 
 
 def cmd_test_core(_args: argparse.Namespace) -> int:
+    zero_python = bool(getattr(args, "zero_python", False))
+    engine_exe_arg = (
+        getattr(args, "engine_exe", None)
+        or os.environ.get("HAA_ENGINE_EXE", "").strip()
+        or None
+    )
+    engine_exe_path: Path | None = None
+    if engine_exe_arg:
+        engine_exe_path = Path(engine_exe_arg).resolve()
+        if not engine_exe_path.is_file():
+            raise FileNotFoundError(
+                f"Configured HAA-engine executable not found: {engine_exe_path}"
+            )
+    if zero_python and engine_exe_path is None:
+        raise ValueError(
+            "--zero-python requires --engine-exe (or HAA_ENGINE_EXE) pointing to a valid HAA-engine binary."
+        )
+
     env = dotnet_env()
     run_cmd(
         [
@@ -1038,6 +1056,24 @@ def cmd_test_core(_args: argparse.Namespace) -> int:
 
 
 def cmd_test_wpf(_args: argparse.Namespace) -> int:
+    zero_python = bool(getattr(args, "zero_python", False))
+    engine_exe_arg = (
+        getattr(args, "engine_exe", None)
+        or os.environ.get("HAA_ENGINE_EXE", "").strip()
+        or None
+    )
+    engine_exe_path: Path | None = None
+    if engine_exe_arg:
+        engine_exe_path = Path(engine_exe_arg).resolve()
+        if not engine_exe_path.is_file():
+            raise FileNotFoundError(
+                f"Configured HAA-engine executable not found: {engine_exe_path}"
+            )
+    if zero_python and engine_exe_path is None:
+        raise ValueError(
+            "--zero-python requires --engine-exe (or HAA_ENGINE_EXE) pointing to a valid HAA-engine binary."
+        )
+
     env = dotnet_env()
     run_cmd(
         [
@@ -1388,6 +1424,8 @@ def stage_assets(
     include_tiny_ocr: bool = False,
     tiny_ocr_dir: Path | None = None,
     lean_jpg_avatars: bool = False,
+    zero_python: bool = False,
+    tiny_ocr_required: bool = False,
 ) -> None:
     if ocr_profile not in OCR_PROFILES:
         raise ValueError(
@@ -1450,7 +1488,15 @@ def stage_assets(
             shutil.copy2(src_dir / fname, base_ocr_dst / fname)
 
     if include_tiny_ocr:
-        stage_tiny_ocr(dist_assets, tiny_ocr_dir=tiny_ocr_dir, required=False)
+        stage_tiny_ocr(
+            dist_assets, tiny_ocr_dir=tiny_ocr_dir, required=tiny_ocr_required
+        )
+
+    if zero_python:
+        v2_descriptors = dist_assets / "index" / "avatar_descriptors_v2.npz"
+        legacy_descriptors = dist_assets / "index" / "avatar_descriptors.npz"
+        if v2_descriptors.is_file() and legacy_descriptors.is_file():
+            legacy_descriptors.unlink()
 
     if lean_jpg_avatars:
         stats = convert_staged_avatars_to_jpg(dist_assets)
@@ -1646,6 +1692,24 @@ def cmd_build(args: argparse.Namespace) -> int:
             f"resource_baseline={baseline.resource_version}, manifest={baseline_path})"
         )
 
+    zero_python = bool(getattr(args, "zero_python", False))
+    engine_exe_arg = (
+        getattr(args, "engine_exe", None)
+        or os.environ.get("HAA_ENGINE_EXE", "").strip()
+        or None
+    )
+    engine_exe_path: Path | None = None
+    if engine_exe_arg:
+        engine_exe_path = Path(engine_exe_arg).resolve()
+        if not engine_exe_path.is_file():
+            raise FileNotFoundError(
+                f"Configured HAA-engine executable not found: {engine_exe_path}"
+            )
+    if zero_python and engine_exe_path is None:
+        raise ValueError(
+            "--zero-python requires --engine-exe (or HAA_ENGINE_EXE) pointing to a valid HAA-engine binary."
+        )
+
     env = dotnet_env()
     dist_root = Path(args.output).resolve()
     if mode == "release" and (
@@ -1760,20 +1824,6 @@ def cmd_build(args: argparse.Namespace) -> int:
         if item.is_file() and item.name.lower() != "haa.updater.exe":
             item.unlink(missing_ok=True)
 
-    zero_python = bool(getattr(args, "zero_python", False))
-    engine_exe_arg = (
-        getattr(args, "engine_exe", None)
-        or os.environ.get("HAA_ENGINE_EXE", "").strip()
-        or None
-    )
-    engine_exe_path: Path | None = None
-    if engine_exe_arg:
-        engine_exe_path = Path(engine_exe_arg).resolve()
-        if not engine_exe_path.is_file():
-            raise FileNotFoundError(
-                f"Configured HAA-engine executable not found: {engine_exe_path}"
-            )
-
     # 3. Copy single shared set of MaaFramework native DLLs into dist/HAA root
     maa_bin = VENV_SITE / "maa" / "bin"
     copied_dlls = copy_shared_maa_dlls(maa_bin, dist_root, zero_python=zero_python)
@@ -1793,16 +1843,19 @@ def cmd_build(args: argparse.Namespace) -> int:
         )
 
     # 5. Stage assets + OCR models + content-hash resource version resolution + agent
+    include_tiny_ocr = bool(getattr(args, "include_tiny_ocr", False)) or zero_python
     stage_assets(
         REPO_ROOT / "assets",
         dist_root / "assets",
         ocr_profile=getattr(args, "ocr_profile", "legacy"),
         v6_ocr_dir=Path(args.v6_ocr_dir) if getattr(args, "v6_ocr_dir", None) else None,
-        include_tiny_ocr=bool(getattr(args, "include_tiny_ocr", False)),
+        include_tiny_ocr=include_tiny_ocr,
         tiny_ocr_dir=Path(args.tiny_ocr_dir)
         if getattr(args, "tiny_ocr_dir", None)
         else None,
         lean_jpg_avatars=bool(getattr(args, "lean_jpg_avatars", False)),
+        zero_python=zero_python,
+        tiny_ocr_required=zero_python,
     )
     state_arg = getattr(args, "resource_state_file", None)
     if mode == "release":

@@ -41,6 +41,28 @@ def _seed_valid_bundle(root: Path) -> None:
     (root / "filelist.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
 
 
+def _seed_valid_zero_python_bundle(root: Path) -> None:
+    files = [
+        "HAA.exe",
+        "haa.exe",
+        "MaaFramework.dll",
+        "MaaAdbControlUnit.dll",
+        "webgpu_dawn_maa.dll",
+        "assets/interface.json",
+        "assets/icon.png",
+        "assets/resource/base/model/ocr/det.onnx",
+        "assets/model/ocr_tiny/haa_ocr_tiny.dll",
+        "assets/model/ocr_tiny/rec_v6_tiny.f16.bin",
+        "assets/model/ocr_tiny/keys_v6_tiny.txt",
+        "updater/HAA.Updater.exe",
+    ]
+    for rel in files:
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"ok")
+    (root / "filelist.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
+
+
 def _write_candidate_fixture(
     dist_dir: Path,
     *,
@@ -305,6 +327,101 @@ class VerifyPortableTests(unittest.TestCase):
         ver = verify_portable.read_pe_product_version(exe)
         self.assertTrue(ver, "Expected non-empty PE ProductVersion")
         self.assertRegex(ver, r"^\d+\.\d+\.\d+")
+
+    def test_zero_python_bundle_passes_audit_and_cli_autodetects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "HAA"
+            _seed_valid_zero_python_bundle(dist)
+            res = verify_portable.audit_bundle_structure(dist, zero_python=True)
+            self.assertEqual(res["errors"], [])
+
+            # CLI auto-detects zero_python when haa.exe is present and runtime/python is absent
+            rc = verify_portable.main(["--dist", str(dist), "--skip-runtime"])
+            self.assertEqual(rc, 0)
+
+    def test_zero_python_audit_rejects_missing_tiny_ocr_and_python_remnants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "HAA"
+            _seed_valid_zero_python_bundle(dist)
+            (dist / "assets" / "model" / "ocr_tiny" / "haa_ocr_tiny.dll").unlink()
+            res = verify_portable.audit_bundle_structure(dist, zero_python=True)
+            self.assertTrue(
+                any("ocr_tiny/haa_ocr_tiny.dll" in e for e in res["errors"]),
+                res["errors"],
+            )
+
+        for remnant in (
+            "MaaAgentClient.dll",
+            "MaaAgentServer.dll",
+            "agent/main.py",
+            "runtime/python/python.exe",
+        ):
+            with self.subTest(remnant=remnant):
+                with tempfile.TemporaryDirectory() as tmp:
+                    dist = Path(tmp) / "HAA"
+                    _seed_valid_zero_python_bundle(dist)
+                    p = dist / remnant
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(b"bad")
+                    res = verify_portable.audit_bundle_structure(dist, zero_python=True)
+                    self.assertTrue(
+                        any("Zero-Python bundle must not contain" in e for e in res["errors"]),
+                        f"Expected error for {remnant}, got {res['errors']}",
+                    )
+
+    def test_zero_python_run_isolated_smoke_runs_doctor_and_validates_checks(self):
+        import subprocess
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "HAA"
+            _seed_valid_zero_python_bundle(dist)
+            (dist / "HAA.exe").unlink()  # skip UI launch in unit test
+
+            good_report = {
+                "ok": True,
+                "checks": [
+                    {"id": "maa.runtime", "status": "ok"},
+                    {"id": "native_agent.handlers", "status": "ok"},
+                    {"id": "native_agent.tiny_ocr", "status": "ok"},
+                ],
+            }
+            calls: list[list[str]] = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=json.dumps(good_report), stderr=""
+                )
+
+            with patch.object(verify_portable.subprocess, "run", side_effect=fake_run):
+                metrics = verify_portable.run_isolated_smoke(dist, zero_python=True)
+
+            self.assertEqual(metrics.get("ENGINE_DOCTOR"), "OK")
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(calls[0][0].endswith("haa.exe"))
+            self.assertEqual(calls[0][1], "doctor")
+            self.assertIn("--no-agent", calls[0])
+
+            # Failing check status raises RuntimeError
+            bad_report = {
+                "ok": False,
+                "checks": [
+                    {"id": "maa.runtime", "status": "ok"},
+                    {"id": "native_agent.handlers", "status": "ok"},
+                    {"id": "native_agent.tiny_ocr", "status": "error"},
+                ],
+            }
+            with patch.object(
+                verify_portable.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    ["haa.exe"], 0, stdout=json.dumps(bad_report), stderr=""
+                ),
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    verify_portable.run_isolated_smoke(dist, zero_python=True)
+            self.assertIn("native_agent.tiny_ocr", str(ctx.exception))
 
 
 if __name__ == "__main__":

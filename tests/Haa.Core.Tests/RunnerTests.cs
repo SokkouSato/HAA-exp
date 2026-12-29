@@ -2,8 +2,10 @@ using System.Diagnostics;
 using System.Xml.Linq;
 using Haa.Core.Config;
 using Haa.Core.Emulator;
+using Haa.Core.EngineBridge;
 using Haa.Core.Interface;
 using Haa.Core.Maa;
+using Haa.Core.Primitives;
 using Haa.Core.Runner;
 
 namespace Haa.Core.Tests;
@@ -2161,6 +2163,292 @@ public static class RunnerTests
             using var relaunchedA = SingleInstanceGuard.TryAcquireForDirectory(dirA);
             Assert.True(relaunchedA.IsPrimaryInstance);
         });
+
+        runner.AddAsync("Runner.ZeroPython_EngineBridge_PreviewSubmitEventsCompleteAndConvertsOptions", async () =>
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), $"haa-zp-runner-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                var fakeBridge = new FakeEngineBridgeClient(EngineBridgeAddressing.BuildEnginePipeName(tempRoot));
+                var session = new FakeMaaSession();
+                var agent = new FakeAgentLauncher();
+                var postSys = new FakePostActionSystem();
+                var taskRunner = new TaskRunner(
+                    tempRoot,
+                    new FakeRuntimeFactory(session),
+                    new EmulatorDiscovery(new EmptyEnv()),
+                    agent,
+                    postSys,
+                    engineClientFactory: _ => fakeBridge);
+
+                var stateEvents = new List<(string Id, TaskRunState State)>();
+                taskRunner.TaskStateChanged += (id, st) => stateEvents.Add((id, st));
+                var logs = new List<HaaLogEntry>();
+                taskRunner.LogEmitted += logs.Add;
+
+                var profile = HaaProfile.CreateDefault();
+                profile.Connection.AdbPath = @"C:\adb.exe";
+                profile.Connection.Address = "127.0.0.1:16384";
+                profile.PostAction.CloseController = true;
+                var task = new TaskEntryConfig
+                {
+                    Name = "启动游戏",
+                    Entry = "Startup.Entry",
+                    Enabled = true,
+                    Options = new Dictionary<string, OptionValue>
+                    {
+                        ["server"] = new OptionValue
+                        {
+                            Value = "JP",
+                            SelectedCases = ["JP"],
+                            Inputs = new Dictionary<string, string> { ["delay"] = "5" },
+                            Children = new Dictionary<string, OptionValue>
+                            {
+                                ["sub_flag"] = new OptionValue { Value = "true" }
+                            }
+                        }
+                    }
+                };
+                profile.Tasks.Add(task);
+
+                var outcome = await taskRunner.RunAsync(profile, doc);
+                Assert.True(outcome.Succeeded, outcome.Summary);
+                Assert.False(outcome.PreflightFailed);
+                Assert.Equal(0, session.ExecutedTasks.Count);
+                Assert.Equal(0, agent.StartCount);
+                Assert.True(postSys.Calls.Contains("close_emu"));
+                Assert.Equal(RunnerPhase.Idle, taskRunner.Phase);
+
+                Assert.NotNull(fakeBridge.LastDraft);
+                Assert.Equal(1, fakeBridge.LastDraft!.Tasks.Count);
+                Assert.Equal("Startup.Entry", fakeBridge.LastDraft.Tasks[0].TaskEntry);
+                Assert.Equal("127.0.0.1:16384", fakeBridge.LastDraft.DeviceId);
+                Assert.Equal("zh_cn", fakeBridge.LastDraft.LanguageCode);
+                Assert.False(fakeBridge.LastDraft.Budget!.AllowPremium);
+                var convertedOpt = fakeBridge.LastDraft.Tasks[0].Options!["server"];
+                Assert.Equal("JP", convertedOpt.Value);
+                Assert.Equal("5", convertedOpt.Inputs!["delay"]);
+                Assert.Equal("true", convertedOpt.Children!["sub_flag"].Value);
+
+                Assert.NotNull(fakeBridge.LastSubmit);
+                Assert.Equal("digest-ok", fakeBridge.LastSubmit!.PreviewDigest);
+                Assert.Equal("haa-core-zero-python", fakeBridge.LastSubmit.Caller);
+                Assert.True(fakeBridge.ReadCalls.Count >= 1);
+                Assert.True(fakeBridge.ReadCalls.All(r => r.WaitTimeoutMs == 1000));
+                Assert.Equal(TaskRunState.Succeeded, outcome.TaskStates[task.InstanceId]);
+                Assert.True(stateEvents.Any(e => e.Id == task.InstanceId && e.State == TaskRunState.Running));
+                Assert.True(stateEvents.Any(e => e.Id == task.InstanceId && e.State == TaskRunState.Succeeded));
+                Assert.True(logs.Any(l => l.Message.Contains("step ok")));
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        });
+
+        runner.AddAsync("Runner.ZeroPython_EngineBridge_PreviewFailureFailsPreflight", async () =>
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), $"haa-zp-fail-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                var fakeBridge = new FakeEngineBridgeClient("HAA_ENGINE_TEST")
+                {
+                    PreviewOk = false,
+                    PreviewError = "compile rejected"
+                };
+                var taskRunner = new TaskRunner(
+                    tempRoot,
+                    new FakeRuntimeFactory(new FakeMaaSession()),
+                    new EmulatorDiscovery(new EmptyEnv()),
+                    new FakeAgentLauncher(),
+                    new FakePostActionSystem(),
+                    engineClientFactory: _ => fakeBridge);
+
+                var profile = HaaProfile.CreateDefault();
+                profile.Connection.AdbPath = @"C:\adb.exe";
+                profile.Connection.Address = "emulator-5554";
+                profile.Tasks.Add(new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true });
+
+                var outcome = await taskRunner.RunAsync(profile, doc);
+                Assert.False(outcome.Succeeded);
+                Assert.True(outcome.PreflightFailed);
+                Assert.Contains("compile rejected", outcome.Summary);
+                Assert.Null(fakeBridge.LastSubmit);
+                Assert.Equal(RunnerPhase.Idle, taskRunner.Phase);
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        });
+
+        runner.AddAsync("Runner.ZeroPython_EngineBridge_StopCancelsActiveIntentCleanly", async () =>
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), $"haa-zp-stop-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                var fakeBridge = new FakeEngineBridgeClient("HAA_ENGINE_STOP");
+                var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var cancelReceived = new TaskCompletionSource<EngineRunCancelRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                fakeBridge.OnReadEvents = async (req, ct) =>
+                {
+                    readStarted.TrySetResult();
+                    await Task.Delay(5000, ct);
+                    return new EngineEventsReadResult([], req.AfterSeq, false, null);
+                };
+                fakeBridge.OnCancelRun = req =>
+                {
+                    cancelReceived.TrySetResult(req);
+                    return new EngineRunCancelResult(true, null, "Stopped", req.IntentId, EngineRunState.Stopped, req.Force);
+                };
+
+                var taskRunner = new TaskRunner(
+                    tempRoot,
+                    new FakeRuntimeFactory(new FakeMaaSession()),
+                    new EmulatorDiscovery(new EmptyEnv()),
+                    new FakeAgentLauncher(),
+                    new FakePostActionSystem(),
+                    engineClientFactory: _ => fakeBridge);
+
+                var profile = HaaProfile.CreateDefault();
+                profile.Connection.AdbPath = @"C:\adb.exe";
+                profile.Connection.Address = "emulator-5554";
+                var task = new TaskEntryConfig { Name = "启动游戏", Entry = "Startup.Entry", Enabled = true };
+                profile.Tasks.Add(task);
+
+                var runTask = taskRunner.RunAsync(profile, doc);
+                await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                taskRunner.Stop();
+
+                var cancelReq = await cancelReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal("intent-zp-1", cancelReq.IntentId);
+                Assert.False(outcome.Succeeded);
+                Assert.Equal(TaskRunState.Stopped, outcome.TaskStates[task.InstanceId]);
+                Assert.Equal(RunnerPhase.Idle, taskRunner.Phase);
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        });
+    }
+
+    private sealed class FakeEngineBridgeClient(string pipeName) : IHaaEngineClient
+    {
+        public string PipeName { get; } = pipeName;
+        public bool HostAvailable { get; set; } = true;
+        public bool PreviewOk { get; set; } = true;
+        public string PreviewError { get; set; } = "";
+        public EngineRunDraft? LastDraft { get; private set; }
+        public EngineRunSubmitRequest? LastSubmit { get; private set; }
+        public List<EngineEventsReadRequest> ReadCalls { get; } = [];
+        public Func<EngineEventsReadRequest, CancellationToken, Task<EngineEventsReadResult>>? OnReadEvents { get; set; }
+        public Func<EngineRunCancelRequest, EngineRunCancelResult>? OnCancelRun { get; set; }
+
+        public Task<bool> IsHostAvailableAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(HostAvailable);
+        }
+
+        public Task<EngineCatalogDescribeResult> DescribeCatalogAsync(string languageCode = "zh_cn", CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<EngineStateSnapshot> GetStateSnapshotAsync(CancellationToken cancellationToken = default)
+        {
+            var now = DateTimeOffset.UtcNow;
+            return Task.FromResult(new EngineStateSnapshot(
+                "0123456789ABCDEF",
+                now,
+                new EngineAppStateSnapshot(false, null, now, null, null, null, null, null, null, []),
+                null,
+                null,
+                [],
+                10,
+                new EngineInventorySummary([], 0)));
+        }
+
+        public Task<EngineDiagnosticReport> InspectDiagnosticsAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<EngineInventoryQueryResult> QueryInventoryAsync(EngineInventoryQueryRequest? request = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<EngineRunPreviewResult> PreviewRunAsync(EngineRunDraft draft, CancellationToken cancellationToken = default)
+        {
+            LastDraft = draft;
+            var now = DateTimeOffset.UtcNow;
+            if (!PreviewOk)
+            {
+                return Task.FromResult(new EngineRunPreviewResult(
+                    false,
+                    null,
+                    [new EngineCompileIssue("ERR", EngineCompileIssueSeverity.Error, null, null, null, PreviewError)],
+                    []));
+            }
+            return Task.FromResult(new EngineRunPreviewResult(
+                true,
+                new EngineCompiledCommitment(
+                    "prev-zp",
+                    "digest-ok",
+                    "2",
+                    draft.LanguageCode ?? "zh_cn",
+                    draft.DeviceId,
+                    "main",
+                    [],
+                    draft.Budget ?? new EngineRunBudget(),
+                    new EngineSanitizedExecutionPolicy(true, false, true, []),
+                    [],
+                    now,
+                    now.AddMinutes(5)),
+                [],
+                []));
+        }
+
+        public Task<EngineRunSubmitResult> SubmitRunAsync(EngineRunSubmitRequest request, CancellationToken cancellationToken = default)
+        {
+            LastSubmit = request;
+            return Task.FromResult(new EngineRunSubmitResult(
+                true,
+                null,
+                "Accepted",
+                "intent-zp-1",
+                EngineRunState.Pending,
+                false,
+                request.PreviewDigest,
+                DateTimeOffset.UtcNow));
+        }
+
+        public Task<EngineRunCancelResult> CancelRunAsync(EngineRunCancelRequest request, CancellationToken cancellationToken = default)
+        {
+            if (OnCancelRun is not null)
+                return Task.FromResult(OnCancelRun(request));
+            return Task.FromResult(new EngineRunCancelResult(true, null, "Cancelled", request.IntentId, EngineRunState.Cancelled, request.Force));
+        }
+
+        public Task<EngineEventsReadResult> ReadEventsAsync(EngineEventsReadRequest? request = null, CancellationToken cancellationToken = default)
+        {
+            var req = request ?? new EngineEventsReadRequest();
+            ReadCalls.Add(req);
+            if (OnReadEvents is not null)
+                return OnReadEvents(req, cancellationToken);
+
+            var now = DateTimeOffset.UtcNow;
+            return Task.FromResult(new EngineEventsReadResult(
+                [
+                    new EngineRunEventRecord(11, req.IntentId ?? "intent-zp-1", "run.progress", EngineRunState.Running, "RUNNING", "step ok", now),
+                    new EngineRunEventRecord(12, req.IntentId ?? "intent-zp-1", "run.completed", EngineRunState.Succeeded, "OK", "done", now)
+                ],
+                12,
+                false,
+                new EngineRunReceipt("intent-zp-1", "digest-ok", EngineRunState.Succeeded, now, now, "OK", "done", false, false, new EngineRunBudget())));
+        }
     }
 
     private sealed class DelegateRuntimeFactory(Func<IMaaSession> factory) : IMaaRuntimeFactory

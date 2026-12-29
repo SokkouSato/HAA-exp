@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Text;
@@ -63,7 +64,7 @@ public static class EngineBridgeFraming
         ArgumentNullException.ThrowIfNull(stream);
 
         var header = new byte[4];
-        var headerRead = await ReadExactAsync(stream, header, cancellationToken).ConfigureAwait(false);
+        var headerRead = await ReadExactAsync(stream, header, 4, cancellationToken).ConfigureAwait(false);
         if (headerRead == 0)
             return null;
         if (headerRead < 4)
@@ -79,27 +80,36 @@ public static class EngineBridgeFraming
         if (length == 0)
             return "";
 
-        var body = new byte[length];
-        var bodyRead = await ReadExactAsync(stream, body, cancellationToken).ConfigureAwait(false);
-        if (bodyRead < body.Length)
+        var bodyLength = (int)length;
+        var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(bodyLength, 4096));
+        try
         {
-            throw new EndOfStreamException(
-                $"Unexpected EOF while reading IPC frame body ({bodyRead}/{body.Length} bytes).");
-        }
+            var bodyRead = await ReadExactAsync(stream, buffer, bodyLength, cancellationToken).ConfigureAwait(false);
+            if (bodyRead < bodyLength)
+            {
+                throw new EndOfStreamException(
+                    $"Unexpected EOF while reading IPC frame body ({bodyRead}/{bodyLength} bytes).");
+            }
 
-        return Utf8NoBom.GetString(body);
+            return Utf8NoBom.GetString(buffer, 0, bodyRead);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private static async Task<int> ReadExactAsync(
         Stream stream,
         byte[] buffer,
+        int count,
         CancellationToken cancellationToken)
     {
         var total = 0;
-        while (total < buffer.Length)
+        while (total < count)
         {
             var read = await stream.ReadAsync(
-                buffer.AsMemory(total, buffer.Length - total),
+                buffer.AsMemory(total, count - total),
                 cancellationToken).ConfigureAwait(false);
             if (read == 0)
                 return total;
