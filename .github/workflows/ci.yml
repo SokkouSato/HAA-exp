@@ -501,7 +501,7 @@ jobs:
           New-Item -ItemType Directory -Path src/native/ocr_text/build -Force | Out-Null
           $weightsZip = 'src/native/ocr_text/build/HAA32-multi-weights-v1.zip'
           $weightsSha = 'bad580211dfafb9989ce37bc1baed15e5cb5d3093a20ad3e53a0872edf1fa61c'
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.1/HAA32-multi-weights-v1.zip' -OutFile $weightsZip
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.2/HAA32-multi-weights-v1.zip' -OutFile $weightsZip
           if ((Get-FileHash -Algorithm SHA256 -Path $weightsZip).Hash.ToLowerInvariant() -ne $weightsSha) {
             throw 'SHA-256 mismatch for HAA32-multi-weights-v1.zip'
           }
@@ -576,17 +576,17 @@ jobs:
             --onnx .tools/v6_ocr/tiny_rec.onnx `
             --out-dir src/native/ocr_tiny/build
 
-      - name: Fetch pinned HAA-engine (v0.3.1) and HAA-nsh (v0.1.2) release binaries
+      - name: Fetch pinned HAA-engine (v0.3.2) and HAA-nsh (v0.1.2) release binaries
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
           New-Item -ItemType Directory -Path .tools/haa-engine, .tools/haa-nsh -Force | Out-Null
 
-          $engineZip = '.tools/HAA-engine-v0.3.1-win-x64.zip'
-          $engineSha = '2e43600554fc05f1d3cd8d72aa879f43d95702b200a86fccf6b3b7fb768d47b7'
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.1/HAA-engine-v0.3.1-win-x64.zip' -OutFile $engineZip
+          $engineZip = '.tools/HAA-engine-v0.3.2-win-x64.zip'
+          $engineSha = 'b986719039356e178180420b1c5d6dc481561d5f087145c9949c531400aae21a'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.2/HAA-engine-v0.3.2-win-x64.zip' -OutFile $engineZip
           if ((Get-FileHash -Algorithm SHA256 -Path $engineZip).Hash.ToLowerInvariant() -ne $engineSha) {
-            throw 'SHA-256 mismatch for HAA-engine-v0.3.1-win-x64.zip'
+            throw 'SHA-256 mismatch for HAA-engine-v0.3.2-win-x64.zip'
           }
           Expand-Archive -Path $engineZip -DestinationPath .tools/haa-engine -Force
           if (-not (Test-Path -LiteralPath .tools/haa-engine/haa.exe)) {

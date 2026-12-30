@@ -1287,6 +1287,7 @@ def stage_tiny_ocr(
     *,
     tiny_ocr_dir: Path | None = None,
     required: bool = False,
+    require_multi: bool = False,
 ) -> list[str]:
     """Copies TinyOCR runtime files (prefers 2-file HAA32-multi, falls back to 3-file legacy) into dist_assets/model/ocr_tiny/."""
     search_dirs: list[Path]
@@ -1334,6 +1335,14 @@ def stage_tiny_ocr(
                 f"Missing Tiny OCR file(s): {', '.join(report_missing)} (searched {[str(d) for d in search_dirs]})"
             )
         return []
+
+    if require_multi and chosen_files != HAA_TEXT_OCR_REQUIRED_FILES:
+        raise FileNotFoundError(
+            "--ocr-profile haa32-multi requires the post-trained 2-file HAA32-multi bundle "
+            f"({', '.join(HAA_TEXT_OCR_REQUIRED_FILES)}) but only the legacy 3-file TinyOCR set "
+            f"was resolvable; missing: {', '.join(multi_missing)} "
+            f"(searched {[str(d) for d in search_dirs]})"
+        )
 
     dst_dir = dist_assets / Path(*TINY_OCR_REL_DST.split("/"))
     dst_dir.mkdir(parents=True, exist_ok=True)
@@ -1871,7 +1880,10 @@ def stage_assets(
 
     if include_tiny_ocr:
         stage_tiny_ocr(
-            dist_assets, tiny_ocr_dir=tiny_ocr_dir, required=tiny_ocr_required
+            dist_assets,
+            tiny_ocr_dir=tiny_ocr_dir,
+            required=tiny_ocr_required,
+            require_multi=ocr_profile == "haa32-multi",
         )
 
     if ocr_profile == "haa32-multi" and zero_python:

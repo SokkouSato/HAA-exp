@@ -683,3 +683,47 @@ def test_audit_bundle_structure_rejects_directml_dll(tmp_path: Path) -> None:
     (dist / "directml.dll").unlink()
     audit = verify_portable.audit_bundle_structure(dist, None, zero_python=True)
     assert not any("DirectML" in e for e in audit["errors"]), audit
+
+
+def test_stage_tiny_ocr_require_multi_fails_closed_on_legacy_only(
+    tmp_path: Path,
+) -> None:
+    """``--ocr-profile haa32-multi`` must never silently fall back to the legacy 3-file set."""
+    build_dir = tmp_path / "build"
+    _write(build_dir / "haa_ocr_tiny.dll")
+    _write(build_dir / "rec_v6_tiny.f16.bin")
+    _write(build_dir / "keys_v6_tiny.txt")
+    dist_assets = tmp_path / "assets"
+
+    with pytest.raises(FileNotFoundError) as excinfo:
+        haa_build.stage_tiny_ocr(
+            dist_assets, tiny_ocr_dir=build_dir, required=True, require_multi=True
+        )
+    assert "haa32-multi requires the post-trained 2-file HAA32-multi bundle" in str(
+        excinfo.value
+    )
+    assert not (dist_assets / "model" / "ocr_tiny").exists()
+
+    staged = haa_build.stage_tiny_ocr(
+        dist_assets, tiny_ocr_dir=build_dir, required=True
+    )
+    assert staged == [
+        "model/ocr_tiny/haa_ocr_tiny.dll",
+        "model/ocr_tiny/rec_v6_tiny.f16.bin",
+        "model/ocr_tiny/keys_v6_tiny.txt",
+    ]
+
+
+def test_stage_tiny_ocr_require_multi_accepts_haa32_multi(tmp_path: Path) -> None:
+    build_dir = tmp_path / "build"
+    _write(build_dir / "haa_text.dll")
+    _write(build_dir / "multi.bin")
+    _write(build_dir / "haa_ocr_tiny.dll")
+    _write(build_dir / "rec_v6_tiny.f16.bin")
+    _write(build_dir / "keys_v6_tiny.txt")
+    dist_assets = tmp_path / "assets"
+
+    staged = haa_build.stage_tiny_ocr(
+        dist_assets, tiny_ocr_dir=build_dir, required=True, require_multi=True
+    )
+    assert staged == ["model/ocr_tiny/haa_text.dll", "model/ocr_tiny/multi.bin"]
