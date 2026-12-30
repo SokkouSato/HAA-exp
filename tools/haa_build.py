@@ -121,7 +121,12 @@ OCR_REQUIRED_FILES = ("det.onnx", "rec.onnx", "keys.txt")
 _V6_OCR_ENV = os.environ.get("HAA_V6_OCR_DIR", "").strip()
 DEFAULT_V6_OCR_DIR: Path | None = Path(_V6_OCR_ENV) if _V6_OCR_ENV else None
 TINY_OCR_SRC_DIR = REPO_ROOT / "src" / "native" / "ocr_tiny"
+HAA_TEXT_OCR_SRC_DIR = REPO_ROOT / "src" / "native" / "ocr_text"
 TINY_OCR_REL_DST = "model/ocr_tiny"
+HAA_TEXT_OCR_REQUIRED_FILES = (
+    "haa_text.dll",
+    "multi.bin",
+)
 TINY_OCR_REQUIRED_FILES = (
     "haa_ocr_tiny.dll",
     "rec_v6_tiny.f16.bin",
@@ -1241,13 +1246,28 @@ def copy_shared_maa_dlls(
     return copied
 
 
+def _resolve_tiny_ocr_candidate(
+    search_dirs: list[Path],
+    required_files: tuple[str, ...],
+) -> tuple[dict[str, Path], list[str]]:
+    resolved: dict[str, Path] = {}
+    missing: list[str] = []
+    for fname in required_files:
+        found = next((d / fname for d in search_dirs if (d / fname).is_file()), None)
+        if found is None:
+            missing.append(fname)
+        else:
+            resolved[fname] = found
+    return resolved, missing
+
+
 def stage_tiny_ocr(
     dist_assets: Path,
     *,
     tiny_ocr_dir: Path | None = None,
     required: bool = False,
 ) -> list[str]:
-    """Copies the 3 PP-OCRv6 Tiny runtime files into dist_assets/model/ocr_tiny/ if present."""
+    """Copies TinyOCR runtime files (prefers 2-file HAA32-multi, falls back to 3-file legacy) into dist_assets/model/ocr_tiny/."""
     search_dirs: list[Path]
     if tiny_ocr_dir is not None:
         base = Path(tiny_ocr_dir)
@@ -1257,29 +1277,48 @@ def stage_tiny_ocr(
             else [base, base / "build"]
         )
     else:
-        search_dirs = [TINY_OCR_SRC_DIR / "build", TINY_OCR_SRC_DIR]
+        search_dirs = [
+            HAA_TEXT_OCR_SRC_DIR / "build",
+            HAA_TEXT_OCR_SRC_DIR / "out",
+            HAA_TEXT_OCR_SRC_DIR,
+            TINY_OCR_SRC_DIR / "build",
+            TINY_OCR_SRC_DIR,
+        ]
 
-    resolved: dict[str, Path] = {}
-    missing: list[str] = []
-    for fname in TINY_OCR_REQUIRED_FILES:
-        found = next((d / fname for d in search_dirs if (d / fname).is_file()), None)
-        if found is None:
-            missing.append(fname)
-        else:
-            resolved[fname] = found
+    multi_resolved, multi_missing = _resolve_tiny_ocr_candidate(
+        search_dirs, HAA_TEXT_OCR_REQUIRED_FILES
+    )
+    legacy_resolved, legacy_missing = _resolve_tiny_ocr_candidate(
+        search_dirs, TINY_OCR_REQUIRED_FILES
+    )
 
-    if missing:
+    chosen_files: tuple[str, ...] | None = None
+    chosen_resolved: dict[str, Path] | None = None
+    if not multi_missing:
+        chosen_files = HAA_TEXT_OCR_REQUIRED_FILES
+        chosen_resolved = multi_resolved
+    elif not legacy_missing:
+        chosen_files = TINY_OCR_REQUIRED_FILES
+        chosen_resolved = legacy_resolved
+
+    if chosen_files is None or chosen_resolved is None:
         if required:
+            has_partial_multi = any(
+                (d / fname).is_file()
+                for d in search_dirs
+                for fname in HAA_TEXT_OCR_REQUIRED_FILES
+            )
+            report_missing = multi_missing if has_partial_multi else legacy_missing
             raise FileNotFoundError(
-                f"Missing Tiny OCR file(s): {', '.join(missing)} (searched {[str(d) for d in search_dirs]})"
+                f"Missing Tiny OCR file(s): {', '.join(report_missing)} (searched {[str(d) for d in search_dirs]})"
             )
         return []
 
     dst_dir = dist_assets / Path(*TINY_OCR_REL_DST.split("/"))
     dst_dir.mkdir(parents=True, exist_ok=True)
     copied: list[str] = []
-    for fname in TINY_OCR_REQUIRED_FILES:
-        shutil.copy2(resolved[fname], dst_dir / fname)
+    for fname in chosen_files:
+        shutil.copy2(chosen_resolved[fname], dst_dir / fname)
         copied.append(f"{TINY_OCR_REL_DST}/{fname}")
     return copied
 
@@ -2136,12 +2175,12 @@ def main(argv: list[str] | None = None) -> int:
     p_build.add_argument(
         "--include-tiny-ocr",
         action="store_true",
-        help="Experimental: bundle haa_ocr_tiny.dll + rec_v6_tiny.f16.bin + keys_v6_tiny.txt into assets/model/ocr_tiny/ when present",
+        help="Experimental: bundle HAA32-multi (haa_text.dll + multi.bin) or legacy TinyOCR into assets/model/ocr_tiny/ when present",
     )
     p_build.add_argument(
         "--tiny-ocr-dir",
         default=None,
-        help="Optional directory containing Tiny OCR runtime artifacts (defaults to src/native/ocr_tiny/build)",
+        help="Optional directory containing Tiny OCR runtime artifacts (defaults to src/native/ocr_text/build or src/native/ocr_tiny/build)",
     )
     p_build.add_argument(
         "--lean-jpg-avatars",

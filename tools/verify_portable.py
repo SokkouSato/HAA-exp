@@ -101,12 +101,23 @@ def audit_bundle_structure(
             "assets/interface.json",
             "assets/icon.png",
             "assets/resource/base/model/ocr/det.onnx",
-            "assets/model/ocr_tiny/haa_ocr_tiny.dll",
-            "assets/model/ocr_tiny/rec_v6_tiny.f16.bin",
-            "assets/model/ocr_tiny/keys_v6_tiny.txt",
             "updater/HAA.Updater.exe",
             "filelist.txt",
         ]
+        haa32_multi_files = (
+            "assets/model/ocr_tiny/haa_text.dll",
+            "assets/model/ocr_tiny/multi.bin",
+        )
+        legacy_tiny_files = (
+            "assets/model/ocr_tiny/haa_ocr_tiny.dll",
+            "assets/model/ocr_tiny/rec_v6_tiny.f16.bin",
+            "assets/model/ocr_tiny/keys_v6_tiny.txt",
+        )
+        has_haa32_multi = all((dist_root / rel).is_file() for rel in haa32_multi_files)
+        has_legacy_tiny = all((dist_root / rel).is_file() for rel in legacy_tiny_files)
+        if not has_haa32_multi and not has_legacy_tiny:
+            has_partial_multi = any((dist_root / rel).is_file() for rel in haa32_multi_files)
+            required.extend(haa32_multi_files if has_partial_multi else legacy_tiny_files)
     else:
         required = [
             "HAA.exe",

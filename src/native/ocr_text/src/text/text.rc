@@ -1,0 +1,3 @@
+103 RCDATA "src/gpu/kernels.cubin"
+104 RCDATA "src/gpu/kernels.ptx"
+

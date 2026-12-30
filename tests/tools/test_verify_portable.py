@@ -369,6 +369,34 @@ class VerifyPortableTests(unittest.TestCase):
                         f"Expected error for {remnant}, got {res['errors']}",
                     )
 
+        # 2-file HAA32-multi bundle passes zero-python audit and partial HAA32-multi rejects missing multi.bin
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "HAA"
+            _seed_valid_zero_python_bundle(dist)
+            for fname in ("haa_ocr_tiny.dll", "rec_v6_tiny.f16.bin", "keys_v6_tiny.txt"):
+                (dist / "assets" / "model" / "ocr_tiny" / fname).unlink()
+            (dist / "assets" / "model" / "ocr_tiny" / "haa_text.dll").write_bytes(b"multi-dll")
+            (dist / "assets" / "model" / "ocr_tiny" / "multi.bin").write_bytes(b"multi-bin")
+            listed = [
+                ln
+                for ln in (dist / "filelist.txt").read_text(encoding="utf-8").splitlines()
+                if "ocr_tiny/" not in ln
+            ] + [
+                "assets/model/ocr_tiny/haa_text.dll",
+                "assets/model/ocr_tiny/multi.bin",
+            ]
+            (dist / "filelist.txt").write_text("\n".join(listed) + "\n", encoding="utf-8")
+
+            ok_multi = verify_portable.audit_bundle_structure(dist, zero_python=True)
+            self.assertEqual(ok_multi["errors"], [])
+
+            (dist / "assets" / "model" / "ocr_tiny" / "multi.bin").unlink()
+            bad_multi = verify_portable.audit_bundle_structure(dist, zero_python=True)
+            self.assertTrue(
+                any("ocr_tiny/multi.bin" in e for e in bad_multi["errors"]),
+                bad_multi["errors"],
+            )
+
     def test_zero_python_run_isolated_smoke_runs_doctor_and_validates_checks(self):
         import subprocess
         from unittest.mock import patch

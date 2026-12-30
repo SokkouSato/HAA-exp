@@ -943,6 +943,7 @@ class HaaBuildTests(unittest.TestCase):
             with (
                 mock.patch.object(haa_build, "VENV_SITE", fake_site),
                 mock.patch.object(haa_build, "REPO_ROOT", tmp_path),
+                mock.patch.object(haa_build, "HAA_TEXT_OCR_SRC_DIR", tmp_path / "src" / "native" / "ocr_text"),
                 mock.patch.object(haa_build, "TINY_OCR_SRC_DIR", tiny_ocr_src),
                 mock.patch.object(haa_build, "run_cmd") as mock_run,
                 mock.patch.object(haa_build, "stage_agent") as mock_stage_agent,
@@ -1053,6 +1054,38 @@ class HaaBuildTests(unittest.TestCase):
                     zero_python=True,
                     tiny_ocr_required=True,
                 )
+
+            # stage_tiny_ocr prefers 2-file HAA32-multi (haa_text.dll + multi.bin) over legacy 3-file bundle
+            multi_and_legacy = tmp_path / "multi_and_legacy"
+            multi_and_legacy.mkdir()
+            for fname in haa_build.TINY_OCR_REQUIRED_FILES:
+                (multi_and_legacy / fname).write_bytes(b"legacy")
+            for fname in haa_build.HAA_TEXT_OCR_REQUIRED_FILES:
+                (multi_and_legacy / fname).write_bytes(b"haa32-multi")
+            dist_multi_assets = tmp_path / "dist_multi_assets"
+            staged_multi = haa_build.stage_tiny_ocr(
+                dist_multi_assets, tiny_ocr_dir=multi_and_legacy, required=True
+            )
+            self.assertEqual(
+                staged_multi,
+                [
+                    "model/ocr_tiny/haa_text.dll",
+                    "model/ocr_tiny/multi.bin",
+                ],
+            )
+            self.assertTrue((dist_multi_assets / "model" / "ocr_tiny" / "haa_text.dll").is_file())
+            self.assertTrue((dist_multi_assets / "model" / "ocr_tiny" / "multi.bin").is_file())
+            self.assertFalse((dist_multi_assets / "model" / "ocr_tiny" / "haa_ocr_tiny.dll").exists())
+
+            # Partial HAA32-multi without legacy fallback raises clear missing file error
+            partial_multi = tmp_path / "partial_multi"
+            partial_multi.mkdir()
+            (partial_multi / "haa_text.dll").write_bytes(b"only-dll")
+            with self.assertRaises(FileNotFoundError) as multi_err:
+                haa_build.stage_tiny_ocr(
+                    tmp_path / "dist_partial_multi", tiny_ocr_dir=partial_multi, required=True
+                )
+            self.assertIn("multi.bin", str(multi_err.exception))
 
 
 if __name__ == "__main__":

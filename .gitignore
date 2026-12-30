@@ -71,3 +71,4 @@ Desktop.ini
 
 # Local native OCR tiny build outputs and benchmarks
 src/native/ocr_tiny/build/
+src/native/ocr_text/build/
