@@ -324,19 +324,19 @@ jobs:
           & .venv\Scripts\python.exe tools/fetch_v6_ocr_models.py `
             --small-dir .tools/v6_ocr/small `
             --tiny-onnx .tools/v6_ocr/tiny_rec.onnx
+          & .venv\Scripts\python.exe src/native/ocr_tiny/pack_v6_tiny.py `
+            --onnx .tools/v6_ocr/tiny_rec.onnx `
+            --out-dir src/native/ocr_tiny/build
+          if (!(Test-Path -LiteralPath src/native/ocr_tiny/build/rec_v6_tiny.f16.bin)) {
+            throw 'Missing packed rec_v6_tiny.f16.bin'
+          }
+          if (!(Test-Path -LiteralPath .tools/v6_ocr/tiny_rec.onnx)) {
+            throw 'Missing .tools/v6_ocr/tiny_rec.onnx'
+          }
           if ($env:OCR_PROFILE -eq 'haa32-multi') {
-            if (!(Test-Path -LiteralPath .tools/v6_ocr/tiny_rec.onnx)) {
-              throw 'Missing .tools/v6_ocr/tiny_rec.onnx for the haa32-multi profile'
-            }
             Remove-Item -Recurse -Force .tools/v6_ocr/small -ErrorAction SilentlyContinue
-            Write-Host 'haa32-multi profile: reusing tiny_rec.onnx only (v6-small det/rec skipped)'
+            Write-Host 'haa32-multi profile: shared detector comes from MaaCommonAssets; v6-small dir is not exported'
           } else {
-            & .venv\Scripts\python.exe src/native/ocr_tiny/pack_v6_tiny.py `
-              --onnx .tools/v6_ocr/tiny_rec.onnx `
-              --out-dir src/native/ocr_tiny/build
-            if (!(Test-Path -LiteralPath src/native/ocr_tiny/build/rec_v6_tiny.f16.bin)) {
-              throw 'Missing packed rec_v6_tiny.f16.bin'
-            }
             $smallFull = (Resolve-Path -LiteralPath .tools/v6_ocr/small).Path
             "HAA_V6_OCR_DIR=$smallFull" >> $env:GITHUB_ENV
             Write-Host "Exported HAA_V6_OCR_DIR=$smallFull"
