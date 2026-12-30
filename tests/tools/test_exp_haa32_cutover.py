@@ -290,7 +290,7 @@ def test_rewrite_staged_ocr_pipelines_rewrites_tasks_and_keeps_utils_ocr(
         "type": "Custom",
         "param": {
             "custom_recognition": "HaaTextOcr",
-            "custom_recognition_param": {"fallback": True},
+            "custom_recognition_param": {"detect": True, "fallback": True},
         },
     }
     # Task-node helpers must survive untouched, including their own OCR recognition.
@@ -338,6 +338,7 @@ def test_rewrite_staged_ocr_pipelines_preserves_ocr_param_fields(
         "param": {
             "custom_recognition": "HaaTextOcr",
             "custom_recognition_param": {
+                "detect": True,
                 "fallback": True,
                 "expected": ["rank"],
                 "threshold": 0.8,
@@ -346,7 +347,8 @@ def test_rewrite_staged_ocr_pipelines_preserves_ocr_param_fields(
         },
     }
     assert rewritten["BareOcr"]["recognition"]["param"]["custom_recognition_param"] == {
-        "fallback": True
+        "detect": True,
+        "fallback": True,
     }
     assert rewritten["UtilsOCR"] == payload["UtilsOCR"]
     assert rewritten["Plain"] == payload["Plain"]

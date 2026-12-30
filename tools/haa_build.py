@@ -1530,14 +1530,14 @@ def _build_haa_text_recognition(recognition: Any) -> dict[str, Any] | None:
             "type": "Custom",
             "param": {
                 "custom_recognition": "HaaTextOcr",
-                "custom_recognition_param": {"fallback": True},
+                "custom_recognition_param": {"detect": True, "fallback": True},
             },
         }
     if not isinstance(recognition, dict) or recognition.get("type") != "OCR":
         return None
 
     old_param = recognition.get("param")
-    custom_param: dict[str, Any] = {"fallback": True}
+    custom_param: dict[str, Any] = {"detect": True, "fallback": True}
     new_param: dict[str, Any] = {
         "custom_recognition": "HaaTextOcr",
         "custom_recognition_param": custom_param,
