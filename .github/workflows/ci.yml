@@ -494,6 +494,26 @@ jobs:
             throw 'MaaFramework native binaries missing under .venv\Lib\site-packages\maa\bin'
           }
 
+      - name: Fetch pinned HAA32-multi post-trained weights (v1)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Path src/native/ocr_text/build -Force | Out-Null
+          $weightsZip = 'src/native/ocr_text/build/HAA32-multi-weights-v1.zip'
+          $weightsSha = 'bad580211dfafb9989ce37bc1baed15e5cb5d3093a20ad3e53a0872edf1fa61c'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.1/HAA32-multi-weights-v1.zip' -OutFile $weightsZip
+          if ((Get-FileHash -Algorithm SHA256 -Path $weightsZip).Hash.ToLowerInvariant() -ne $weightsSha) {
+            throw 'SHA-256 mismatch for HAA32-multi-weights-v1.zip'
+          }
+          Expand-Archive -Path $weightsZip -DestinationPath src/native/ocr_text/build -Force
+          Remove-Item -Force $weightsZip
+          $multi = Get-Item -LiteralPath src/native/ocr_text/build/multi.bin
+          $multiSha = (Get-FileHash -Algorithm SHA256 -Path $multi.FullName).Hash.ToLowerInvariant()
+          if ($multiSha -ne 'c3442639162dd277fdf2e0e592e822e1d134b6c4255f14069a225333ce4dea69') {
+            throw "multi.bin SHA-256 mismatch: $multiSha"
+          }
+          Write-Host "Staged post-trained HAA32-multi weights: $($multi.Length) bytes ($multiSha)"
+
       - name: Compile native haa_ocr_tiny.dll and compile-verify haa_text.dll
         run: |
           $ErrorActionPreference = 'Stop'
@@ -556,28 +576,28 @@ jobs:
             --onnx .tools/v6_ocr/tiny_rec.onnx `
             --out-dir src/native/ocr_tiny/build
 
-      - name: Fetch pinned HAA-engine (v0.3.0) and HAA-nsh (v0.1.1) release binaries
+      - name: Fetch pinned HAA-engine (v0.3.1) and HAA-nsh (v0.1.2) release binaries
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
           New-Item -ItemType Directory -Path .tools/haa-engine, .tools/haa-nsh -Force | Out-Null
 
-          $engineZip = '.tools/HAA-engine-v0.3.0-win-x64.zip'
-          $engineSha = '8eeb2b540758073c062674e01f64d9f5d46ccd86942626795af774e547126cb8'
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.0/HAA-engine-v0.3.0-win-x64.zip' -OutFile $engineZip
+          $engineZip = '.tools/HAA-engine-v0.3.1-win-x64.zip'
+          $engineSha = '2e43600554fc05f1d3cd8d72aa879f43d95702b200a86fccf6b3b7fb768d47b7'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.1/HAA-engine-v0.3.1-win-x64.zip' -OutFile $engineZip
           if ((Get-FileHash -Algorithm SHA256 -Path $engineZip).Hash.ToLowerInvariant() -ne $engineSha) {
-            throw 'SHA-256 mismatch for HAA-engine-v0.3.0-win-x64.zip'
+            throw 'SHA-256 mismatch for HAA-engine-v0.3.1-win-x64.zip'
           }
           Expand-Archive -Path $engineZip -DestinationPath .tools/haa-engine -Force
           if (-not (Test-Path -LiteralPath .tools/haa-engine/haa.exe)) {
             throw 'Missing haa.exe in extracted HAA-engine archive'
           }
 
-          $nshZip = '.tools/HAA-nsh-v0.1.1-win-x64.zip'
-          $nshSha = 'f61ab228946371e6822bbc42f90a955dbc6123ff4580bc0c68fade355ee98888'
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-nsh/releases/download/v0.1.1/HAA-nsh-v0.1.1-win-x64.zip' -OutFile $nshZip
+          $nshZip = '.tools/HAA-nsh-v0.1.2-win-x64.zip'
+          $nshSha = '8b5c8f5bf7c15b920e3ae54964af735e100d3aa2fa779482aeb5e2b658eb43df'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-nsh/releases/download/v0.1.2/HAA-nsh-v0.1.2-win-x64.zip' -OutFile $nshZip
           if ((Get-FileHash -Algorithm SHA256 -Path $nshZip).Hash.ToLowerInvariant() -ne $nshSha) {
-            throw 'SHA-256 mismatch for HAA-nsh-v0.1.1-win-x64.zip'
+            throw 'SHA-256 mismatch for HAA-nsh-v0.1.2-win-x64.zip'
           }
           Expand-Archive -Path $nshZip -DestinationPath .tools/haa-nsh -Force
           if (-not (Test-Path -LiteralPath .tools/haa-nsh/HAA-nsh.exe)) {
@@ -591,9 +611,10 @@ jobs:
             --mode smoke `
             --no-zip `
             --output dist/smoke/HAA `
-            --ocr-profile v6-small `
-            --v6-ocr-dir .tools/v6_ocr/small `
+            --ocr-profile haa32-multi `
+            --tiny-rec-onnx .tools/v6_ocr/tiny_rec.onnx `
             --include-tiny-ocr `
+            --webp-atlas `
             --zero-python `
             --engine-exe .tools/haa-engine/haa.exe `
             --nsh-dir .tools/haa-nsh
@@ -605,5 +626,6 @@ jobs:
           & .venv\Scripts\python.exe -u tools/verify_portable.py `
             --dist dist/smoke/HAA `
             --zero-python `
-            --include-nsh
+            --include-nsh `
+            --webp-atlas
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

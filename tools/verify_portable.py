@@ -60,6 +60,13 @@ NSH_REQUIRED_FILES = (
 )
 NSH_FORBIDDEN_FILENAMES = frozenset({"dxcompiler.dll", "webview2loader.dll"})
 
+WEBP_ATLAS_FILENAME = "avatars_atlas.webp"
+WEBP_ATLAS_MANIFEST_FILENAME = "avatars_atlas.json"
+WEBP_ATLAS_MANIFEST_SCHEMA_VERSION = 1
+WEBP_ATLAS_IMAGE_ROOTS = ("assets/resource/base/image", "assets/resource/image")
+# Not PE-imported by MaaFramework.dll or onnxruntime_maa.dll; unused by CPU MaaResource.
+FORBIDDEN_LEAN_DLLS = frozenset({"directml.dll"})
+
 FORBIDDEN_PATH_TOKENS = (
     "pyside6",
     "pyqt5",
@@ -93,6 +100,7 @@ def audit_bundle_structure(
     *,
     zero_python: bool = False,
     include_nsh: bool = False,
+    webp_atlas: bool = False,
 ) -> dict:
     errors: list[str] = []
     if not dist_root.is_dir():
@@ -155,6 +163,63 @@ def audit_bundle_structure(
     for rel in required:
         if not (dist_root / rel).is_file():
             errors.append(f"Missing required file: {rel}")
+
+    lean_dll_hits = sorted(
+        {p.name for p in all_files if p.name.lower() in FORBIDDEN_LEAN_DLLS}
+    )
+    if lean_dll_hits:
+        errors.append(
+            f"Unused DirectML runtime must not be bundled: {', '.join(lean_dll_hits)}"
+        )
+
+    atlas_path = dist_root / "assets" / "index" / WEBP_ATLAS_FILENAME
+    atlas_manifest_path = dist_root / "assets" / "index" / WEBP_ATLAS_MANIFEST_FILENAME
+    if webp_atlas or atlas_path.is_file():
+        if not atlas_path.is_file() or atlas_path.stat().st_size == 0:
+            errors.append(f"Missing or empty WebP sprite atlas: {WEBP_ATLAS_FILENAME}")
+        else:
+            header = atlas_path.read_bytes()[:12]
+            if header[:4] != b"RIFF" or header[8:12] != b"WEBP":
+                errors.append(f"{WEBP_ATLAS_FILENAME} is not a valid RIFF/WEBP file")
+        if not atlas_manifest_path.is_file():
+            errors.append(
+                f"Missing WebP atlas manifest: {WEBP_ATLAS_MANIFEST_FILENAME}"
+            )
+        else:
+            try:
+                atlas_manifest = json.loads(
+                    atlas_manifest_path.read_text(encoding="utf-8")
+                )
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                errors.append(f"Invalid WebP atlas manifest JSON: {exc}")
+                atlas_manifest = None
+            if isinstance(atlas_manifest, dict):
+                if atlas_manifest.get("schema_version") != (
+                    WEBP_ATLAS_MANIFEST_SCHEMA_VERSION
+                ):
+                    errors.append(
+                        "WebP atlas manifest schema_version must be "
+                        f"{WEBP_ATLAS_MANIFEST_SCHEMA_VERSION}"
+                    )
+                tile_count = atlas_manifest.get("tile_count")
+                if not isinstance(tile_count, int) or tile_count <= 0:
+                    errors.append(
+                        "WebP atlas manifest tile_count must be a positive integer"
+                    )
+                for kind in ("characters", "ar"):
+                    entries = atlas_manifest.get(kind)
+                    if not isinstance(entries, dict) or not entries:
+                        errors.append(
+                            f"WebP atlas manifest {kind} map must not be empty"
+                        )
+        for image_root_rel in WEBP_ATLAS_IMAGE_ROOTS:
+            for image_sub in ("character", "ar"):
+                residual = dist_root / image_root_rel / image_sub
+                if residual.exists():
+                    errors.append(
+                        "Loose avatar tree must be pruned when the WebP atlas is "
+                        f"used: {image_root_rel}/{image_sub}/"
+                    )
 
     if zero_python:
         for forbidden_file in ("MaaAgentClient.dll", "MaaAgentServer.dll"):
@@ -922,6 +987,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Require packaged HAA-nsh shell (HAA-nsh.exe + nsh/) in the bundle",
     )
+    parser.add_argument(
+        "--webp-atlas",
+        action="store_true",
+        help=(
+            "Require the single WebP sprite atlas (avatars_atlas.webp + avatars_atlas.json) "
+            "and zero residual loose character/ar avatar trees"
+        ),
+    )
     args = parser.parse_args(argv)
 
     if args.candidate_version is not None:
@@ -960,8 +1033,13 @@ def _audit_and_run(args: argparse.Namespace) -> int:
         and not (args.dist / "runtime" / "python").exists()
     )
     include_nsh = bool(getattr(args, "include_nsh", False))
+    webp_atlas = bool(getattr(args, "webp_atlas", False))
     audit = audit_bundle_structure(
-        args.dist, args.zip, zero_python=zero_python, include_nsh=include_nsh
+        args.dist,
+        args.zip,
+        zero_python=zero_python,
+        include_nsh=include_nsh,
+        webp_atlas=webp_atlas,
     )
     print(
         f"[AUDIT] files={audit['file_count']}, unpacked={audit['unpacked_mb']} MB, zip={audit['zip_mb']} MB"

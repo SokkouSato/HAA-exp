@@ -1,5 +1,5 @@
 name: Exp Cloud Release
-run-name: HAA-exp ${{ inputs.version || github.ref_name }} / ${{ inputs.ocr_profile || 'v6-small' }} / ${{ inputs.verify_only && 'verify' || 'publish' }}
+run-name: HAA-exp ${{ inputs.version || github.ref_name }} / ${{ inputs.ocr_profile || 'haa32-multi' }} / ${{ inputs.verify_only && 'verify' || 'publish' }}
 
 on:
   workflow_dispatch:
@@ -17,8 +17,8 @@ on:
       ocr_profile:
         description: OCR model profile
         type: choice
-        options: [v6-small, legacy]
-        default: v6-small
+        options: [haa32-multi, v6-small, legacy]
+        default: haa32-multi
         required: true
       include_tiny_ocr:
         description: Bundle native AVX2 Tiny OCR (haa_ocr_tiny.dll + rec_v6_tiny.f16.bin + keys_v6_tiny.txt)
@@ -26,6 +26,10 @@ on:
         default: true
       lean_jpg_avatars:
         description: Convert staged character/ and ar/ PNG avatars to JPEG Q85 (keeps all skins, preserves lossless UI PNGs)
+        type: boolean
+        default: true
+      webp_atlas:
+        description: Pack character/ and ar/ icons into a single WebP sprite atlas (avatars_atlas.webp) and prune 4,385 loose avatar files
         type: boolean
         default: true
       zero_python:
@@ -206,6 +210,29 @@ jobs:
             throw "haa_ocr_tiny.dll exceeds 80 KiB limit: $($dll.Length) bytes"
           }
 
+      - name: Fetch pinned HAA32-multi post-trained weights (v1)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Path src/native/ocr_text/build -Force | Out-Null
+          $weightsZip = 'src/native/ocr_text/build/HAA32-multi-weights-v1.zip'
+          $weightsSha = 'bad580211dfafb9989ce37bc1baed15e5cb5d3093a20ad3e53a0872edf1fa61c'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.1/HAA32-multi-weights-v1.zip' -OutFile $weightsZip
+          if ((Get-FileHash -Algorithm SHA256 -Path $weightsZip).Hash.ToLowerInvariant() -ne $weightsSha) {
+            throw 'SHA-256 mismatch for HAA32-multi-weights-v1.zip'
+          }
+          Expand-Archive -Path $weightsZip -DestinationPath src/native/ocr_text/build -Force
+          Remove-Item -Force $weightsZip
+          $multi = Get-Item -LiteralPath src/native/ocr_text/build/multi.bin
+          if ($multi.Length -ne 6330630) {
+            throw "Unexpected multi.bin size: $($multi.Length) bytes"
+          }
+          $multiSha = (Get-FileHash -Algorithm SHA256 -Path $multi.FullName).Hash.ToLowerInvariant()
+          if ($multiSha -ne 'c3442639162dd277fdf2e0e592e822e1d134b6c4255f14069a225333ce4dea69') {
+            throw "multi.bin SHA-256 mismatch: $multiSha"
+          }
+          Write-Host "Staged post-trained HAA32-multi weights: $($multi.Length) bytes ($multiSha)"
+
       - name: Compile-verify native haa_text.dll (HAA32-multi)
         run: |
           $ErrorActionPreference = 'Stop'
@@ -251,7 +278,7 @@ jobs:
             Pop-Location
           }
 
-      - name: Fetch pinned HAA-engine (v0.3.0) and HAA-nsh (v0.1.1) release binaries
+      - name: Fetch pinned HAA-engine (v0.3.1) and HAA-nsh (v0.1.2) release binaries
         env:
           ZERO_PYTHON: ${{ github.event_name == 'push' && 'true' || inputs.zero_python }}
           INCLUDE_NSH: ${{ github.event_name == 'push' && 'true' || inputs.include_nsh }}
@@ -260,11 +287,11 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           if ($env:ZERO_PYTHON -eq 'true') {
             New-Item -ItemType Directory -Path .tools/haa-engine -Force | Out-Null
-            $engineZip = '.tools/HAA-engine-v0.3.0-win-x64.zip'
-            $engineSha = '8eeb2b540758073c062674e01f64d9f5d46ccd86942626795af774e547126cb8'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.0/HAA-engine-v0.3.0-win-x64.zip' -OutFile $engineZip
+            $engineZip = '.tools/HAA-engine-v0.3.1-win-x64.zip'
+            $engineSha = '2e43600554fc05f1d3cd8d72aa879f43d95702b200a86fccf6b3b7fb768d47b7'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.1/HAA-engine-v0.3.1-win-x64.zip' -OutFile $engineZip
             if ((Get-FileHash -Algorithm SHA256 -Path $engineZip).Hash.ToLowerInvariant() -ne $engineSha) {
-              throw 'SHA-256 mismatch for HAA-engine-v0.3.0-win-x64.zip'
+              throw 'SHA-256 mismatch for HAA-engine-v0.3.1-win-x64.zip'
             }
             Expand-Archive -Path $engineZip -DestinationPath .tools/haa-engine -Force
             if (-not (Test-Path -LiteralPath .tools/haa-engine/haa.exe)) {
@@ -274,11 +301,11 @@ jobs:
           }
           if ($env:INCLUDE_NSH -eq 'true') {
             New-Item -ItemType Directory -Path .tools/haa-nsh -Force | Out-Null
-            $nshZip = '.tools/HAA-nsh-v0.1.1-win-x64.zip'
-            $nshSha = 'f61ab228946371e6822bbc42f90a955dbc6123ff4580bc0c68fade355ee98888'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-nsh/releases/download/v0.1.1/HAA-nsh-v0.1.1-win-x64.zip' -OutFile $nshZip
+            $nshZip = '.tools/HAA-nsh-v0.1.2-win-x64.zip'
+            $nshSha = '8b5c8f5bf7c15b920e3ae54964af735e100d3aa2fa779482aeb5e2b658eb43df'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-nsh/releases/download/v0.1.2/HAA-nsh-v0.1.2-win-x64.zip' -OutFile $nshZip
             if ((Get-FileHash -Algorithm SHA256 -Path $nshZip).Hash.ToLowerInvariant() -ne $nshSha) {
-              throw 'SHA-256 mismatch for HAA-nsh-v0.1.1-win-x64.zip'
+              throw 'SHA-256 mismatch for HAA-nsh-v0.1.2-win-x64.zip'
             }
             Expand-Archive -Path $nshZip -DestinationPath .tools/haa-nsh -Force
             if (-not (Test-Path -LiteralPath .tools/haa-nsh/HAA-nsh.exe) -or -not (Test-Path -LiteralPath .tools/haa-nsh/nsh/bundle.nshc)) {
@@ -288,6 +315,8 @@ jobs:
           }
 
       - name: Fetch pinned PP-OCRv6 models and pack Tiny weights
+        env:
+          OCR_PROFILE: ${{ github.event_name == 'push' && 'haa32-multi' || inputs.ocr_profile }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -295,15 +324,23 @@ jobs:
           & .venv\Scripts\python.exe tools/fetch_v6_ocr_models.py `
             --small-dir .tools/v6_ocr/small `
             --tiny-onnx .tools/v6_ocr/tiny_rec.onnx
-          & .venv\Scripts\python.exe src/native/ocr_tiny/pack_v6_tiny.py `
-            --onnx .tools/v6_ocr/tiny_rec.onnx `
-            --out-dir src/native/ocr_tiny/build
-          if (!(Test-Path -LiteralPath src/native/ocr_tiny/build/rec_v6_tiny.f16.bin)) {
-            throw 'Missing packed rec_v6_tiny.f16.bin'
+          if ($env:OCR_PROFILE -eq 'haa32-multi') {
+            if (!(Test-Path -LiteralPath .tools/v6_ocr/tiny_rec.onnx)) {
+              throw 'Missing .tools/v6_ocr/tiny_rec.onnx for the haa32-multi profile'
+            }
+            Remove-Item -Recurse -Force .tools/v6_ocr/small -ErrorAction SilentlyContinue
+            Write-Host 'haa32-multi profile: reusing tiny_rec.onnx only (v6-small det/rec skipped)'
+          } else {
+            & .venv\Scripts\python.exe src/native/ocr_tiny/pack_v6_tiny.py `
+              --onnx .tools/v6_ocr/tiny_rec.onnx `
+              --out-dir src/native/ocr_tiny/build
+            if (!(Test-Path -LiteralPath src/native/ocr_tiny/build/rec_v6_tiny.f16.bin)) {
+              throw 'Missing packed rec_v6_tiny.f16.bin'
+            }
+            $smallFull = (Resolve-Path -LiteralPath .tools/v6_ocr/small).Path
+            "HAA_V6_OCR_DIR=$smallFull" >> $env:GITHUB_ENV
+            Write-Host "Exported HAA_V6_OCR_DIR=$smallFull"
           }
-          $smallFull = (Resolve-Path -LiteralPath .tools/v6_ocr/small).Path
-          "HAA_V6_OCR_DIR=$smallFull" >> $env:GITHUB_ENV
-          Write-Host "Exported HAA_V6_OCR_DIR=$smallFull"
 
       - name: Check FR-DP architecture matrix and workflow coverage
         run: |
@@ -454,9 +491,10 @@ jobs:
       - name: Build experimental release from clean checkout
         env:
           VERSION: ${{ steps.meta.outputs.version }}
-          OCR_PROFILE: ${{ github.event_name == 'push' && 'v6-small' || inputs.ocr_profile }}
+          OCR_PROFILE: ${{ github.event_name == 'push' && 'haa32-multi' || inputs.ocr_profile }}
           INCLUDE_TINY_OCR: ${{ github.event_name == 'push' && 'true' || inputs.include_tiny_ocr }}
           LEAN_JPG_AVATARS: ${{ github.event_name == 'push' && 'true' || inputs.lean_jpg_avatars }}
+          WEBP_ATLAS: ${{ github.event_name == 'push' && 'true' || inputs.webp_atlas }}
           ZERO_PYTHON: ${{ github.event_name == 'push' && 'true' || inputs.zero_python }}
           INCLUDE_NSH: ${{ github.event_name == 'push' && 'true' || inputs.include_nsh }}
         run: |
@@ -468,12 +506,17 @@ jobs:
             '--version', $env:VERSION,
             '--output', 'dist/HAA',
             '--ocr-profile', $env:OCR_PROFILE,
-            '--v6-ocr-dir', $env:HAA_V6_OCR_DIR
+            '--tiny-rec-onnx', '.tools/v6_ocr/tiny_rec.onnx'
           )
+          if ($env:OCR_PROFILE -eq 'v6-small') {
+            $buildArgs += @('--v6-ocr-dir', $env:HAA_V6_OCR_DIR)
+          }
           if ($env:INCLUDE_TINY_OCR -eq 'true') {
             $buildArgs += '--include-tiny-ocr'
           }
-          if ($env:LEAN_JPG_AVATARS -eq 'true') {
+          if ($env:WEBP_ATLAS -eq 'true') {
+            $buildArgs += '--webp-atlas'
+          } elseif ($env:LEAN_JPG_AVATARS -eq 'true') {
             $buildArgs += '--lean-jpg-avatars'
           }
           if ($env:ZERO_PYTHON -eq 'true') {
@@ -488,9 +531,10 @@ jobs:
         id: assets
         env:
           VERSION: ${{ steps.meta.outputs.version }}
-          OCR_PROFILE: ${{ github.event_name == 'push' && 'v6-small' || inputs.ocr_profile }}
+          OCR_PROFILE: ${{ github.event_name == 'push' && 'haa32-multi' || inputs.ocr_profile }}
           INCLUDE_TINY_OCR: ${{ github.event_name == 'push' && 'true' || inputs.include_tiny_ocr }}
           LEAN_JPG_AVATARS: ${{ github.event_name == 'push' && 'true' || inputs.lean_jpg_avatars }}
+          WEBP_ATLAS: ${{ github.event_name == 'push' && 'true' || inputs.webp_atlas }}
           ZERO_PYTHON: ${{ github.event_name == 'push' && 'true' || inputs.zero_python }}
           INCLUDE_NSH: ${{ github.event_name == 'push' && 'true' || inputs.include_nsh }}
         run: |
@@ -510,6 +554,9 @@ jobs:
           }
           if ($env:INCLUDE_NSH -eq 'true') {
             $verifyArgs += '--include-nsh'
+          }
+          if ($env:WEBP_ATLAS -eq 'true') {
+            $verifyArgs += '--webp-atlas'
           }
           & .venv\Scripts\python.exe @verifyArgs
           & .venv\Scripts\python.exe -m pytest -q tests/tools/test_verify_portable.py -k test_read_pe_product_version_real_exe_if_present
@@ -543,20 +590,48 @@ jobs:
             }
           }
 
-          if ($env:OCR_PROFILE -eq 'v6-small') {
+          if ($env:OCR_PROFILE -eq 'v6-small' -or $env:OCR_PROFILE -eq 'haa32-multi') {
             foreach ($f in 'det.onnx', 'rec.onnx', 'keys.txt') {
               $p = "dist/HAA/assets/resource/base/model/ocr/$f"
-              if (!(Test-Path -LiteralPath $p)) { throw "Missing v6-small OCR asset: $p" }
+              if (!(Test-Path -LiteralPath $p)) { throw "Missing shared OCR asset: $p" }
             }
             foreach ($srv in 'resource_en', 'resource_jp', 'resource_tw') {
               $redundant = "dist/HAA/assets/resource/$srv/model/ocr"
               if (Test-Path -LiteralPath $redundant) {
-                throw "Redundant OCR directory found for v6-small profile: $redundant"
+                throw "Redundant OCR directory found for $($env:OCR_PROFILE) profile: $redundant"
+              }
+            }
+            if ($env:OCR_PROFILE -eq 'haa32-multi') {
+              $ocrDir = 'dist/HAA/assets/resource/base/model/ocr'
+              $ocrBytes = (Get-ChildItem -LiteralPath $ocrDir -File | Measure-Object -Property Length -Sum).Sum
+              if ($ocrBytes -gt (7 * 1024 * 1024)) {
+                throw "haa32-multi OCR footprint too large: $ocrBytes bytes (expected <= 7 MiB)"
+              }
+              $rewritten = @(Select-String -Path 'dist/HAA/assets/resource/**/pipeline/*.json' -Pattern '"HaaTextOcr"' -ErrorAction SilentlyContinue)
+              if ($rewritten.Count -eq 0) {
+                throw 'Expected HaaTextOcr custom recognition nodes in the staged pipelines'
               }
             }
           }
 
-          if ($env:LEAN_JPG_AVATARS -eq 'true') {
+          if ($env:WEBP_ATLAS -eq 'true') {
+            $atlas = 'dist/HAA/assets/index/avatars_atlas.webp'
+            $atlasManifest = 'dist/HAA/assets/index/avatars_atlas.json'
+            if (!(Test-Path -LiteralPath $atlas)) { throw "Missing WebP sprite atlas: $atlas" }
+            if ((Get-Item -LiteralPath $atlas).Length -le 0) { throw "Empty WebP sprite atlas: $atlas" }
+            if (!(Test-Path -LiteralPath $atlasManifest)) { throw "Missing WebP atlas manifest: $atlasManifest" }
+            $manifest = Get-Content -Raw -Encoding utf8 -LiteralPath $atlasManifest | ConvertFrom-Json
+            if ($manifest.schema_version -ne 1) { throw "Unexpected atlas manifest schema_version: $($manifest.schema_version)" }
+            if ($manifest.tile_count -le 0) { throw 'Atlas manifest tile_count must be positive' }
+            if (($manifest.characters.PSObject.Properties | Measure-Object).Count -eq 0) { throw 'Atlas manifest characters map is empty' }
+            if (($manifest.ar.PSObject.Properties | Measure-Object).Count -eq 0) { throw 'Atlas manifest ar map is empty' }
+            foreach ($sub in 'character', 'ar') {
+              $dir = "dist/HAA/assets/resource/base/image/$sub"
+              if (Test-Path -LiteralPath $dir) { throw "Residual loose avatar tree found with --webp-atlas: $dir" }
+            }
+            $atlasMb = [math]::Round((Get-Item -LiteralPath $atlas).Length / 1MB, 2)
+            Write-Host "[PASS] WebP sprite atlas: $($manifest.tile_count) tiles, $atlasMb MiB"
+          } elseif ($env:LEAN_JPG_AVATARS -eq 'true') {
             foreach ($sub in 'character', 'ar') {
               $dir = "dist/HAA/assets/resource/base/image/$sub"
               if (!(Test-Path -LiteralPath $dir)) { throw "Missing avatar image directory: $dir" }
@@ -573,7 +648,7 @@ jobs:
             }
           }
 
-          Write-Host "[PASS] Experimental asset assertions succeeded (profile=$env:OCR_PROFILE, tiny=$env:INCLUDE_TINY_OCR, lean_jpg=$env:LEAN_JPG_AVATARS)"
+          Write-Host "[PASS] Experimental asset assertions succeeded (profile=$env:OCR_PROFILE, tiny=$env:INCLUDE_TINY_OCR, webp_atlas=$env:WEBP_ATLAS, lean_jpg=$env:LEAN_JPG_AVATARS)"
           "resource=$resource" >> $env:GITHUB_OUTPUT
 
       - name: Derive baseline and list the three verified assets

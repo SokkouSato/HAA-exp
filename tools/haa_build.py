@@ -33,7 +33,9 @@ VENV_PYTHON = REPO_ROOT / ".venv" / "Scripts" / "python.exe"
 VENV_SITE = REPO_ROOT / ".venv" / "Lib" / "site-packages"
 
 # Native MaaFramework DLLs in maa/bin that HAA (Android ADB only) never uses.
-# NOTE: webgpu_dawn_maa.dll and DirectML.dll are hard-imported by MaaFramework/onnxruntime so MUST be kept!
+# NOTE: webgpu_dawn_maa.dll is hard-imported by onnxruntime_maa.dll so MUST be kept.
+# DirectML.dll is NOT PE-imported by MaaFramework.dll or onnxruntime_maa.dll and is unused by the
+# CPU-only MaaResource plus AVX2 HAA32-multi path, so it is excluded to save 17.67 MiB unpacked.
 EXCLUDED_MAA_DLLS = {
     "maawin32controlunit.dll",
     "maaioscontrolunit.dll",
@@ -46,6 +48,7 @@ EXCLUDED_MAA_DLLS = {
     "xdb_client.dll",
     "dxcompiler.dll",
     "dxil.dll",
+    "directml.dll",
 }
 
 PYTHON_AGENT_MAA_DLLS = {
@@ -116,8 +119,19 @@ OCR_MODEL_MAP = (
     ("resource/resource_jp/model/ocr", "ppocr_v3/ja_jp"),
     ("resource/resource_tw/model/ocr", "ppocr_v3/zh_tw"),
 )
-OCR_PROFILES = ("legacy", "v6-small")
+OCR_PROFILES = ("legacy", "v6-small", "haa32-multi")
 OCR_REQUIRED_FILES = ("det.onnx", "rec.onnx", "keys.txt")
+# haa32-multi keeps one shared PP-OCR detector for UtilsOCR line-box detection and the
+# post-trained HAA32-multi bridge (`haa_text.dll` + `multi.bin`) for recognition.
+HAA32_OCR_DET_REL = ("MaaCommonAssets", "OCR", "ppocr_v3", "zh_tw", "det.onnx")
+HAA32_OCR_TINY_REC_FILENAME = "tiny_rec.onnx"
+HAA32_OCR_KEYS_FILENAME = "keys_v6_tiny.txt"
+WEBP_ATLAS_FILENAME = "avatars_atlas.webp"
+WEBP_ATLAS_MANIFEST_FILENAME = "avatars_atlas.json"
+WEBP_ATLAS_SCHEMA_VERSION = 1
+WEBP_ATLAS_TILE_SIZE = 64
+WEBP_ATLAS_COLS = 32
+WEBP_ATLAS_QUALITY = 78
 _V6_OCR_ENV = os.environ.get("HAA_V6_OCR_DIR", "").strip()
 DEFAULT_V6_OCR_DIR: Path | None = Path(_V6_OCR_ENV) if _V6_OCR_ENV else None
 TINY_OCR_SRC_DIR = REPO_ROOT / "src" / "native" / "ocr_tiny"
@@ -1461,15 +1475,313 @@ def convert_staged_avatars_to_jpg(
     }
 
 
+def _strip_jsonc(text: str) -> str:
+    """Removes // and /* */ comments plus trailing commas while preserving string literals."""
+    out: list[str] = []
+    i = 0
+    length = len(text)
+    in_string = False
+    escaped = False
+    while i < length:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < length and text[i + 1] == "/":
+            while i < length and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < length and text[i + 1] == "*":
+            i += 2
+            while i + 1 < length and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def _build_haa_text_recognition(recognition: Any) -> dict[str, Any] | None:
+    """Converts an OCR recognition node into the Custom HaaTextOcr node shape."""
+    if recognition == "OCR":
+        return {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "HaaTextOcr",
+                "custom_recognition_param": {"fallback": True},
+            },
+        }
+    if not isinstance(recognition, dict) or recognition.get("type") != "OCR":
+        return None
+
+    old_param = recognition.get("param")
+    custom_param: dict[str, Any] = {"fallback": True}
+    new_param: dict[str, Any] = {
+        "custom_recognition": "HaaTextOcr",
+        "custom_recognition_param": custom_param,
+    }
+    if isinstance(old_param, dict):
+        for key in ("expected", "threshold"):
+            if key in old_param:
+                custom_param[key] = old_param[key]
+        if "roi" in old_param:
+            new_param["roi"] = old_param["roi"]
+    return {"type": "Custom", "param": new_param}
+
+
+def rewrite_staged_ocr_pipelines_to_haa_text(dist_assets: Path) -> dict[str, int]:
+    """Rewrites staged task ``OCR`` nodes to the HaaTextOcr custom recognizer.
+
+    Only runs when the staged bundle really ships ``haa_text.dll`` plus ``multi.bin``.
+    ``UtilsOCR`` (and every ``Utils*`` node in Utils.json) is preserved because
+    HaaTextOcrRecognizer uses it as its line-box detector and fallback.
+    """
+    dist_assets = Path(dist_assets).resolve()
+    ocr_dir = dist_assets / Path(*TINY_OCR_REL_DST.split("/"))
+    if (
+        not (ocr_dir / "haa_text.dll").is_file()
+        or not (ocr_dir / "multi.bin").is_file()
+    ):
+        return {"files": 0, "nodes": 0}
+
+    resource_root = dist_assets / "resource"
+    if not resource_root.is_dir():
+        return {"files": 0, "nodes": 0}
+
+    rewritten_files = 0
+    rewritten_nodes = 0
+    for path in sorted(resource_root.rglob("*.json")):
+        if "pipeline" not in path.parts:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if '"OCR"' not in text:
+            continue
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            try:
+                data = json.loads(_strip_jsonc(text))
+            except json.JSONDecodeError:
+                continue
+        if not isinstance(data, dict):
+            continue
+
+        is_utils_file = path.stem.lower().startswith("utils")
+        changed = 0
+        for node_name, node in data.items():
+            if not isinstance(node, dict):
+                continue
+            if node_name == "UtilsOCR" or (
+                is_utils_file and node_name.startswith("Utils")
+            ):
+                continue
+            new_recognition = _build_haa_text_recognition(node.get("recognition"))
+            if new_recognition is None:
+                continue
+            node["recognition"] = new_recognition
+            changed += 1
+
+        if not changed:
+            continue
+        tmp_path = path.with_suffix(path.suffix + ".tmp")
+        tmp_path.write_text(
+            json.dumps(data, indent=4, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.replace(tmp_path, path)
+        rewritten_files += 1
+        rewritten_nodes += changed
+
+    return {"files": rewritten_files, "nodes": rewritten_nodes}
+
+
+def _resolve_haa32_tiny_rec(
+    tiny_rec_onnx: Path | None, v6_ocr_dir: Path | None
+) -> Path:
+    """Resolves the PP-OCRv6 tiny rec.onnx used together with the HAA32-multi bridge."""
+    candidates: list[Path] = []
+    if tiny_rec_onnx is not None:
+        candidates.append(Path(tiny_rec_onnx))
+    env_rec = os.environ.get("HAA_V6_TINY_ONNX", "").strip()
+    if env_rec:
+        candidates.append(Path(env_rec))
+    if v6_ocr_dir is not None:
+        candidates.append(Path(v6_ocr_dir) / HAA32_OCR_TINY_REC_FILENAME)
+    env_dir = os.environ.get("HAA_V6_OCR_DIR", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir) / HAA32_OCR_TINY_REC_FILENAME)
+    candidates.append(REPO_ROOT / ".tools" / "v6_ocr" / HAA32_OCR_TINY_REC_FILENAME)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(
+        "Missing PP-OCRv6 tiny rec.onnx for --ocr-profile haa32-multi: "
+        "pass --tiny-rec-onnx or set HAA_V6_TINY_ONNX"
+    )
+
+
+def _paste_atlas_tile(sheet: Any, src: Path, x: int, y: int, tile_size: int) -> None:
+    """Centers an aspect-preserving RGBA tile inside one sprite atlas cell."""
+    from PIL import Image
+
+    if not src.is_file():
+        return
+    with Image.open(src) as im:
+        tile = im.convert("RGBA")
+        tile.thumbnail((tile_size, tile_size), Image.Resampling.LANCZOS)
+        sheet.alpha_composite(
+            tile,
+            (x + (tile_size - tile.width) // 2, y + (tile_size - tile.height) // 2),
+        )
+
+
+def build_webp_avatar_atlas(
+    dist_assets: Path,
+    *,
+    tile_size: int = WEBP_ATLAS_TILE_SIZE,
+    cols: int = WEBP_ATLAS_COLS,
+    quality: int = WEBP_ATLAS_QUALITY,
+) -> dict[str, int]:
+    """Packs every staged character and AR icon into one WebP sprite atlas.
+
+    Writes ``assets/index/avatars_atlas.webp`` plus ``avatars_atlas.json``, deletes the
+    loose ``image/character`` and ``image/ar`` trees (leaving fight/homepage/map untouched),
+    and rebuilds ``catalog_icons.json`` against the pruned layout.
+    """
+    from PIL import Image
+
+    dist_assets = Path(dist_assets).resolve()
+    index_dir = dist_assets / "index"
+    image_root = _pick_assets_image_root(dist_assets)
+
+    build_catalog_icon_index(dist_assets)
+    catalog_path = index_dir / CATALOG_ICON_INDEX_FILENAME
+    catalog = (
+        json.loads(catalog_path.read_text(encoding="utf-8"))
+        if catalog_path.is_file()
+        else {}
+    )
+    characters_raw = catalog.get("characters") or {}
+    ar_raw = catalog.get("ar") or {}
+
+    keyed_paths: list[tuple[str, str, str]] = []
+    tile_paths: list[str] = []
+    seen: set[str] = set()
+    for key in sorted(characters_raw):
+        rel = str(characters_raw.get(key) or "").strip()
+        if not rel:
+            continue
+        keyed_paths.append(("character", key, rel))
+        if rel not in seen:
+            seen.add(rel)
+            tile_paths.append(rel)
+    for key in sorted(ar_raw):
+        rel = str(ar_raw.get(key) or "").strip()
+        if not rel:
+            continue
+        keyed_paths.append(("ar", key, rel))
+        if rel not in seen:
+            seen.add(rel)
+            tile_paths.append(rel)
+
+    if not tile_paths:
+        raise FileNotFoundError(
+            "No staged character/AR icons found to pack into the WebP sprite atlas"
+        )
+
+    rows = max(1, (len(tile_paths) + cols - 1) // cols)
+    sheet = Image.new("RGBA", (cols * tile_size, rows * tile_size), (0, 0, 0, 0))
+    positions: dict[str, tuple[int, int]] = {}
+    for idx, rel in enumerate(tile_paths):
+        col, row = idx % cols, idx // cols
+        positions[rel] = (col, row)
+        _paste_atlas_tile(
+            sheet,
+            image_root / Path(*rel.split("/")),
+            col * tile_size,
+            row * tile_size,
+            tile_size,
+        )
+
+    index_dir.mkdir(parents=True, exist_ok=True)
+    atlas_path = index_dir / WEBP_ATLAS_FILENAME
+    sheet.save(atlas_path, format="WEBP", quality=quality, method=6)
+
+    manifest = {
+        "schema_version": WEBP_ATLAS_SCHEMA_VERSION,
+        "atlas": WEBP_ATLAS_FILENAME,
+        "tile_w": tile_size,
+        "tile_h": tile_size,
+        "cols": cols,
+        "width": cols * tile_size,
+        "height": rows * tile_size,
+        "tile_count": len(tile_paths),
+        "characters": {
+            key: list(positions[rel])
+            for kind, key, rel in keyed_paths
+            if kind == "character" and rel in positions
+        },
+        "ar": {
+            key: list(positions[rel])
+            for kind, key, rel in keyed_paths
+            if kind == "ar" and rel in positions
+        },
+        "paths": {rel: list(pos) for rel, pos in positions.items()},
+    }
+    manifest_path = index_dir / WEBP_ATLAS_MANIFEST_FILENAME
+    tmp_path = manifest_path.with_suffix(manifest_path.suffix + ".tmp")
+    tmp_path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    os.replace(tmp_path, manifest_path)
+
+    removed_files = 0
+    for sub in ("character", "ar"):
+        sub_dir = image_root / sub
+        if sub_dir.is_dir():
+            removed_files += sum(1 for p in sub_dir.rglob("*") if p.is_file())
+            shutil.rmtree(sub_dir)
+
+    build_catalog_icon_index(dist_assets)
+    return {
+        "tile_count": len(tile_paths),
+        "columns": cols,
+        "rows": rows,
+        "atlas_bytes": atlas_path.stat().st_size,
+        "removed_files": removed_files,
+    }
+
+
 def stage_assets(
     repo_assets: Path,
     dist_assets: Path,
     *,
     ocr_profile: str = "legacy",
     v6_ocr_dir: Path | None = None,
+    tiny_rec_onnx: Path | None = None,
     include_tiny_ocr: bool = False,
     tiny_ocr_dir: Path | None = None,
     lean_jpg_avatars: bool = False,
+    webp_atlas: bool = False,
     zero_python: bool = False,
     tiny_ocr_required: bool = False,
 ) -> None:
@@ -1510,7 +1822,7 @@ def stage_assets(
                     ignore=shutil.ignore_patterns("README.md", ".gitignore"),
                     dirs_exist_ok=True,
                 )
-    else:
+    elif ocr_profile == "v6-small":
         # Experimental single shared PP-OCRv6 Small model in resource/base/model/ocr only
         if v6_ocr_dir is not None:
             src_dir = Path(v6_ocr_dir)
@@ -1532,10 +1844,41 @@ def stage_assets(
         base_ocr_dst.mkdir(parents=True, exist_ok=True)
         for fname in OCR_REQUIRED_FILES:
             shutil.copy2(src_dir / fname, base_ocr_dst / fname)
+    else:
+        # haa32-multi: one shared detector for UtilsOCR plus the post-trained 2-file bridge
+        det_src = repo_assets.joinpath(*HAA32_OCR_DET_REL)
+        if not det_src.is_file():
+            raise FileNotFoundError(
+                f"Missing PP-OCR detector for --ocr-profile haa32-multi: {det_src}"
+            )
+        rec_src = _resolve_haa32_tiny_rec(tiny_rec_onnx, v6_ocr_dir)
+        keys_src = TINY_OCR_SRC_DIR / HAA32_OCR_KEYS_FILENAME
+        if not keys_src.is_file():
+            raise FileNotFoundError(f"Missing Tiny OCR keys file: {keys_src}")
+        for rel_dst, _ in OCR_MODEL_MAP:
+            stale = dist_assets / rel_dst
+            if stale.exists():
+                shutil.rmtree(stale)
+        base_ocr_dst = dist_assets / "resource" / "base" / "model" / "ocr"
+        base_ocr_dst.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(det_src, base_ocr_dst / "det.onnx")
+        shutil.copy2(rec_src, base_ocr_dst / "rec.onnx")
+        shutil.copy2(keys_src, base_ocr_dst / "keys.txt")
+        print(
+            f"[INFO] HAA32-multi OCR profile: det.onnx={det_src.stat().st_size} B, "
+            f"rec.onnx={rec_src.stat().st_size} B, keys.txt={keys_src.stat().st_size} B"
+        )
 
     if include_tiny_ocr:
         stage_tiny_ocr(
             dist_assets, tiny_ocr_dir=tiny_ocr_dir, required=tiny_ocr_required
+        )
+
+    if ocr_profile == "haa32-multi" and zero_python:
+        rewrite_stats = rewrite_staged_ocr_pipelines_to_haa_text(dist_assets)
+        print(
+            f"[INFO] HAA32-multi pipeline cutover: rewrote {rewrite_stats['nodes']} OCR "
+            f"node(s) across {rewrite_stats['files']} pipeline file(s) (UtilsOCR preserved)"
         )
 
     if zero_python:
@@ -1544,13 +1887,22 @@ def stage_assets(
         if v2_descriptors.is_file() and legacy_descriptors.is_file():
             legacy_descriptors.unlink()
 
-    if lean_jpg_avatars:
+    if lean_jpg_avatars and not webp_atlas:
         stats = convert_staged_avatars_to_jpg(dist_assets)
         print(
             f"[INFO] Lean JPG avatars: converted {stats['converted_count']} files "
             f"({stats['before_bytes'] / (1024 * 1024):.2f} MiB -> "
             f"{stats['after_bytes'] / (1024 * 1024):.2f} MiB), "
             f"rewrote {stats['rewritten_indexes']} index file(s)"
+        )
+
+    if webp_atlas:
+        atlas_stats = build_webp_avatar_atlas(dist_assets)
+        print(
+            f"[INFO] WebP sprite atlas: packed {atlas_stats['tile_count']} tiles into "
+            f"{atlas_stats['columns']}x{atlas_stats['rows']} cells "
+            f"({atlas_stats['atlas_bytes'] / (1024 * 1024):.2f} MiB), "
+            f"pruned {atlas_stats['removed_files']} loose avatar file(s)"
         )
 
     # Deterministically generate/refresh character & AR relative icon path index inside staged assets/index/
@@ -1937,7 +2289,11 @@ def cmd_build(args: argparse.Namespace) -> int:
         tiny_ocr_dir=Path(args.tiny_ocr_dir)
         if getattr(args, "tiny_ocr_dir", None)
         else None,
+        tiny_rec_onnx=Path(args.tiny_rec_onnx)
+        if getattr(args, "tiny_rec_onnx", None)
+        else None,
         lean_jpg_avatars=bool(getattr(args, "lean_jpg_avatars", False)),
+        webp_atlas=bool(getattr(args, "webp_atlas", False)),
         zero_python=zero_python,
         tiny_ocr_required=zero_python,
     )
@@ -2223,7 +2579,18 @@ def main(argv: list[str] | None = None) -> int:
         "--ocr-profile",
         choices=OCR_PROFILES,
         default="legacy",
-        help="OCR model profile: 'legacy' (4 per-server models) or 'v6-small' (single shared base model)",
+        help=(
+            "OCR model profile: 'legacy' (4 per-server models), 'v6-small' (single shared base "
+            "model) or 'haa32-multi' (shared detector plus post-trained HAA32-multi bridge)"
+        ),
+    )
+    p_build.add_argument(
+        "--tiny-rec-onnx",
+        default=None,
+        help=(
+            "Path to the PP-OCRv6 tiny rec.onnx used by --ocr-profile haa32-multi "
+            "(or set HAA_V6_TINY_ONNX)"
+        ),
     )
     p_build.add_argument(
         "--v6-ocr-dir",
@@ -2244,6 +2611,15 @@ def main(argv: list[str] | None = None) -> int:
         "--lean-jpg-avatars",
         action="store_true",
         help="Experimental: convert staged character/ and ar/ PNG templates to RGB JPEG Q85 and rewrite staged indexes to .jpg",
+    )
+    p_build.add_argument(
+        "--webp-atlas",
+        action="store_true",
+        help=(
+            "Experimental: pack staged character/ and ar/ icons into a single WebP sprite atlas "
+            "(avatars_atlas.webp) and prune the loose avatar files; takes precedence over "
+            "--lean-jpg-avatars"
+        ),
     )
     p_build.add_argument(
         "--zero-python",

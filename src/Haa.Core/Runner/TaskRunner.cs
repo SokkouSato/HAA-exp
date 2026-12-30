@@ -1224,6 +1224,8 @@ public sealed class TaskRunner : IDisposable
         psi.ArgumentList.Add("--backend");
         psi.ArgumentList.Add("maa");
         psi.ArgumentList.Add("--no-agent");
+        psi.ArgumentList.Add("--native-handlers");
+        psi.ArgumentList.Add("all");
         if (!string.IsNullOrWhiteSpace(adbPath))
         {
             psi.ArgumentList.Add("--adb");
