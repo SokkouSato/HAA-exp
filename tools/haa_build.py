@@ -132,6 +132,13 @@ TINY_OCR_REQUIRED_FILES = (
     "rec_v6_tiny.f16.bin",
     "keys_v6_tiny.txt",
 )
+NSH_REQUIRED_REL_FILES = (
+    "HAA-nsh.exe",
+    "nsh/bundle.nshc",
+    "nsh/capabilities.json",
+    "nsh/app.json",
+)
+NSH_FORBIDDEN_BLOAT_FILES = frozenset({"dxcompiler.dll", "webview2loader.dll"})
 _ICON_IMAGE_EXTENSIONS = (".png", ".jpg")
 
 RESOURCE_STATE_FILENAME = "resource-version-state.json"
@@ -1014,24 +1021,6 @@ def has_msvc_linker() -> bool:
 
 
 def cmd_test_core(_args: argparse.Namespace) -> int:
-    zero_python = bool(getattr(args, "zero_python", False))
-    engine_exe_arg = (
-        getattr(args, "engine_exe", None)
-        or os.environ.get("HAA_ENGINE_EXE", "").strip()
-        or None
-    )
-    engine_exe_path: Path | None = None
-    if engine_exe_arg:
-        engine_exe_path = Path(engine_exe_arg).resolve()
-        if not engine_exe_path.is_file():
-            raise FileNotFoundError(
-                f"Configured HAA-engine executable not found: {engine_exe_path}"
-            )
-    if zero_python and engine_exe_path is None:
-        raise ValueError(
-            "--zero-python requires --engine-exe (or HAA_ENGINE_EXE) pointing to a valid HAA-engine binary."
-        )
-
     env = dotnet_env()
     run_cmd(
         [
@@ -1061,24 +1050,6 @@ def cmd_test_core(_args: argparse.Namespace) -> int:
 
 
 def cmd_test_wpf(_args: argparse.Namespace) -> int:
-    zero_python = bool(getattr(args, "zero_python", False))
-    engine_exe_arg = (
-        getattr(args, "engine_exe", None)
-        or os.environ.get("HAA_ENGINE_EXE", "").strip()
-        or None
-    )
-    engine_exe_path: Path | None = None
-    if engine_exe_arg:
-        engine_exe_path = Path(engine_exe_arg).resolve()
-        if not engine_exe_path.is_file():
-            raise FileNotFoundError(
-                f"Configured HAA-engine executable not found: {engine_exe_path}"
-            )
-    if zero_python and engine_exe_path is None:
-        raise ValueError(
-            "--zero-python requires --engine-exe (or HAA_ENGINE_EXE) pointing to a valid HAA-engine binary."
-        )
-
     env = dotnet_env()
     run_cmd(
         [
@@ -1244,6 +1215,42 @@ def copy_shared_maa_dlls(
         shutil.copy2(item, dist_root / item.name)
         copied.append(item.name)
     return copied
+
+
+def stage_nsh_shell(nsh_dir: Path, dist_root: Path) -> list[str]:
+    """Stages packaged HAA-nsh shell artifacts (HAA-nsh.exe + nsh/) into dist_root."""
+    src_root = Path(nsh_dir).resolve()
+    if (src_root / "HAA-nsh" / "HAA-nsh.exe").is_file() and not (
+        src_root / "HAA-nsh.exe"
+    ).is_file():
+        src_root = src_root / "HAA-nsh"
+    if not src_root.is_dir():
+        raise FileNotFoundError(f"Configured HAA-nsh directory not found: {src_root}")
+
+    bloat_hits = sorted(
+        p.relative_to(src_root).as_posix()
+        for p in src_root.rglob("*")
+        if p.is_file() and p.name.lower() in NSH_FORBIDDEN_BLOAT_FILES
+    )
+    if bloat_hits:
+        raise ValueError(
+            f"Forbidden bloat binary in HAA-nsh directory: {', '.join(bloat_hits)}"
+        )
+
+    missing = [rel for rel in NSH_REQUIRED_REL_FILES if not (src_root / rel).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"Missing required HAA-nsh file(s): {', '.join(missing)} under {src_root}"
+        )
+
+    staged: list[str] = []
+    for rel in NSH_REQUIRED_REL_FILES:
+        src = src_root / rel
+        dst = dist_root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        staged.append(rel)
+    return sorted(staged)
 
 
 def _resolve_tiny_ocr_candidate(
@@ -1568,7 +1575,11 @@ def stage_agent(repo_agent: Path, dist_agent: Path) -> None:
 
 
 def write_docs_and_filelist(
-    dist_root: Path, version: str, *, zero_python: bool = False
+    dist_root: Path,
+    version: str,
+    *,
+    zero_python: bool = False,
+    include_nsh: bool = False,
 ) -> list[str]:
     lic_src = REPO_ROOT / "LICENSE"
     if lic_src.is_file():
@@ -1585,6 +1596,7 @@ def write_docs_and_filelist(
         "- NumPy (BSD-3-Clause)\n"
         "- hanzidentifier / zhon (MIT)\n"
     )
+    nsh_notice = "- Native Shell / longbridge/nsh (Apache-2.0)\n" if include_nsh else ""
 
     (dist_root / "THIRD_PARTY_NOTICES.md").write_text(
         "# Third-Party Notices\n\n"
@@ -1592,6 +1604,7 @@ def write_docs_and_filelist(
         "- MaaFramework (LGPL-3.0)\n"
         "- HandyControls (MIT)\n"
         "- gong-wpf-dragdrop (BSD-3-Clause)\n"
+        f"{nsh_notice}"
         f"{python_notices}\n"
         "## Application Icon Notice\n\n"
         "The application icon (`assets/icon.png`, `src/Haa.Wpf/Assets/haa.png`, "
@@ -1605,9 +1618,16 @@ def write_docs_and_filelist(
         encoding="utf-8",
     )
 
+    nsh_readme_line = (
+        "也可双击 HAA-nsh.exe 启动超轻量 Native Shell 实验客户端（与 HAA.exe 共用同一引擎与配置）。\n"
+        if include_nsh
+        else ""
+    )
+
     (dist_root / "README.txt").write_text(
         f"HAA {version}\n"
         "双击 HAA.exe 启动客户端。\n"
+        f"{nsh_readme_line}"
         "用户配置保存在 config/haa.json，周常状态保存在 data/state.json，日志保存在 debug/。\n",
         encoding="utf-8",
     )
@@ -1748,6 +1768,31 @@ def cmd_build(args: argparse.Namespace) -> int:
         raise ValueError(
             "--zero-python requires --engine-exe (or HAA_ENGINE_EXE) pointing to a valid HAA-engine binary."
         )
+
+    nsh_dir_arg = (
+        getattr(args, "nsh_dir", None)
+        or os.environ.get("HAA_NSH_DIR", "").strip()
+        or None
+    )
+    nsh_dir_path: Path | None = None
+    if nsh_dir_arg:
+        nsh_candidate = Path(nsh_dir_arg).resolve()
+        if (nsh_candidate / "HAA-nsh" / "HAA-nsh.exe").is_file() and not (
+            nsh_candidate / "HAA-nsh.exe"
+        ).is_file():
+            nsh_candidate = nsh_candidate / "HAA-nsh"
+        if not nsh_candidate.is_dir():
+            raise FileNotFoundError(
+                f"Configured HAA-nsh directory not found: {nsh_candidate}"
+            )
+        missing_nsh = [
+            rel for rel in NSH_REQUIRED_REL_FILES if not (nsh_candidate / rel).is_file()
+        ]
+        if missing_nsh:
+            raise FileNotFoundError(
+                f"Configured HAA-nsh directory missing {', '.join(missing_nsh)}: {nsh_candidate}"
+            )
+        nsh_dir_path = Path(nsh_dir_arg).resolve()
 
     env = dotnet_env()
     dist_root = Path(args.output).resolve()
@@ -1931,8 +1976,10 @@ def cmd_build(args: argparse.Namespace) -> int:
     )
     if zero_python:
         if engine_exe_path is not None:
-            shutil.copy2(engine_exe_path, dist_root / "haa.exe")
-            print(f"[INFO] Staged NativeAOT HAA-engine binary -> {dist_root / 'haa.exe'}")
+            shutil.copy2(engine_exe_path, dist_root / "haa-engine.exe")
+            print(
+                f"[INFO] Staged NativeAOT HAA-engine binary -> {dist_root / 'haa-engine.exe'}"
+            )
     else:
         stage_agent(REPO_ROOT / "src" / "agent", dist_root / "agent")
 
@@ -1942,8 +1989,19 @@ def cmd_build(args: argparse.Namespace) -> int:
             dist_root / "runtime" / "python", base_prefix, VENV_SITE
         )
 
+    if nsh_dir_path is not None:
+        staged_nsh = stage_nsh_shell(nsh_dir_path, dist_root)
+        print(
+            f"[INFO] Staged HAA-nsh shell ({len(staged_nsh)} files) -> {dist_root / 'HAA-nsh.exe'}"
+        )
+
     # 7. Docs + filelist.txt
-    managed = write_docs_and_filelist(dist_root, version, zero_python=zero_python)
+    managed = write_docs_and_filelist(
+        dist_root,
+        version,
+        zero_python=zero_python,
+        include_nsh=(nsh_dir_path is not None),
+    )
 
     total_bytes = sum(p.stat().st_size for p in dist_root.rglob("*") if p.is_file())
     done_tag = "[SMOKE DONE]" if mode == "smoke" else "[RELEASE DONE]"
@@ -2195,7 +2253,12 @@ def main(argv: list[str] | None = None) -> int:
     p_build.add_argument(
         "--engine-exe",
         default=None,
-        help="Optional path to NativeAOT haa.exe to stage into bundle root when using --zero-python",
+        help="Optional path to NativeAOT haa.exe to stage into bundle root as haa-engine.exe when using --zero-python",
+    )
+    p_build.add_argument(
+        "--nsh-dir",
+        default=None,
+        help="Optional directory containing packaged HAA-nsh shell (HAA-nsh.exe and nsh/) to stage alongside HAA.exe (or set HAA_NSH_DIR)",
     )
 
     p_rec = sub.add_parser(

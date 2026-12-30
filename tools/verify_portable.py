@@ -52,6 +52,14 @@ MAX_ZIP_MB = 250.0
 
 FORBIDDEN_EXTENSIONS = {".ps1", ".bat", ".cmd"}
 
+NSH_REQUIRED_FILES = (
+    "HAA-nsh.exe",
+    "nsh/bundle.nshc",
+    "nsh/capabilities.json",
+    "nsh/app.json",
+)
+NSH_FORBIDDEN_FILENAMES = frozenset({"dxcompiler.dll", "webview2loader.dll"})
+
 FORBIDDEN_PATH_TOKENS = (
     "pyside6",
     "pyqt5",
@@ -80,7 +88,11 @@ FORBIDDEN_PATH_TOKENS = (
 
 
 def audit_bundle_structure(
-    dist_root: Path, zip_path: Path | None = None, *, zero_python: bool = False
+    dist_root: Path,
+    zip_path: Path | None = None,
+    *,
+    zero_python: bool = False,
+    include_nsh: bool = False,
 ) -> dict:
     errors: list[str] = []
     if not dist_root.is_dir():
@@ -94,7 +106,7 @@ def audit_bundle_structure(
     if zero_python:
         required = [
             "HAA.exe",
-            "haa.exe",
+            "haa-engine.exe",
             "MaaFramework.dll",
             "MaaAdbControlUnit.dll",
             "webgpu_dawn_maa.dll",
@@ -116,8 +128,12 @@ def audit_bundle_structure(
         has_haa32_multi = all((dist_root / rel).is_file() for rel in haa32_multi_files)
         has_legacy_tiny = all((dist_root / rel).is_file() for rel in legacy_tiny_files)
         if not has_haa32_multi and not has_legacy_tiny:
-            has_partial_multi = any((dist_root / rel).is_file() for rel in haa32_multi_files)
-            required.extend(haa32_multi_files if has_partial_multi else legacy_tiny_files)
+            has_partial_multi = any(
+                (dist_root / rel).is_file() for rel in haa32_multi_files
+            )
+            required.extend(
+                haa32_multi_files if has_partial_multi else legacy_tiny_files
+            )
     else:
         required = [
             "HAA.exe",
@@ -143,14 +159,10 @@ def audit_bundle_structure(
     if zero_python:
         for forbidden_file in ("MaaAgentClient.dll", "MaaAgentServer.dll"):
             if (dist_root / forbidden_file).exists():
-                errors.append(
-                    f"Zero-Python bundle must not contain: {forbidden_file}"
-                )
+                errors.append(f"Zero-Python bundle must not contain: {forbidden_file}")
         for forbidden_dir in ("agent", "runtime/python"):
             if (dist_root / forbidden_dir).exists():
-                errors.append(
-                    f"Zero-Python bundle must not contain: {forbidden_dir}/"
-                )
+                errors.append(f"Zero-Python bundle must not contain: {forbidden_dir}/")
 
     # Single-file updater check
     updater_files = (
@@ -178,6 +190,32 @@ def audit_bundle_structure(
     if forbidden_hits:
         sample = ", ".join(forbidden_hits[:10])
         errors.append(f"Forbidden assets detected ({len(forbidden_hits)}): {sample}")
+
+    expect_nsh = (
+        include_nsh
+        or (dist_root / "HAA-nsh.exe").exists()
+        or (dist_root / "nsh").exists()
+    )
+    if expect_nsh:
+        for rel in NSH_REQUIRED_FILES:
+            nsh_file = dist_root / rel
+            if not nsh_file.is_file() or nsh_file.stat().st_size == 0:
+                errors.append(f"Missing or empty NSH file: {rel}")
+        nsh_exe = dist_root / "HAA-nsh.exe"
+        if nsh_exe.is_file() and nsh_exe.stat().st_size >= 2:
+            if nsh_exe.read_bytes()[:2] != b"MZ":
+                errors.append(
+                    "HAA-nsh.exe is not a valid Windows PE binary (missing MZ header)"
+                )
+        bloat_hits = [
+            p.relative_to(dist_root).as_posix()
+            for p in all_files
+            if p.name.lower() in NSH_FORBIDDEN_FILENAMES
+        ]
+        if bloat_hits:
+            errors.append(
+                f"Forbidden NSH bloat binaries detected ({len(bloat_hits)}): {', '.join(bloat_hits[:10])}"
+            )
 
     # 3. filelist.txt completeness
     filelist = dist_root / "filelist.txt"
@@ -218,6 +256,54 @@ def audit_bundle_structure(
     }
 
 
+def _build_isolated_doctor_env(
+    base_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Scrubs Python and ADB paths from env so haa-engine.exe doctor stays zero-Python and cannot hang on adb daemon pipes."""
+    source = dict(os.environ if base_env is None else base_env)
+    for var in (
+        "PYTHON",
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "HAA_ADB_PATH",
+    ):
+        for k in [key for key in source if key.upper() == var]:
+            source.pop(k, None)
+
+    path_keys = [k for k in source if k.upper() == "PATH"]
+    if path_keys:
+        raw_path = source[path_keys[0]]
+        filtered: list[str] = []
+        for entry in raw_path.split(os.pathsep):
+            cleaned = entry.strip().strip('"')
+            if not cleaned:
+                continue
+            d = Path(cleaned)
+            try:
+                has_blocked_bin = any(
+                    (d / name).is_file()
+                    for name in (
+                        "adb.exe",
+                        "adb",
+                        "python.exe",
+                        "python3.exe",
+                        "python",
+                        "python3",
+                    )
+                )
+            except OSError:
+                has_blocked_bin = False
+            if not has_blocked_bin:
+                filtered.append(cleaned)
+        joined = os.pathsep.join(filtered)
+        for pk in path_keys[1:]:
+            source.pop(pk, None)
+        source[path_keys[0]] = joined
+    return source
+
+
 def run_isolated_smoke(
     dist_root: Path, capture_dir: Path | None = None, *, zero_python: bool = False
 ) -> dict:
@@ -227,40 +313,56 @@ def run_isolated_smoke(
 
         raw_metrics_lines: list[str] = []
         if zero_python:
-            doctor_proc = subprocess.run(
-                [
-                    str(stage / "haa.exe"),
-                    "doctor",
-                    "--root",
-                    str(stage),
-                    "--backend",
-                    "maa",
-                    "--no-agent",
-                ],
-                cwd=str(stage),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
+            stdout_path = Path(tmp) / "doctor_stdout.json"
+            stderr_path = Path(tmp) / "doctor_stderr.log"
+            with (
+                stdout_path.open("w+", encoding="utf-8") as f_out,
+                stderr_path.open("w+", encoding="utf-8") as f_err,
+            ):
+                doctor_proc = subprocess.run(
+                    [
+                        str(stage / "haa-engine.exe"),
+                        "doctor",
+                        "--root",
+                        str(stage),
+                        "--backend",
+                        "maa",
+                        "--no-agent",
+                    ],
+                    cwd=str(stage),
+                    env=_build_isolated_doctor_env(),
+                    stdout=f_out,
+                    stderr=f_err,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=30,
+                )
+            doctor_stdout = (
+                doctor_proc.stdout
+                if doctor_proc.stdout is not None
+                else stdout_path.read_text(encoding="utf-8", errors="replace")
+            )
+            doctor_stderr = (
+                doctor_proc.stderr
+                if doctor_proc.stderr is not None
+                else stderr_path.read_text(encoding="utf-8", errors="replace")
             )
             if doctor_proc.returncode != 0:
                 raise RuntimeError(
-                    f"Portable haa.exe doctor failed (rc={doctor_proc.returncode}):\n"
-                    f"STDOUT:\n{doctor_proc.stdout}\nSTDERR:\n{doctor_proc.stderr}"
+                    f"Portable haa-engine.exe doctor failed (rc={doctor_proc.returncode}):\n"
+                    f"STDOUT:\n{doctor_stdout}\nSTDERR:\n{doctor_stderr}"
                 )
             try:
-                doctor_report = json.loads(doctor_proc.stdout)
+                doctor_report = json.loads(doctor_stdout)
             except Exception as exc:
                 raise RuntimeError(
-                    f"Portable haa.exe doctor returned invalid JSON: {exc}\n"
-                    f"STDOUT:\n{doctor_proc.stdout}\nSTDERR:\n{doctor_proc.stderr}"
+                    f"Portable haa-engine.exe doctor returned invalid JSON: {exc}\n"
+                    f"STDOUT:\n{doctor_stdout}\nSTDERR:\n{doctor_stderr}"
                 ) from exc
 
             checks = (
-                doctor_report.get("checks")
-                if isinstance(doctor_report, dict)
-                else None
+                doctor_report.get("checks") if isinstance(doctor_report, dict) else None
             )
             if isinstance(checks, list):
                 check_map = {
@@ -275,7 +377,7 @@ def run_isolated_smoke(
                 }
             else:
                 raise RuntimeError(
-                    f"Portable haa.exe doctor JSON missing 'checks':\n{doctor_proc.stdout}"
+                    f"Portable haa-engine.exe doctor JSON missing 'checks':\n{doctor_stdout}"
                 )
 
             for required_id in (
@@ -286,8 +388,8 @@ def run_isolated_smoke(
                 status = check_map.get(required_id)
                 if status != "ok":
                     raise RuntimeError(
-                        f"Portable haa.exe doctor check {required_id!r} status={status!r} "
-                        f"(expected 'ok'):\n{doctor_proc.stdout}"
+                        f"Portable haa-engine.exe doctor check {required_id!r} status={status!r} "
+                        f"(expected 'ok'):\n{doctor_stdout}"
                     )
             raw_metrics_lines.append("ENGINE_DOCTOR=OK")
         else:
@@ -348,6 +450,13 @@ def run_isolated_smoke(
                     f"Portable MaaFramework base resource load failed (rc={res_check.returncode}):\n"
                     f"STDOUT:\n{res_check.stdout}\nSTDERR:\n{res_check.stderr}"
                 )
+
+        if (stage / "HAA-nsh.exe").is_file():
+            if not (stage / "nsh" / "bundle.nshc").is_file():
+                raise RuntimeError(
+                    "Portable HAA-nsh.exe present without nsh/bundle.nshc"
+                )
+            raw_metrics_lines.append("NSH_SHELL=OK")
 
         # 2. Verify real HAA.exe --smoke-ui directly under isolated temp dir (default %TEMP%)
         if (stage / "HAA.exe").is_file():
@@ -808,6 +917,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Verify a zero-Python native HAA-engine bundle",
     )
+    parser.add_argument(
+        "--include-nsh",
+        action="store_true",
+        help="Require packaged HAA-nsh shell (HAA-nsh.exe + nsh/) in the bundle",
+    )
     args = parser.parse_args(argv)
 
     if args.candidate_version is not None:
@@ -842,10 +956,13 @@ def main(argv: list[str] | None = None) -> int:
 
 def _audit_and_run(args: argparse.Namespace) -> int:
     zero_python = bool(getattr(args, "zero_python", False)) or (
-        (args.dist / "haa.exe").is_file()
+        (args.dist / "haa-engine.exe").is_file()
         and not (args.dist / "runtime" / "python").exists()
     )
-    audit = audit_bundle_structure(args.dist, args.zip, zero_python=zero_python)
+    include_nsh = bool(getattr(args, "include_nsh", False))
+    audit = audit_bundle_structure(
+        args.dist, args.zip, zero_python=zero_python, include_nsh=include_nsh
+    )
     print(
         f"[AUDIT] files={audit['file_count']}, unpacked={audit['unpacked_mb']} MB, zip={audit['zip_mb']} MB"
     )

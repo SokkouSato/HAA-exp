@@ -940,12 +940,23 @@ class HaaBuildTests(unittest.TestCase):
                 engine_exe=str(fake_engine),
             )
 
+            def fake_run_cmd(cmd, **kwargs):
+                if any("Haa.Wpf.csproj" in str(part) for part in cmd):
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    (out_dir / "HAA.exe").write_bytes(b"MZ-wpf-host")
+
             with (
                 mock.patch.object(haa_build, "VENV_SITE", fake_site),
                 mock.patch.object(haa_build, "REPO_ROOT", tmp_path),
-                mock.patch.object(haa_build, "HAA_TEXT_OCR_SRC_DIR", tmp_path / "src" / "native" / "ocr_text"),
+                mock.patch.object(
+                    haa_build,
+                    "HAA_TEXT_OCR_SRC_DIR",
+                    tmp_path / "src" / "native" / "ocr_text",
+                ),
                 mock.patch.object(haa_build, "TINY_OCR_SRC_DIR", tiny_ocr_src),
-                mock.patch.object(haa_build, "run_cmd") as mock_run,
+                mock.patch.object(
+                    haa_build, "run_cmd", side_effect=fake_run_cmd
+                ) as mock_run,
                 mock.patch.object(haa_build, "stage_agent") as mock_stage_agent,
                 mock.patch.object(
                     haa_build, "assemble_embeddable_python"
@@ -962,7 +973,8 @@ class HaaBuildTests(unittest.TestCase):
             self.assertFalse((out_dir / "MaaAgentClient.dll").exists())
             self.assertFalse((out_dir / "MaaAgentServer.dll").exists())
             self.assertTrue((out_dir / "MaaFramework.dll").is_file())
-            self.assertTrue((out_dir / "haa.exe").is_file())
+            self.assertEqual((out_dir / "HAA.exe").read_bytes(), b"MZ-wpf-host")
+            self.assertEqual((out_dir / "haa-engine.exe").read_bytes(), b"MZ-aot")
             for fname in haa_build.TINY_OCR_REQUIRED_FILES:
                 self.assertTrue(
                     (out_dir / "assets" / "model" / "ocr_tiny" / fname).is_file(),
@@ -1073,9 +1085,15 @@ class HaaBuildTests(unittest.TestCase):
                     "model/ocr_tiny/multi.bin",
                 ],
             )
-            self.assertTrue((dist_multi_assets / "model" / "ocr_tiny" / "haa_text.dll").is_file())
-            self.assertTrue((dist_multi_assets / "model" / "ocr_tiny" / "multi.bin").is_file())
-            self.assertFalse((dist_multi_assets / "model" / "ocr_tiny" / "haa_ocr_tiny.dll").exists())
+            self.assertTrue(
+                (dist_multi_assets / "model" / "ocr_tiny" / "haa_text.dll").is_file()
+            )
+            self.assertTrue(
+                (dist_multi_assets / "model" / "ocr_tiny" / "multi.bin").is_file()
+            )
+            self.assertFalse(
+                (dist_multi_assets / "model" / "ocr_tiny" / "haa_ocr_tiny.dll").exists()
+            )
 
             # Partial HAA32-multi without legacy fallback raises clear missing file error
             partial_multi = tmp_path / "partial_multi"
@@ -1083,9 +1101,49 @@ class HaaBuildTests(unittest.TestCase):
             (partial_multi / "haa_text.dll").write_bytes(b"only-dll")
             with self.assertRaises(FileNotFoundError) as multi_err:
                 haa_build.stage_tiny_ocr(
-                    tmp_path / "dist_partial_multi", tiny_ocr_dir=partial_multi, required=True
+                    tmp_path / "dist_partial_multi",
+                    tiny_ocr_dir=partial_multi,
+                    required=True,
                 )
             self.assertIn("multi.bin", str(multi_err.exception))
+
+    def test_stage_nsh_shell_and_docs_handling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # Nested HAA-nsh/ layout (as produced by nsh package .nsh/out)
+            nsh_out = tmp_path / "nsh_out" / "HAA-nsh"
+            (nsh_out / "nsh").mkdir(parents=True)
+            (nsh_out / "HAA-nsh.exe").write_bytes(b"MZ-nsh")
+            (nsh_out / "nsh" / "bundle.nshc").write_bytes(b"bytecode")
+            (nsh_out / "nsh" / "capabilities.json").write_text("{}", encoding="utf-8")
+            (nsh_out / "nsh" / "app.json").write_text("{}", encoding="utf-8")
+
+            dist_root = tmp_path / "dist_haa"
+            dist_root.mkdir()
+            staged = haa_build.stage_nsh_shell(tmp_path / "nsh_out", dist_root)
+            self.assertEqual(
+                staged,
+                [
+                    "HAA-nsh.exe",
+                    "nsh/app.json",
+                    "nsh/bundle.nshc",
+                    "nsh/capabilities.json",
+                ],
+            )
+            managed = haa_build.write_docs_and_filelist(
+                dist_root, "2.2.2", zero_python=True, include_nsh=True
+            )
+            for rel in staged:
+                self.assertIn(rel, managed)
+            notices = (dist_root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+            self.assertIn("Native Shell / longbridge/nsh (Apache-2.0)", notices)
+            readme = (dist_root / "README.txt").read_text(encoding="utf-8")
+            self.assertIn("HAA-nsh.exe", readme)
+
+            # Rejects bloat binaries inside nsh_dir
+            (nsh_out / "WebView2Loader.dll").write_bytes(b"bloat")
+            with self.assertRaises(ValueError):
+                haa_build.stage_nsh_shell(nsh_out, tmp_path / "dist_bloat")
 
 
 if __name__ == "__main__":

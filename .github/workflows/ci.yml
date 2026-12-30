@@ -182,6 +182,51 @@ jobs:
             throw "haa_ocr_tiny.dll exceeds 80 KiB limit: $($dll.Length) bytes"
           }
 
+      - name: Compile-verify native haa_text.dll (HAA32-multi)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $gppCmd = Get-Command g++ -ErrorAction SilentlyContinue
+          if (-not $gppCmd) {
+            foreach ($cand in 'C:\msys64\mingw64\bin', 'C:\Strawberry\c\bin') {
+              if (Test-Path (Join-Path $cand 'g++.exe')) {
+                $env:PATH = "$cand;$env:PATH"
+                $gppCmd = Get-Command g++ -ErrorAction Stop
+                break
+              }
+            }
+          }
+          if (-not $gppCmd) { throw 'g++ compiler not found on runner' }
+          $windresCmd = Get-Command windres -ErrorAction SilentlyContinue
+          if (-not $windresCmd) {
+            $gppDir = Split-Path -Parent $gppCmd.Source
+            $candWindres = Join-Path $gppDir 'windres.exe'
+            if (Test-Path -LiteralPath $candWindres) {
+              $env:PATH = "$gppDir;$env:PATH"
+              $windresCmd = Get-Command windres -ErrorAction Stop
+            }
+          }
+          if (-not $windresCmd) { throw 'windres compiler not found on runner' }
+          Push-Location src/native/ocr_text
+          try {
+            New-Item -ItemType Directory -Path build/obj -Force | Out-Null
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -Wno-unused-function -O3 -mavx2 -mfma -mf16c -c src/text/net.cpp -o build/obj/net.o
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -O2 -c src/gpu/cuda.cpp -o build/obj/cuda.o
+            & windres -i src/text/text.rc -o build/obj/textres.o
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -O2 -static -s -shared src/text/reader.cpp build/obj/net.o build/obj/textres.o build/obj/cuda.o -Wl,--out-implib,build/libhaa_text.a -o build/haa_text.dll
+            $textDll = Get-Item -LiteralPath build/haa_text.dll
+            $maxBytes = 768 * 1024
+            Write-Host ("Built haa_text.dll: {0} bytes ({1:N2} KiB)" -f $textDll.Length, ($textDll.Length / 1024))
+            if ($textDll.Length -gt $maxBytes) {
+              throw "haa_text.dll exceeds 768 KiB limit: $($textDll.Length) bytes"
+            }
+            if (-not (Test-Path -LiteralPath build/multi.bin)) {
+              Remove-Item -Recurse -Force build
+            }
+          } finally {
+            Pop-Location
+          }
+
       - name: Restore PP-OCRv6 models cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -304,6 +349,51 @@ jobs:
             throw "haa_ocr_tiny.dll exceeds 80 KiB limit: $($dll.Length) bytes"
           }
 
+      - name: Compile-verify native haa_text.dll (HAA32-multi)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $gppCmd = Get-Command g++ -ErrorAction SilentlyContinue
+          if (-not $gppCmd) {
+            foreach ($cand in 'C:\msys64\mingw64\bin', 'C:\Strawberry\c\bin') {
+              if (Test-Path (Join-Path $cand 'g++.exe')) {
+                $env:PATH = "$cand;$env:PATH"
+                $gppCmd = Get-Command g++ -ErrorAction Stop
+                break
+              }
+            }
+          }
+          if (-not $gppCmd) { throw 'g++ compiler not found on runner' }
+          $windresCmd = Get-Command windres -ErrorAction SilentlyContinue
+          if (-not $windresCmd) {
+            $gppDir = Split-Path -Parent $gppCmd.Source
+            $candWindres = Join-Path $gppDir 'windres.exe'
+            if (Test-Path -LiteralPath $candWindres) {
+              $env:PATH = "$gppDir;$env:PATH"
+              $windresCmd = Get-Command windres -ErrorAction Stop
+            }
+          }
+          if (-not $windresCmd) { throw 'windres compiler not found on runner' }
+          Push-Location src/native/ocr_text
+          try {
+            New-Item -ItemType Directory -Path build/obj -Force | Out-Null
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -Wno-unused-function -O3 -mavx2 -mfma -mf16c -c src/text/net.cpp -o build/obj/net.o
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -O2 -c src/gpu/cuda.cpp -o build/obj/cuda.o
+            & windres -i src/text/text.rc -o build/obj/textres.o
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -O2 -static -s -shared src/text/reader.cpp build/obj/net.o build/obj/textres.o build/obj/cuda.o -Wl,--out-implib,build/libhaa_text.a -o build/haa_text.dll
+            $textDll = Get-Item -LiteralPath build/haa_text.dll
+            $maxBytes = 768 * 1024
+            Write-Host ("Built haa_text.dll: {0} bytes ({1:N2} KiB)" -f $textDll.Length, ($textDll.Length / 1024))
+            if ($textDll.Length -gt $maxBytes) {
+              throw "haa_text.dll exceeds 768 KiB limit: $($textDll.Length) bytes"
+            }
+            if (-not (Test-Path -LiteralPath build/multi.bin)) {
+              Remove-Item -Recurse -Force build
+            }
+          } finally {
+            Pop-Location
+          }
+
       - name: Cache PP-OCRv6 models
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -332,3 +422,188 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}\tools
         run: '& .venv\Scripts\python.exe -m pytest -n auto --dist worksteal -v tests/tools'
+
+  zero-python-nsh-portable:
+    name: Zero-Python Engine & NSH Portable Smoke (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache .tools NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/nuget
+          key: nuget-exp-release-${{ runner.os }}-${{ hashFiles('global.json', 'src/**/*.csproj', 'tests/**/*.csproj') }}
+
+      - name: Prepare .tools SDK and offline publish dependencies
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path .tools, .tools\nuget, .tools\dotnet-home -Force | Out-Null
+          $sdk = if ($env:DOTNET_ROOT -and (Test-Path (Join-Path $env:DOTNET_ROOT 'dotnet.exe'))) {
+            $env:DOTNET_ROOT
+          } else {
+            Split-Path -Parent (Get-Command dotnet -ErrorAction Stop).Source
+          }
+          if (Test-Path .tools\dotnet) {
+            $existing = Get-Item .tools\dotnet -Force
+            if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+              $existing.Delete()
+            } else {
+              Remove-Item .tools\dotnet -Recurse -Force
+            }
+          }
+          New-Item -ItemType Junction -Path .tools\dotnet -Target $sdk | Out-Null
+          $env:NUGET_PACKAGES = Join-Path $PWD '.tools\nuget'
+          $env:DOTNET_CLI_HOME = Join-Path $PWD '.tools\dotnet-home'
+          dotnet restore src/Haa.Wpf/Haa.Wpf.csproj -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+          if (Get-Command link.exe -ErrorAction SilentlyContinue) {
+            dotnet restore src/Haa.Updater/Haa.Updater.csproj -r win-x64 -p:SelfContained=true -p:PublishAot=true -p:InvariantGlobalization=true
+          } else {
+            dotnet restore src/Haa.Updater/Haa.Updater.csproj -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:PublishTrimmed=true -p:InvariantGlobalization=true
+          }
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: |
+            src/agent/requirements.txt
+            requirements-ci.txt
+
+      - name: Create .venv and install MaaFramework dependencies
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .venv\Scripts\python.exe -m pip install -r src/agent/requirements.txt -r requirements-ci.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path .venv\Lib\site-packages\maa\bin\MaaFramework.dll)) {
+            throw 'MaaFramework native binaries missing under .venv\Lib\site-packages\maa\bin'
+          }
+
+      - name: Compile native haa_ocr_tiny.dll and compile-verify haa_text.dll
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $gppCmd = Get-Command g++ -ErrorAction SilentlyContinue
+          if (-not $gppCmd) {
+            foreach ($cand in 'C:\msys64\mingw64\bin', 'C:\Strawberry\c\bin') {
+              if (Test-Path (Join-Path $cand 'g++.exe')) {
+                $env:PATH = "$cand;$env:PATH"
+                $gppCmd = Get-Command g++ -ErrorAction Stop
+                break
+              }
+            }
+          }
+          if (-not $gppCmd) { throw 'g++ compiler not found on runner' }
+          $windresCmd = Get-Command windres -ErrorAction SilentlyContinue
+          if (-not $windresCmd) {
+            $gppDir = Split-Path -Parent $gppCmd.Source
+            $candWindres = Join-Path $gppDir 'windres.exe'
+            if (Test-Path -LiteralPath $candWindres) {
+              $env:PATH = "$gppDir;$env:PATH"
+              $windresCmd = Get-Command windres -ErrorAction Stop
+            }
+          }
+          if (-not $windresCmd) { throw 'windres compiler not found on runner' }
+
+          New-Item -ItemType Directory -Path src/native/ocr_tiny/build -Force | Out-Null
+          & g++ -O3 -std=c++17 -mavx2 -mfma -mf16c -Wall -Wextra -shared -static-libgcc -static-libstdc++ -s `
+            -o src/native/ocr_tiny/build/haa_ocr_tiny.dll src/native/ocr_tiny/rec_tiny.cpp
+
+          Push-Location src/native/ocr_text
+          try {
+            New-Item -ItemType Directory -Path build/obj -Force | Out-Null
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -Wno-unused-function -O3 -mavx2 -mfma -mf16c -c src/text/net.cpp -o build/obj/net.o
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -O2 -c src/gpu/cuda.cpp -o build/obj/cuda.o
+            & windres -i src/text/text.rc -o build/obj/textres.o
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -O2 -static -s -shared src/text/reader.cpp build/obj/net.o build/obj/textres.o build/obj/cuda.o -Wl,--out-implib,build/libhaa_text.a -o build/haa_text.dll
+            if (-not (Test-Path -LiteralPath build/multi.bin)) {
+              Remove-Item -Recurse -Force build
+            }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Cache PP-OCRv6 models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/v6_ocr
+          key: v6-ocr-${{ runner.os }}-${{ hashFiles('tools/fetch_v6_ocr_models.py') }}
+
+      - name: Fetch PP-OCRv6 models and pack Tiny weights
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path .tools/v6_ocr/small -Force | Out-Null
+          & .venv\Scripts\python.exe tools/fetch_v6_ocr_models.py `
+            --small-dir .tools/v6_ocr/small `
+            --tiny-onnx .tools/v6_ocr/tiny_rec.onnx
+          & .venv\Scripts\python.exe src/native/ocr_tiny/pack_v6_tiny.py `
+            --onnx .tools/v6_ocr/tiny_rec.onnx `
+            --out-dir src/native/ocr_tiny/build
+
+      - name: Fetch pinned HAA-engine (v0.3.0) and HAA-nsh (v0.1.1) release binaries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Path .tools/haa-engine, .tools/haa-nsh -Force | Out-Null
+
+          $engineZip = '.tools/HAA-engine-v0.3.0-win-x64.zip'
+          $engineSha = '8eeb2b540758073c062674e01f64d9f5d46ccd86942626795af774e547126cb8'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.0/HAA-engine-v0.3.0-win-x64.zip' -OutFile $engineZip
+          if ((Get-FileHash -Algorithm SHA256 -Path $engineZip).Hash.ToLowerInvariant() -ne $engineSha) {
+            throw 'SHA-256 mismatch for HAA-engine-v0.3.0-win-x64.zip'
+          }
+          Expand-Archive -Path $engineZip -DestinationPath .tools/haa-engine -Force
+          if (-not (Test-Path -LiteralPath .tools/haa-engine/haa.exe)) {
+            throw 'Missing haa.exe in extracted HAA-engine archive'
+          }
+
+          $nshZip = '.tools/HAA-nsh-v0.1.1-win-x64.zip'
+          $nshSha = 'f61ab228946371e6822bbc42f90a955dbc6123ff4580bc0c68fade355ee98888'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-nsh/releases/download/v0.1.1/HAA-nsh-v0.1.1-win-x64.zip' -OutFile $nshZip
+          if ((Get-FileHash -Algorithm SHA256 -Path $nshZip).Hash.ToLowerInvariant() -ne $nshSha) {
+            throw 'SHA-256 mismatch for HAA-nsh-v0.1.1-win-x64.zip'
+          }
+          Expand-Archive -Path $nshZip -DestinationPath .tools/haa-nsh -Force
+          if (-not (Test-Path -LiteralPath .tools/haa-nsh/HAA-nsh.exe)) {
+            throw 'Missing HAA-nsh.exe in extracted HAA-nsh archive'
+          }
+
+      - name: Build zero-Python dual-shell smoke bundle
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .venv\Scripts\python.exe -u tools/haa_build.py build `
+            --mode smoke `
+            --no-zip `
+            --output dist/smoke/HAA `
+            --ocr-profile v6-small `
+            --v6-ocr-dir .tools/v6_ocr/small `
+            --include-tiny-ocr `
+            --zero-python `
+            --engine-exe .tools/haa-engine/haa.exe `
+            --nsh-dir .tools/haa-nsh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify zero-Python portable structure, engine doctor, HAA-nsh layout, and HAA.exe smoke UI
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .venv\Scripts\python.exe -u tools/verify_portable.py `
+            --dist dist/smoke/HAA `
+            --zero-python `
+            --include-nsh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

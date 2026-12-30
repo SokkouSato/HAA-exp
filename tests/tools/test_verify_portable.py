@@ -44,7 +44,7 @@ def _seed_valid_bundle(root: Path) -> None:
 def _seed_valid_zero_python_bundle(root: Path) -> None:
     files = [
         "HAA.exe",
-        "haa.exe",
+        "haa-engine.exe",
         "MaaFramework.dll",
         "MaaAdbControlUnit.dll",
         "webgpu_dawn_maa.dll",
@@ -335,7 +335,7 @@ class VerifyPortableTests(unittest.TestCase):
             res = verify_portable.audit_bundle_structure(dist, zero_python=True)
             self.assertEqual(res["errors"], [])
 
-            # CLI auto-detects zero_python when haa.exe is present and runtime/python is absent
+            # CLI auto-detects zero_python when haa-engine.exe is present and runtime/python is absent
             rc = verify_portable.main(["--dist", str(dist), "--skip-runtime"])
             self.assertEqual(rc, 0)
 
@@ -365,7 +365,10 @@ class VerifyPortableTests(unittest.TestCase):
                     p.write_bytes(b"bad")
                     res = verify_portable.audit_bundle_structure(dist, zero_python=True)
                     self.assertTrue(
-                        any("Zero-Python bundle must not contain" in e for e in res["errors"]),
+                        any(
+                            "Zero-Python bundle must not contain" in e
+                            for e in res["errors"]
+                        ),
                         f"Expected error for {remnant}, got {res['errors']}",
                     )
 
@@ -373,19 +376,31 @@ class VerifyPortableTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp) / "HAA"
             _seed_valid_zero_python_bundle(dist)
-            for fname in ("haa_ocr_tiny.dll", "rec_v6_tiny.f16.bin", "keys_v6_tiny.txt"):
+            for fname in (
+                "haa_ocr_tiny.dll",
+                "rec_v6_tiny.f16.bin",
+                "keys_v6_tiny.txt",
+            ):
                 (dist / "assets" / "model" / "ocr_tiny" / fname).unlink()
-            (dist / "assets" / "model" / "ocr_tiny" / "haa_text.dll").write_bytes(b"multi-dll")
-            (dist / "assets" / "model" / "ocr_tiny" / "multi.bin").write_bytes(b"multi-bin")
+            (dist / "assets" / "model" / "ocr_tiny" / "haa_text.dll").write_bytes(
+                b"multi-dll"
+            )
+            (dist / "assets" / "model" / "ocr_tiny" / "multi.bin").write_bytes(
+                b"multi-bin"
+            )
             listed = [
                 ln
-                for ln in (dist / "filelist.txt").read_text(encoding="utf-8").splitlines()
+                for ln in (dist / "filelist.txt")
+                .read_text(encoding="utf-8")
+                .splitlines()
                 if "ocr_tiny/" not in ln
             ] + [
                 "assets/model/ocr_tiny/haa_text.dll",
                 "assets/model/ocr_tiny/multi.bin",
             ]
-            (dist / "filelist.txt").write_text("\n".join(listed) + "\n", encoding="utf-8")
+            (dist / "filelist.txt").write_text(
+                "\n".join(listed) + "\n", encoding="utf-8"
+            )
 
             ok_multi = verify_portable.audit_bundle_structure(dist, zero_python=True)
             self.assertEqual(ok_multi["errors"], [])
@@ -427,7 +442,7 @@ class VerifyPortableTests(unittest.TestCase):
 
             self.assertEqual(metrics.get("ENGINE_DOCTOR"), "OK")
             self.assertEqual(len(calls), 1)
-            self.assertTrue(calls[0][0].endswith("haa.exe"))
+            self.assertTrue(calls[0][0].endswith("haa-engine.exe"))
             self.assertEqual(calls[0][1], "doctor")
             self.assertIn("--no-agent", calls[0])
 
@@ -450,6 +465,80 @@ class VerifyPortableTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError) as ctx:
                     verify_portable.run_isolated_smoke(dist, zero_python=True)
             self.assertIn("native_agent.tiny_ocr", str(ctx.exception))
+
+    def test_nsh_audit_gates_and_isolated_doctor_env_scrubbing(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "HAA"
+            _seed_valid_zero_python_bundle(dist)
+
+            # Missing NSH files fail when include_nsh=True
+            missing_nsh = verify_portable.audit_bundle_structure(
+                dist, zero_python=True, include_nsh=True
+            )
+            self.assertTrue(
+                any("HAA-nsh.exe" in e for e in missing_nsh["errors"]),
+                missing_nsh["errors"],
+            )
+
+            # Complete NSH layout with MZ header passes
+            (dist / "nsh").mkdir(parents=True)
+            (dist / "HAA-nsh.exe").write_bytes(b"MZ-nsh-pe")
+            (dist / "nsh" / "bundle.nshc").write_bytes(b"bc")
+            (dist / "nsh" / "capabilities.json").write_text("{}", encoding="utf-8")
+            (dist / "nsh" / "app.json").write_text("{}", encoding="utf-8")
+            (dist / "filelist.txt").write_text(
+                (dist / "filelist.txt").read_text(encoding="utf-8")
+                + "\n".join(verify_portable.NSH_REQUIRED_FILES)
+                + "\n",
+                encoding="utf-8",
+            )
+            ok_nsh = verify_portable.audit_bundle_structure(
+                dist, zero_python=True, include_nsh=True
+            )
+            self.assertEqual(ok_nsh["errors"], [])
+
+            # Forbidden WebView2Loader.dll fails NSH gate
+            (dist / "WebView2Loader.dll").write_bytes(b"bloat")
+            bloat_nsh = verify_portable.audit_bundle_structure(
+                dist, zero_python=True, include_nsh=True
+            )
+            self.assertTrue(
+                any("WebView2Loader.dll" in e for e in bloat_nsh["errors"]),
+                bloat_nsh["errors"],
+            )
+            (dist / "WebView2Loader.dll").unlink()
+
+            # Non-MZ HAA-nsh.exe is rejected
+            (dist / "HAA-nsh.exe").write_bytes(b"NOT_PE")
+            bad_mz = verify_portable.audit_bundle_structure(
+                dist, zero_python=True, include_nsh=True
+            )
+            self.assertTrue(
+                any("MZ header" in e for e in bad_mz["errors"]), bad_mz["errors"]
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            adb_dir = Path(tmp) / "adb_dir"
+            py_dir = Path(tmp) / "py_dir"
+            clean_dir = Path(tmp) / "clean_dir"
+            for d in (adb_dir, py_dir, clean_dir):
+                d.mkdir()
+            (adb_dir / "adb.exe").write_bytes(b"adb")
+            (py_dir / "python.exe").write_bytes(b"py")
+
+            scrubbed = verify_portable._build_isolated_doctor_env(
+                {
+                    "PATH": f"{adb_dir}{os.pathsep}{clean_dir}{os.pathsep}{py_dir}",
+                    "ANDROID_HOME": str(adb_dir),
+                    "PYTHONPATH": str(py_dir),
+                    "SYSTEMROOT": "C:\\Windows",
+                }
+            )
+            self.assertNotIn("ANDROID_HOME", scrubbed)
+            self.assertNotIn("PYTHONPATH", scrubbed)
+            self.assertEqual(scrubbed["PATH"], str(clean_dir))
 
 
 if __name__ == "__main__":

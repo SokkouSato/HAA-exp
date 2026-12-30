@@ -528,7 +528,7 @@ public sealed class TaskRunner : IDisposable
             {
                 var (pyExe, agentScript) = ResolveAgentPaths(interfaceDoc.Agent);
                 bool pythonMissing = string.IsNullOrEmpty(pyExe) || string.IsNullOrEmpty(agentScript);
-                if (pythonMissing && (_hasCustomEngineClientFactory || File.Exists(Path.Combine(_appRoot, "haa.exe"))))
+                if (pythonMissing && (_hasCustomEngineClientFactory || File.Exists(Path.Combine(_appRoot, "haa-engine.exe"))))
                 {
                     return await ExecuteViaEngineBridgeAsync(
                         profile,
@@ -941,7 +941,7 @@ public sealed class TaskRunner : IDisposable
             var hostAvailable = await client.IsHostAvailableAsync(ct).ConfigureAwait(false);
             if (!hostAvailable)
             {
-                var engineExePath = Path.Combine(_appRoot, "haa.exe");
+                var engineExePath = Path.Combine(_appRoot, "haa-engine.exe");
                 if (File.Exists(engineExePath))
                 {
                     Emit(LogLevel.Info, "启动内置 HAA-engine 服务...");

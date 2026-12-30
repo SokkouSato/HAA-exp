@@ -83,6 +83,24 @@ EXP_REQUIRED_CHECKS = (
         target="exp-release.yml",
         tokens=("actions/attest-build-provenance",),
     ),
+    CheckItem(
+        id="haa_text_ocr_compile",
+        description="exp-release.yml compile-verifies HAA32-multi haa_text.dll",
+        target="exp-release.yml",
+        tokens=("src/native/ocr_text", "haa_text.dll"),
+    ),
+    CheckItem(
+        id="zero_python_engine_and_nsh",
+        description="exp-release.yml integrates pinned HAA-engine and HAA-nsh binaries",
+        target="exp-release.yml",
+        tokens=(
+            "SokkouSato/HAA-engine",
+            "SokkouSato/HAA-nsh",
+            "--zero-python",
+            "--engine-exe",
+            "--nsh-dir",
+        ),
+    ),
 )
 
 CI_REQUIRED_CHECKS = (
@@ -103,6 +121,24 @@ CI_REQUIRED_CHECKS = (
         description="ci.yml runs fetch_v6_ocr_models.py and pack_v6_tiny.py producing rec_v6_tiny.f16.bin",
         target="ci.yml",
         tokens=("fetch_v6_ocr_models.py", "pack_v6_tiny.py", "rec_v6_tiny.f16.bin"),
+    ),
+    CheckItem(
+        id="haa_text_ocr_compile",
+        description="ci.yml compile-verifies HAA32-multi haa_text.dll",
+        target="ci.yml",
+        tokens=("src/native/ocr_text", "haa_text.dll"),
+    ),
+    CheckItem(
+        id="zero_python_engine_and_nsh",
+        description="ci.yml verifies zero-Python HAA-engine + HAA-nsh portable smoke bundle",
+        target="ci.yml",
+        tokens=(
+            "SokkouSato/HAA-engine",
+            "SokkouSato/HAA-nsh",
+            "--zero-python",
+            "--engine-exe",
+            "--nsh-dir",
+        ),
     ),
 )
 

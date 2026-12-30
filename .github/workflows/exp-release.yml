@@ -28,6 +28,14 @@ on:
         description: Convert staged character/ and ar/ PNG avatars to JPEG Q85 (keeps all skins, preserves lossless UI PNGs)
         type: boolean
         default: true
+      zero_python:
+        description: Package zero-Python native bundle powered by pinned HAA-engine (haa.exe)
+        type: boolean
+        default: true
+      include_nsh:
+        description: Stage pinned HAA-nsh Native Shell desktop client (HAA-nsh.exe + nsh/) alongside HAA.exe
+        type: boolean
+        default: true
       verify_only:
         description: 'Only build and verify. Do not create a tag, publish or update the baseline.'
         type: boolean
@@ -196,6 +204,87 @@ jobs:
           Write-Host ("Built haa_ocr_tiny.dll: {0} bytes ({1:N2} KiB)" -f $dll.Length, ($dll.Length / 1024))
           if ($dll.Length -gt $maxBytes) {
             throw "haa_ocr_tiny.dll exceeds 80 KiB limit: $($dll.Length) bytes"
+          }
+
+      - name: Compile-verify native haa_text.dll (HAA32-multi)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $gppCmd = Get-Command g++ -ErrorAction SilentlyContinue
+          if (-not $gppCmd) {
+            foreach ($cand in 'C:\msys64\mingw64\bin', 'C:\Strawberry\c\bin') {
+              if (Test-Path (Join-Path $cand 'g++.exe')) {
+                $env:PATH = "$cand;$env:PATH"
+                $gppCmd = Get-Command g++ -ErrorAction Stop
+                break
+              }
+            }
+          }
+          if (-not $gppCmd) { throw 'g++ compiler not found on runner' }
+          $windresCmd = Get-Command windres -ErrorAction SilentlyContinue
+          if (-not $windresCmd) {
+            $gppDir = Split-Path -Parent $gppCmd.Source
+            $candWindres = Join-Path $gppDir 'windres.exe'
+            if (Test-Path -LiteralPath $candWindres) {
+              $env:PATH = "$gppDir;$env:PATH"
+              $windresCmd = Get-Command windres -ErrorAction Stop
+            }
+          }
+          if (-not $windresCmd) { throw 'windres compiler not found on runner' }
+          Push-Location src/native/ocr_text
+          try {
+            New-Item -ItemType Directory -Path build/obj -Force | Out-Null
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -Wno-unused-function -O3 -mavx2 -mfma -mf16c -c src/text/net.cpp -o build/obj/net.o
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -O2 -c src/gpu/cuda.cpp -o build/obj/cuda.o
+            & windres -i src/text/text.rc -o build/obj/textres.o
+            & g++ -I. -Isrc/common -Ithird_party -std=c++17 -Wall -Wextra -O2 -static -s -shared src/text/reader.cpp build/obj/net.o build/obj/textres.o build/obj/cuda.o -Wl,--out-implib,build/libhaa_text.a -o build/haa_text.dll
+            $textDll = Get-Item -LiteralPath build/haa_text.dll
+            $maxBytes = 768 * 1024
+            Write-Host ("Built haa_text.dll: {0} bytes ({1:N2} KiB)" -f $textDll.Length, ($textDll.Length / 1024))
+            if ($textDll.Length -gt $maxBytes) {
+              throw "haa_text.dll exceeds 768 KiB limit: $($textDll.Length) bytes"
+            }
+            if (-not (Test-Path -LiteralPath build/multi.bin)) {
+              Remove-Item -Recurse -Force build
+            }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Fetch pinned HAA-engine (v0.3.0) and HAA-nsh (v0.1.1) release binaries
+        env:
+          ZERO_PYTHON: ${{ github.event_name == 'push' && 'true' || inputs.zero_python }}
+          INCLUDE_NSH: ${{ github.event_name == 'push' && 'true' || inputs.include_nsh }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          if ($env:ZERO_PYTHON -eq 'true') {
+            New-Item -ItemType Directory -Path .tools/haa-engine -Force | Out-Null
+            $engineZip = '.tools/HAA-engine-v0.3.0-win-x64.zip'
+            $engineSha = '8eeb2b540758073c062674e01f64d9f5d46ccd86942626795af774e547126cb8'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.0/HAA-engine-v0.3.0-win-x64.zip' -OutFile $engineZip
+            if ((Get-FileHash -Algorithm SHA256 -Path $engineZip).Hash.ToLowerInvariant() -ne $engineSha) {
+              throw 'SHA-256 mismatch for HAA-engine-v0.3.0-win-x64.zip'
+            }
+            Expand-Archive -Path $engineZip -DestinationPath .tools/haa-engine -Force
+            if (-not (Test-Path -LiteralPath .tools/haa-engine/haa.exe)) {
+              throw 'Missing haa.exe in extracted HAA-engine archive'
+            }
+            Remove-Item -Force $engineZip
+          }
+          if ($env:INCLUDE_NSH -eq 'true') {
+            New-Item -ItemType Directory -Path .tools/haa-nsh -Force | Out-Null
+            $nshZip = '.tools/HAA-nsh-v0.1.1-win-x64.zip'
+            $nshSha = 'f61ab228946371e6822bbc42f90a955dbc6123ff4580bc0c68fade355ee98888'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-nsh/releases/download/v0.1.1/HAA-nsh-v0.1.1-win-x64.zip' -OutFile $nshZip
+            if ((Get-FileHash -Algorithm SHA256 -Path $nshZip).Hash.ToLowerInvariant() -ne $nshSha) {
+              throw 'SHA-256 mismatch for HAA-nsh-v0.1.1-win-x64.zip'
+            }
+            Expand-Archive -Path $nshZip -DestinationPath .tools/haa-nsh -Force
+            if (-not (Test-Path -LiteralPath .tools/haa-nsh/HAA-nsh.exe) -or -not (Test-Path -LiteralPath .tools/haa-nsh/nsh/bundle.nshc)) {
+              throw 'Missing HAA-nsh.exe or nsh/bundle.nshc in extracted HAA-nsh archive'
+            }
+            Remove-Item -Force $nshZip
           }
 
       - name: Fetch pinned PP-OCRv6 models and pack Tiny weights
@@ -368,6 +457,8 @@ jobs:
           OCR_PROFILE: ${{ github.event_name == 'push' && 'v6-small' || inputs.ocr_profile }}
           INCLUDE_TINY_OCR: ${{ github.event_name == 'push' && 'true' || inputs.include_tiny_ocr }}
           LEAN_JPG_AVATARS: ${{ github.event_name == 'push' && 'true' || inputs.lean_jpg_avatars }}
+          ZERO_PYTHON: ${{ github.event_name == 'push' && 'true' || inputs.zero_python }}
+          INCLUDE_NSH: ${{ github.event_name == 'push' && 'true' || inputs.include_nsh }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -385,6 +476,12 @@ jobs:
           if ($env:LEAN_JPG_AVATARS -eq 'true') {
             $buildArgs += '--lean-jpg-avatars'
           }
+          if ($env:ZERO_PYTHON -eq 'true') {
+            $buildArgs += @('--zero-python', '--engine-exe', '.tools/haa-engine/haa.exe')
+          }
+          if ($env:INCLUDE_NSH -eq 'true') {
+            $buildArgs += @('--nsh-dir', '.tools/haa-nsh')
+          }
           & .venv\Scripts\python.exe @buildArgs
 
       - name: Verify ZIPs, checksums, upgrades, isolated startup and exp assets
@@ -394,13 +491,27 @@ jobs:
           OCR_PROFILE: ${{ github.event_name == 'push' && 'v6-small' || inputs.ocr_profile }}
           INCLUDE_TINY_OCR: ${{ github.event_name == 'push' && 'true' || inputs.include_tiny_ocr }}
           LEAN_JPG_AVATARS: ${{ github.event_name == 'push' && 'true' || inputs.lean_jpg_avatars }}
+          ZERO_PYTHON: ${{ github.event_name == 'push' && 'true' || inputs.zero_python }}
+          INCLUDE_NSH: ${{ github.event_name == 'push' && 'true' || inputs.include_nsh }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $resource = (Get-Content -Raw -Encoding utf8 dist/HAA/assets/interface.json | ConvertFrom-Json).version
           if ($resource -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid resource version $resource" }
 
-          & .venv\Scripts\python.exe tools/verify_portable.py --candidate-version $env:VERSION --dist-dir dist --expected-resource-version $resource
+          $verifyArgs = @(
+            'tools/verify_portable.py',
+            '--candidate-version', $env:VERSION,
+            '--dist-dir', 'dist',
+            '--expected-resource-version', $resource
+          )
+          if ($env:ZERO_PYTHON -eq 'true') {
+            $verifyArgs += '--zero-python'
+          }
+          if ($env:INCLUDE_NSH -eq 'true') {
+            $verifyArgs += '--include-nsh'
+          }
+          & .venv\Scripts\python.exe @verifyArgs
           & .venv\Scripts\python.exe -m pytest -q tests/tools/test_verify_portable.py -k test_read_pe_product_version_real_exe_if_present
 
           # Assert experimental assets in dist/HAA
@@ -409,10 +520,26 @@ jobs:
             throw "Missing required experimental asset: $avatarV2"
           }
 
-          if ($env:INCLUDE_TINY_OCR -eq 'true') {
-            foreach ($f in 'haa_ocr_tiny.dll', 'rec_v6_tiny.f16.bin', 'keys_v6_tiny.txt') {
-              $p = "dist/HAA/assets/model/ocr_tiny/$f"
-              if (!(Test-Path -LiteralPath $p)) { throw "Missing Tiny OCR asset: $p" }
+          if ($env:INCLUDE_TINY_OCR -eq 'true' -or $env:ZERO_PYTHON -eq 'true') {
+            $hasMulti = (Test-Path -LiteralPath 'dist/HAA/assets/model/ocr_tiny/haa_text.dll') -and (Test-Path -LiteralPath 'dist/HAA/assets/model/ocr_tiny/multi.bin')
+            $hasLegacyTiny = (Test-Path -LiteralPath 'dist/HAA/assets/model/ocr_tiny/haa_ocr_tiny.dll') -and (Test-Path -LiteralPath 'dist/HAA/assets/model/ocr_tiny/rec_v6_tiny.f16.bin') -and (Test-Path -LiteralPath 'dist/HAA/assets/model/ocr_tiny/keys_v6_tiny.txt')
+            if (-not $hasMulti -and -not $hasLegacyTiny) {
+              throw 'Missing TinyOCR bundle (expected haa_text.dll + multi.bin or haa_ocr_tiny.dll + rec_v6_tiny.f16.bin + keys_v6_tiny.txt)'
+            }
+          }
+
+          if ($env:ZERO_PYTHON -eq 'true') {
+            if (!(Test-Path -LiteralPath 'dist/HAA/haa-engine.exe')) {
+              throw 'Missing dist/HAA/haa-engine.exe in zero-Python build'
+            }
+            if ((Test-Path -LiteralPath 'dist/HAA/runtime/python') -or (Test-Path -LiteralPath 'dist/HAA/agent')) {
+              throw 'Unexpected Python/agent directory in zero-Python build'
+            }
+          }
+
+          if ($env:INCLUDE_NSH -eq 'true') {
+            if (!(Test-Path -LiteralPath 'dist/HAA/HAA-nsh.exe') -or !(Test-Path -LiteralPath 'dist/HAA/nsh/bundle.nshc')) {
+              throw 'Missing HAA-nsh.exe or nsh/bundle.nshc in release bundle'
             }
           }
 
