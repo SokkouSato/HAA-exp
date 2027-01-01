@@ -6,6 +6,26 @@
 
 <!-- 合并变更时在此补充用户可感知的变化。发版时保留“未发布”模块并更新文末链接。 -->
 
+## [2.3.0-canary.1] - 2027-01-01
+
+资源 `v1.0.23` - [发布说明](https://github.com/SokkouSato/HAA-exp/releases/tag/v2.3.0-canary.1) - [完整包](https://github.com/SokkouSato/HAA-exp/releases/download/v2.3.0-canary.1/HAA-2.3.0-canary.1-win-x64.zip) - [资源包](https://github.com/SokkouSato/HAA-exp/releases/download/v2.3.0-canary.1/HAA-resource-v1.0.23.zip)
+
+### 新增
+
+- 完整包改为零 Python 原生运行：内置 HAA-engine（`haa-engine.exe`）与 HAA-nsh 超轻量桌面客户端（`HAA-nsh.exe`），不再携带 Python 运行时与 Python Agent 目录。
+- OCR 默认切换为自研 HAA32-multi 多头识别（原生 AVX2/FMA/F16C，可选 CUDA），覆盖简中、繁中、日文、英文界面与数字识别；训练权重缺失时按 fail-closed 原则拒绝识别，不做静默回退。
+- HAA.exe 新增与 haa-engine 的本机 Named Pipe 桥接（可选），零 Python 打包下共享配置、状态与库存。
+
+### 变更
+
+- 头像展示资源合并为单文件 WebP 图集（`avatars_atlas.webp` + `avatars_atlas.json` 清单），移除 4,385 张散置头像 PNG；图集缺失或未知条目回退首字缩写显示。
+
+### 移除
+
+- 移除 DirectML 推理后端与四服重复的 PP-OCRv5 mobile OCR 目录，共享 OCR 资产收敛至 7 MiB 内（性能遥测保留 legacy Tiny 权重作为对照探针）。
+
+> **提示**　建议先备份 `config` 和 `data`，解压到新目录试用。
+
 ## [2.2.0-canary.6] - 2026-12-22
 
 资源 `v1.0.10` - [发布说明](https://github.com/SokkouSato/HAA/releases/tag/v2.2.0-canary.6) - [完整包](https://github.com/SokkouSato/HAA/releases/download/v2.2.0-canary.6/HAA-2.2.0-canary.6-win-x64.zip) - [资源包](https://github.com/SokkouSato/HAA/releases/download/v2.2.0-canary.6/HAA-resource-v1.0.10.zip)
