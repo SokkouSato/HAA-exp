@@ -72,6 +72,9 @@ public sealed record ElementDescriptor(
 public sealed class FormationCatalog
 {
     public const string IconIndexFileName = "catalog_icons.json";
+    public const string AvatarAtlasManifestFileName = "avatars_atlas.json";
+    public const string AvatarAtlasPngFileName = "avatars_atlas.png";
+    public const string AtlasIconPathPrefix = "atlas:";
     private const int SupportedIconIndexSchemaVersion = 1;
 
     private static long _totalLoadCount;
@@ -289,14 +292,15 @@ public sealed class FormationCatalog
         var iconIndex = useIconIndex
             ? TryLoadIconIndex(Path.Combine(indexRoot, IconIndexFileName))
             : null;
+        var avatarAtlas = TryLoadAvatarAtlasIndex(indexRoot);
         int indexHits = 0;
         int fallbackScans = 0;
 
         var (nameMap, communityNameMap, effectLabels) = LoadNamesFile(Path.Combine(indexRoot, "character_names.json"));
 
         var characters = new List<CharacterCardEntry>(1100);
-        LoadHighStarCharacters(Path.Combine(indexRoot, "characters.json"), imageRoot, nameMap, iconIndex, characters, ref indexHits, ref fallbackScans);
-        LoadLowStarCharacters(Path.Combine(indexRoot, "characters_lowstar.json"), imageRoot, nameMap, iconIndex, characters, ref indexHits, ref fallbackScans);
+        LoadHighStarCharacters(Path.Combine(indexRoot, "characters.json"), imageRoot, nameMap, iconIndex, avatarAtlas, characters, ref indexHits, ref fallbackScans);
+        LoadLowStarCharacters(Path.Combine(indexRoot, "characters_lowstar.json"), imageRoot, nameMap, iconIndex, avatarAtlas, characters, ref indexHits, ref fallbackScans);
 
         // Fallback if characters.json was absent: scan character folders
         if (characters.Count == 0)
@@ -312,7 +316,7 @@ public sealed class FormationCatalog
         });
 
         var arCards = new List<ArCardEntry>(320);
-        LoadArCards(Path.Combine(indexRoot, "ar.json"), imageRoot, iconIndex, arCards, ref indexHits, ref fallbackScans);
+        LoadArCards(Path.Combine(indexRoot, "ar.json"), imageRoot, iconIndex, avatarAtlas, arCards, ref indexHits, ref fallbackScans);
         if (arCards.Count == 0)
             ScanArCardsFromDisk(imageRoot, arCards, ref fallbackScans);
         arCards.Sort((a, b) =>
@@ -422,6 +426,100 @@ public sealed class FormationCatalog
                 ArCards = ar,
                 Communities = comms,
                 SupportElements = support,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private sealed class AvatarAtlasIndex
+    {
+        public Dictionary<string, (int Col, int Row)> Characters { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, (int Col, int Row)> Ar { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        public string PngPath { get; init; } = "";
+        public int TileW { get; init; }
+        public int TileH { get; init; }
+
+        public bool TryGetIconPath(bool isAr, string key, out string iconPath)
+        {
+            iconPath = "";
+            if (string.IsNullOrWhiteSpace(key))
+                return false;
+            var map = isAr ? Ar : Characters;
+            if (!map.TryGetValue(key, out var pos))
+                return false;
+            iconPath = $"{AtlasIconPathPrefix}{PngPath}|{pos.Col}|{pos.Row}|{TileW}|{TileH}";
+            return true;
+        }
+    }
+
+    private static AvatarAtlasIndex? TryLoadAvatarAtlasIndex(string indexRoot)
+    {
+        var manifestPath = Path.Combine(indexRoot, AvatarAtlasManifestFileName);
+        if (!File.Exists(manifestPath))
+            return null;
+
+        try
+        {
+            using var fs = File.OpenRead(manifestPath);
+            using var doc = JsonDocument.Parse(fs);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+            if (!root.TryGetProperty("schema_version", out var verEl) || !verEl.TryGetInt32(out var ver) || ver != 1)
+                return null;
+            if (!root.TryGetProperty("tile_w", out var twEl) || !twEl.TryGetInt32(out var tw) || tw <= 0)
+                return null;
+            if (!root.TryGetProperty("tile_h", out var thEl) || !thEl.TryGetInt32(out var th) || th <= 0)
+                return null;
+            var atlasPngName = root.TryGetProperty("atlas_png", out var apEl) && apEl.ValueKind == JsonValueKind.String
+                ? apEl.GetString() ?? AvatarAtlasPngFileName
+                : AvatarAtlasPngFileName;
+            if (string.IsNullOrWhiteSpace(atlasPngName) ||
+                atlasPngName.IndexOf('/') >= 0 ||
+                atlasPngName.IndexOf('\\') >= 0 ||
+                atlasPngName.Contains(".."))
+            {
+                return null;
+            }
+            var pngPath = Path.Combine(indexRoot, atlasPngName);
+            if (!File.Exists(pngPath))
+                return null;
+
+            static Dictionary<string, (int Col, int Row)> ReadTiles(JsonElement element)
+            {
+                var map = new Dictionary<string, (int Col, int Row)>(1100, StringComparer.OrdinalIgnoreCase);
+                if (element.ValueKind != JsonValueKind.Object)
+                    return map;
+                foreach (var prop in element.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.Array || prop.Value.GetArrayLength() != 2)
+                        continue;
+                    if (!prop.Value[0].TryGetInt32(out var col) || !prop.Value[1].TryGetInt32(out var row))
+                        continue;
+                    if (col < 0 || row < 0)
+                        continue;
+                    map[prop.Name] = (col, row);
+                }
+                return map;
+            }
+
+            root.TryGetProperty("characters", out var charsEl);
+            root.TryGetProperty("ar", out var arEl);
+            var characters = ReadTiles(charsEl);
+            var ar = ReadTiles(arEl);
+            if (characters.Count == 0 && ar.Count == 0)
+                return null;
+
+            return new AvatarAtlasIndex
+            {
+                Characters = characters,
+                Ar = ar,
+                PngPath = pngPath,
+                TileW = tw,
+                TileH = th,
             };
         }
         catch
@@ -648,6 +746,7 @@ public sealed class FormationCatalog
         string imageRoot,
         Dictionary<string, NameEntry> names,
         CatalogIconIndex? iconIndex,
+        AvatarAtlasIndex? avatarAtlas,
         List<CharacterCardEntry> target,
         ref int indexHits,
         ref int fallbackScans)
@@ -685,9 +784,15 @@ public sealed class FormationCatalog
                     string icon;
                     if (charIcons is not null &&
                         charIcons.TryGetValue(uniqueId, out var indexedRel) &&
-                        TryResolveIndexedIconPath(imageRoot, indexedRel, out var indexedIcon))
+                        TryResolveIndexedIconPath(imageRoot, indexedRel, out var indexedIcon) &&
+                        !string.IsNullOrEmpty(indexedIcon))
                     {
                         icon = indexedIcon;
+                        indexHits++;
+                    }
+                    else if (avatarAtlas is not null && avatarAtlas.TryGetIconPath(false, uniqueId, out var atlasIcon))
+                    {
+                        icon = atlasIcon;
                         indexHits++;
                     }
                     else
@@ -725,6 +830,7 @@ public sealed class FormationCatalog
         string imageRoot,
         Dictionary<string, NameEntry> names,
         CatalogIconIndex? iconIndex,
+        AvatarAtlasIndex? avatarAtlas,
         List<CharacterCardEntry> target,
         ref int indexHits,
         ref int fallbackScans)
@@ -764,9 +870,15 @@ public sealed class FormationCatalog
                     string icon;
                     if (charIcons is not null &&
                         charIcons.TryGetValue(uniqueId, out var indexedRel) &&
-                        TryResolveIndexedIconPath(imageRoot, indexedRel, out var indexedIcon))
+                        TryResolveIndexedIconPath(imageRoot, indexedRel, out var indexedIcon) &&
+                        !string.IsNullOrEmpty(indexedIcon))
                     {
                         icon = indexedIcon;
+                        indexHits++;
+                    }
+                    else if (avatarAtlas is not null && avatarAtlas.TryGetIconPath(false, uniqueId, out var atlasIcon))
+                    {
+                        icon = atlasIcon;
                         indexHits++;
                     }
                     else
@@ -835,6 +947,7 @@ public sealed class FormationCatalog
         string jsonPath,
         string imageRoot,
         CatalogIconIndex? iconIndex,
+        AvatarAtlasIndex? avatarAtlas,
         List<ArCardEntry> target,
         ref int indexHits,
         ref int fallbackScans)
@@ -873,9 +986,15 @@ public sealed class FormationCatalog
                 string iconPath;
                 if (arIcons is not null &&
                     arIcons.TryGetValue(id, out var indexedRel) &&
-                    TryResolveIndexedIconPath(imageRoot, indexedRel, out var indexedIcon))
+                    TryResolveIndexedIconPath(imageRoot, indexedRel, out var indexedIcon) &&
+                    !string.IsNullOrEmpty(indexedIcon))
                 {
                     iconPath = indexedIcon;
+                    indexHits++;
+                }
+                else if (avatarAtlas is not null && avatarAtlas.TryGetIconPath(true, id, out var atlasIcon))
+                {
+                    iconPath = atlasIcon;
                     indexHits++;
                 }
                 else

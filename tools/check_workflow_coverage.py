@@ -101,6 +101,12 @@ EXP_REQUIRED_CHECKS = (
             "--nsh-dir",
         ),
     ),
+    CheckItem(
+        id="webp_atlas_png_twin",
+        description="exp-release.yml asserts the PNG atlas twin shipped for WPF icon consumers",
+        target="exp-release.yml",
+        tokens=("avatars_atlas.png",),
+    ),
 )
 
 CI_REQUIRED_CHECKS = (

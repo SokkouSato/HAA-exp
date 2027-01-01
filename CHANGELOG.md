@@ -6,6 +6,18 @@
 
 <!-- 合并变更时在此补充用户可感知的变化。发版时保留“未发布”模块并更新文末链接。 -->
 
+## [2.3.0-canary.2] - 2027-01-01
+
+资源 `v1.0.24` - [发布说明](https://github.com/SokkouSato/HAA-exp/releases/tag/v2.3.0-canary.2) - [完整包](https://github.com/SokkouSato/HAA-exp/releases/download/v2.3.0-canary.2/HAA-2.3.0-canary.2-win-x64.zip) - [资源包](https://github.com/SokkouSato/HAA-exp/releases/download/v2.3.0-canary.2/HAA-resource-v1.0.24.zip)
+
+### 修复
+
+- 修复任务启动时引擎严格校误判其他分支保留的旧选项值（如 `custom_stage_Activity`）导致无法运行的问题：此类值现在按警告忽略，跨任务错放的键仍拒绝。
+- 修复图集打包后编队策略无法选择角色、心动角色榜单图片为空的问题：完整包与资源包附带 PNG 图集孪生（`avatars_atlas.png`），WPF 界面在散图缺失时按图集清单切图显示头像。
+- 内置 HAA-engine 升级至 v0.3.4。
+
+> **提示**　建议先备份 `config` 和 `data`，解压到新目录试用。
+
 ## [2.3.0-canary.1] - 2027-01-01
 
 资源 `v1.0.23` - [发布说明](https://github.com/SokkouSato/HAA-exp/releases/tag/v2.3.0-canary.1) - [完整包](https://github.com/SokkouSato/HAA-exp/releases/download/v2.3.0-canary.1/HAA-2.3.0-canary.1-win-x64.zip) - [资源包](https://github.com/SokkouSato/HAA-exp/releases/download/v2.3.0-canary.1/HAA-resource-v1.0.23.zip)

@@ -433,6 +433,9 @@ def test_build_webp_avatar_atlas_writes_webp_and_prunes_loose_avatars(
     header = atlas.read_bytes()[:12]
     assert header[:4] == b"RIFF"
     assert header[8:12] == b"WEBP"
+    atlas_png = index_dir / haa_build.WEBP_ATLAS_PNG_FILENAME
+    assert atlas_png.is_file()
+    assert atlas_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
     manifest = _read_json(index_dir / haa_build.WEBP_ATLAS_MANIFEST_FILENAME)
     assert manifest["schema_version"] == haa_build.WEBP_ATLAS_SCHEMA_VERSION
@@ -441,6 +444,7 @@ def test_build_webp_avatar_atlas_writes_webp_and_prunes_loose_avatars(
     assert manifest["tile_w"] == haa_build.WEBP_ATLAS_TILE_SIZE
     assert manifest["tile_h"] == haa_build.WEBP_ATLAS_TILE_SIZE
     assert manifest["atlas"] == haa_build.WEBP_ATLAS_FILENAME
+    assert manifest["atlas_png"] == haa_build.WEBP_ATLAS_PNG_FILENAME
     assert set(manifest["characters"]) == {"aegipan:01", "aegir:01"}
     assert set(manifest["ar"]) == {"ar_sample"}
     assert manifest["characters"]["aegipan:01"] != manifest["characters"]["aegir:01"]
@@ -455,6 +459,7 @@ def test_build_webp_avatar_atlas_writes_webp_and_prunes_loose_avatars(
     assert stats["columns"] == haa_build.WEBP_ATLAS_COLS
     assert stats["rows"] == 1
     assert stats["atlas_bytes"] == atlas.stat().st_size
+    assert stats["atlas_png_bytes"] == atlas_png.stat().st_size
     assert stats["removed_files"] == 3
 
     assert not (image_root / "character").exists()
@@ -527,6 +532,7 @@ def _seed_zero_python_bundle(root: Path) -> list[str]:
         _write(root / rel)
     manifest = {
         "schema_version": 1,
+        "atlas_png": "avatars_atlas.png",
         "tile_count": 2,
         "characters": {"aegipan:01": [0, 0]},
         "ar": {"ar_sample": [1, 0]},
@@ -557,6 +563,8 @@ def test_audit_bundle_structure_webp_atlas_gate(tmp_path: Path) -> None:
 
     atlas = dist / "assets" / "index" / "avatars_atlas.webp"
     Image.new("RGBA", (64, 64), (10, 20, 30, 255)).save(atlas, format="WEBP")
+    atlas_png = dist / "assets" / "index" / "avatars_atlas.png"
+    Image.new("RGBA", (64, 64), (10, 20, 30, 255)).save(atlas_png, format="PNG")
     (dist / "filelist.txt").write_text("", encoding="utf-8")
 
     # Case 1: declared atlas but the .webp file is missing.
@@ -609,11 +617,47 @@ def test_audit_bundle_structure_webp_atlas_gate(tmp_path: Path) -> None:
     (dist / "assets" / "resource" / "base" / "image" / "ar").rename(
         tmp_path / "ar_stash"
     )
+    _write_json(
+        dist / "assets" / "index" / "avatars_atlas.json",
+        {
+            "schema_version": 1,
+            "atlas_png": haa_build.WEBP_ATLAS_PNG_FILENAME,
+            "tile_count": 2,
+            "characters": {"aegipan:01": [0, 0]},
+            "ar": {"ar_sample": [1, 0]},
+        },
+    )
     audit = verify_portable.audit_bundle_structure(
         dist, None, zero_python=True, webp_atlas=True
     )
     assert audit["errors"] == [], audit
     assert audit["file_count"] > 0
+
+    # Case 6: PNG twin missing -> gate error for WPF icon consumers.
+    atlas_png.unlink()
+    audit = verify_portable.audit_bundle_structure(
+        dist, None, zero_python=True, webp_atlas=True
+    )
+    assert any("Missing or empty PNG atlas twin" in e for e in audit["errors"]), audit
+
+    # Case 7: manifest atlas_png mismatch -> gate error.
+    Image.new("RGBA", (64, 64), (10, 20, 30, 255)).save(atlas_png, format="PNG")
+    _write_json(
+        dist / "assets" / "index" / "avatars_atlas.json",
+        {
+            "schema_version": 1,
+            "atlas_png": "twin.png",
+            "tile_count": 2,
+            "characters": {"aegipan:01": [0, 0]},
+            "ar": {"ar_sample": [1, 0]},
+        },
+    )
+    audit = verify_portable.audit_bundle_structure(
+        dist, None, zero_python=True, webp_atlas=True
+    )
+    assert any("atlas_png must name the WPF PNG twin" in e for e in audit["errors"]), (
+        audit
+    )
 
 
 def test_audit_bundle_structure_webp_atlas_manifest_validation(tmp_path: Path) -> None:
@@ -623,6 +667,9 @@ def test_audit_bundle_structure_webp_atlas_manifest_validation(tmp_path: Path) -
 
     Image.new("RGBA", (64, 64), (10, 20, 30, 255)).save(
         dist / "assets" / "index" / "avatars_atlas.webp", format="WEBP"
+    )
+    Image.new("RGBA", (64, 64), (10, 20, 30, 255)).save(
+        dist / "assets" / "index" / "avatars_atlas.png", format="PNG"
     )
     (dist / "filelist.txt").write_text("", encoding="utf-8")
 
@@ -656,6 +703,9 @@ def test_audit_bundle_structure_webp_atlas_autodetected_from_staged_atlas(
 
     Image.new("RGBA", (64, 64), (10, 20, 30, 255)).save(
         dist / "assets" / "index" / "avatars_atlas.webp", format="WEBP"
+    )
+    Image.new("RGBA", (64, 64), (10, 20, 30, 255)).save(
+        dist / "assets" / "index" / "avatars_atlas.png", format="PNG"
     )
     (dist / "filelist.txt").write_text("", encoding="utf-8")
 

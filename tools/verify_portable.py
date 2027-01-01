@@ -62,6 +62,7 @@ NSH_FORBIDDEN_FILENAMES = frozenset({"dxcompiler.dll", "webview2loader.dll"})
 
 WEBP_ATLAS_FILENAME = "avatars_atlas.webp"
 WEBP_ATLAS_MANIFEST_FILENAME = "avatars_atlas.json"
+WEBP_ATLAS_PNG_FILENAME = "avatars_atlas.png"
 WEBP_ATLAS_MANIFEST_SCHEMA_VERSION = 1
 WEBP_ATLAS_IMAGE_ROOTS = ("assets/resource/base/image", "assets/resource/image")
 # Not PE-imported by MaaFramework.dll or onnxruntime_maa.dll; unused by CPU MaaResource.
@@ -174,6 +175,7 @@ def audit_bundle_structure(
 
     atlas_path = dist_root / "assets" / "index" / WEBP_ATLAS_FILENAME
     atlas_manifest_path = dist_root / "assets" / "index" / WEBP_ATLAS_MANIFEST_FILENAME
+    atlas_png_path = dist_root / "assets" / "index" / WEBP_ATLAS_PNG_FILENAME
     if webp_atlas or atlas_path.is_file():
         if not atlas_path.is_file() or atlas_path.stat().st_size == 0:
             errors.append(f"Missing or empty WebP sprite atlas: {WEBP_ATLAS_FILENAME}")
@@ -212,6 +214,19 @@ def audit_bundle_structure(
                         errors.append(
                             f"WebP atlas manifest {kind} map must not be empty"
                         )
+                if atlas_manifest.get("atlas_png") != WEBP_ATLAS_PNG_FILENAME:
+                    errors.append(
+                        "WebP atlas manifest atlas_png must name the WPF PNG twin: "
+                        f"{WEBP_ATLAS_PNG_FILENAME}"
+                    )
+        if not atlas_png_path.is_file() or atlas_png_path.stat().st_size == 0:
+            errors.append(
+                "Missing or empty PNG atlas twin for WPF icon consumers: "
+                f"{WEBP_ATLAS_PNG_FILENAME}"
+            )
+        else:
+            if atlas_png_path.read_bytes()[:4] != b"\x89PNG":
+                errors.append(f"{WEBP_ATLAS_PNG_FILENAME} is not a valid PNG file")
         for image_root_rel in WEBP_ATLAS_IMAGE_ROOTS:
             for image_sub in ("character", "ar"):
                 residual = dist_root / image_root_rel / image_sub

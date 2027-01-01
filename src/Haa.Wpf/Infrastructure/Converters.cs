@@ -5,6 +5,7 @@ using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Haa.Core.Maa;
+using Haa.Core.Formation;
 using Haa.Core.Runner;
 
 namespace Haa.Wpf.Infrastructure;
@@ -12,6 +13,7 @@ namespace Haa.Wpf.Infrastructure;
 public static class BitmapHelper
 {
     private static readonly ConcurrentDictionary<string, BitmapSource?> IconCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, BitmapSource?> AtlasSheetCache = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool TryGetCachedIcon(string? path, int decodeWidth, out BitmapSource? bitmap)
     {
@@ -32,6 +34,8 @@ public static class BitmapHelper
         {
             try
             {
+                if (path.StartsWith(FormationCatalog.AtlasIconPathPrefix, StringComparison.Ordinal))
+                    return LoadFrozenAtlasTile(path, decodeWidth);
                 if (!File.Exists(path))
                     return null;
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -50,6 +54,67 @@ public static class BitmapHelper
                 return null;
             }
         });
+    }
+
+    /// <summary>
+    /// Loads a single tile from the packaged avatar atlas sheet.
+    /// Path format: "atlas:&lt;pngPath&gt;|&lt;col&gt;|&lt;row&gt;|&lt;tileW&gt;|&lt;tileH&gt;"
+    /// (see FormationCatalog.AvatarAtlasIndex). WPF cannot decode the WebP atlas, so the
+    /// build ships a lossless PNG twin for icon consumers.
+    /// </summary>
+    private static BitmapSource? LoadFrozenAtlasTile(string path, int decodeWidth)
+    {
+        try
+        {
+            var parts = path[FormationCatalog.AtlasIconPathPrefix.Length..].Split('|');
+            if (parts.Length != 5)
+                return null;
+            if (!int.TryParse(parts[1], out var col) ||
+                !int.TryParse(parts[2], out var row) ||
+                !int.TryParse(parts[3], out var tileW) ||
+                !int.TryParse(parts[4], out var tileH))
+            {
+                return null;
+            }
+            if (tileW <= 0 || tileH <= 0 || col < 0 || row < 0)
+                return null;
+
+            var sheet = AtlasSheetCache.GetOrAdd(parts[0], static sheetPath =>
+            {
+                if (!File.Exists(sheetPath))
+                    return null;
+                using var fs = new FileStream(sheetPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var img = new BitmapImage();
+                img.BeginInit();
+                img.CacheOption = BitmapCacheOption.OnLoad;
+                img.StreamSource = fs;
+                img.EndInit();
+                img.Freeze();
+                return img;
+            });
+            if (sheet is null)
+                return null;
+
+            var x = col * tileW;
+            var y = row * tileH;
+            if (x + tileW > sheet.PixelWidth || y + tileH > sheet.PixelHeight)
+                return null;
+
+            var crop = new CroppedBitmap(sheet, new Int32Rect(x, y, tileW, tileH));
+            if (decodeWidth > 0 && crop.PixelWidth > decodeWidth)
+            {
+                var scale = (double)decodeWidth / crop.PixelWidth;
+                var scaled = new TransformedBitmap(crop, new ScaleTransform(scale, scale));
+                scaled.Freeze();
+                return scaled;
+            }
+            crop.Freeze();
+            return crop;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>加载透明底图标并把所有不透明像素改为黑色（保留 alpha）。</summary>

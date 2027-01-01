@@ -25,6 +25,7 @@ internal static class FormationTests
         runner.Add("Formation.SupportRuleContractGoldenSuiteMatchesPythonSemantics", () => SupportRuleContractGoldenSuiteMatchesPythonSemantics(repoRoot));
         runner.Add("Formation.CatalogIconIndexMatchesOriginalParserItemForItem", () => CatalogIconIndexMatchesOriginalParserItemForItem(repoRoot));
         runner.Add("Formation.CatalogIconIndexFallbackOnMissingOrPartialMiss", CatalogIconIndexFallbackOnMissingOrPartialMiss);
+        runner.Add("Formation.CatalogFallsBackToAvatarAtlasWhenLooseIconsPruned", CatalogFallsBackToAvatarAtlasWhenLooseIconsPruned);
         runner.Add("Formation.CatalogLoadLatencyP95Under30Ms", () => CatalogLoadLatencyP95Under30Ms(repoRoot));
         runner.Add("Formation.ThreeIndependentDomains_SerializeStrictValidateAndRoundTrip", ThreeIndependentDomains_SerializeStrictValidateAndRoundTrip);
         runner.Add("Formation.StrictImportValidator_RejectsWrongTypeBadVersionMissingFieldsAndIllegalValues", StrictImportValidator_RejectsWrongTypeBadVersionMissingFieldsAndIllegalValues);
@@ -1040,6 +1041,84 @@ internal static class FormationTests
             Assert.True(partialIdx.LoadStats.IndexHits >= 4, $"Expected >= 4 index hits, got {partialIdx.LoadStats.IndexHits}");
             Assert.True(partialIdx.LoadStats.FallbackScans >= 3, $"Expected >= 3 fallback scans for misses/unsafe path, got {partialIdx.LoadStats.FallbackScans}");
             AssertCatalogParity(baseline, partialIdx);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    private static void CatalogFallsBackToAvatarAtlasWhenLooseIconsPruned()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"haa-cat-atlas-{Guid.NewGuid():N}");
+        try
+        {
+            var idxDir = Path.Combine(tempRoot, "assets", "index");
+            var imgDir = Path.Combine(tempRoot, "assets", "resource", "base", "image");
+            Directory.CreateDirectory(idxDir);
+            Directory.CreateDirectory(imgDir);
+
+            File.WriteAllText(Path.Combine(idxDir, "characters.json"), """
+            {
+              "alpha": { "01": { "rarity": 5, "element": "fire", "weapon": "slash", "path": "character/alpha/01" } },
+              "beta":  { "02": { "rarity": 4, "element": "water", "weapon": "magic", "path": "character/beta/02" } }
+            }
+            """);
+            File.WriteAllText(Path.Combine(idxDir, "characters_lowstar.json"), """
+            {
+              "gamma": { "rarity": 2, "weapon": "shoot", "fire": { "path": "character/gamma/fire" } }
+            }
+            """);
+            File.WriteAllText(Path.Combine(idxDir, "ar.json"), """
+            {
+              "ar_one": { "jp_rawname": "One", "rarity": 4, "path": "ar/ar_one.png" }
+            }
+            """);
+            // Mirrors the pruned atlas build: the index keys survive with empty values.
+            File.WriteAllText(Path.Combine(idxDir, FormationCatalog.IconIndexFileName), """
+            {
+              "schema_version": 1,
+              "characters": { "alpha:01": "", "beta:02": "", "gamma:fire": "" },
+              "ar": { "ar_one": "" }
+            }
+            """);
+            var pngPath = Path.Combine(idxDir, FormationCatalog.AvatarAtlasPngFileName);
+            File.WriteAllBytes(pngPath, [1, 2, 3]);
+            File.WriteAllText(Path.Combine(idxDir, FormationCatalog.AvatarAtlasManifestFileName), """
+            {
+              "schema_version": 1,
+              "atlas_png": "avatars_atlas.png",
+              "tile_w": 8,
+              "tile_h": 8,
+              "characters": { "alpha:01": [0, 0], "beta:02": [1, 0], "gamma:fire": [2, 0] },
+              "ar": { "ar_one": [3, 0] }
+            }
+            """);
+
+            var catalog = FormationCatalog.Load(tempRoot, useIconIndex: true);
+
+            Assert.True(catalog.Characters.Count >= 3, $"Expected >= 3 characters, got {catalog.Characters.Count}");
+            var expectedPrefix = $"{FormationCatalog.AtlasIconPathPrefix}{pngPath}";
+            var alpha = catalog.Characters.First(c => c.UniqueId == "alpha:01");
+            Assert.True(alpha.IconPath == $"{expectedPrefix}|0|0|8|8", $"Unexpected alpha icon: {alpha.IconPath}");
+            var beta = catalog.Characters.First(c => c.UniqueId == "beta:02");
+            Assert.True(beta.IconPath == $"{expectedPrefix}|1|0|8|8", $"Unexpected beta icon: {beta.IconPath}");
+            var gamma = catalog.Characters.First(c => c.UniqueId == "gamma:fire");
+            Assert.True(gamma.IconPath == $"{expectedPrefix}|2|0|8|8", $"Unexpected gamma icon: {gamma.IconPath}");
+            var arOne = catalog.ArCards.First(a => a.Id == "ar_one");
+            Assert.True(arOne.IconPath == $"{expectedPrefix}|3|0|8|8", $"Unexpected AR icon: {arOne.IconPath}");
+
+            // A character missing from the atlas manifest keeps an empty icon.
+            File.WriteAllText(Path.Combine(idxDir, "characters.json"), """
+            {
+              "alpha": { "01": { "rarity": 5, "element": "fire", "weapon": "slash", "path": "character/alpha/01" } },
+              "delta": { "01": { "rarity": 5, "element": "dark", "weapon": "slash", "path": "character/delta/01" } }
+            }
+            """);
+            var reloaded = FormationCatalog.Load(tempRoot, useIconIndex: true);
+            var delta = reloaded.Characters.FirstOrDefault(c => c.UniqueId == "delta:01");
+            Assert.NotNull(delta);
+            Assert.True(delta!.IconPath == "", $"Expected an empty icon for the un-atlased delta, got: {delta.IconPath}");
         }
         finally
         {

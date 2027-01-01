@@ -576,17 +576,17 @@ jobs:
             --onnx .tools/v6_ocr/tiny_rec.onnx `
             --out-dir src/native/ocr_tiny/build
 
-      - name: Fetch pinned HAA-engine (v0.3.3) and HAA-nsh (v0.1.3) release binaries
+      - name: Fetch pinned HAA-engine (v0.3.4) and HAA-nsh (v0.1.3) release binaries
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
           New-Item -ItemType Directory -Path .tools/haa-engine, .tools/haa-nsh -Force | Out-Null
 
-          $engineZip = '.tools/HAA-engine-v0.3.3-win-x64.zip'
-          $engineSha = '36a3f2f9caea49e4ee9fc9bdf095d40fcdb062ff69a1c244ecea154eeb55aca0'
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.3/HAA-engine-v0.3.3-win-x64.zip' -OutFile $engineZip
+          $engineZip = '.tools/HAA-engine-v0.3.4-win-x64.zip'
+          $engineSha = 'df5150b41772d2b540788152c17e4ab2b65f1f11b4d00df645b5ec967de82b27'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/SokkouSato/HAA-engine/releases/download/v0.3.4/HAA-engine-v0.3.4-win-x64.zip' -OutFile $engineZip
           if ((Get-FileHash -Algorithm SHA256 -Path $engineZip).Hash.ToLowerInvariant() -ne $engineSha) {
-            throw 'SHA-256 mismatch for HAA-engine-v0.3.3-win-x64.zip'
+            throw 'SHA-256 mismatch for HAA-engine-v0.3.4-win-x64.zip'
           }
           Expand-Archive -Path $engineZip -DestinationPath .tools/haa-engine -Force
           if (-not (Test-Path -LiteralPath .tools/haa-engine/haa.exe)) {

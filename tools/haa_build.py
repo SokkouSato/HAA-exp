@@ -128,6 +128,7 @@ HAA32_OCR_TINY_REC_FILENAME = "tiny_rec.onnx"
 HAA32_OCR_KEYS_FILENAME = "keys_v6_tiny.txt"
 WEBP_ATLAS_FILENAME = "avatars_atlas.webp"
 WEBP_ATLAS_MANIFEST_FILENAME = "avatars_atlas.json"
+WEBP_ATLAS_PNG_FILENAME = "avatars_atlas.png"
 WEBP_ATLAS_SCHEMA_VERSION = 1
 WEBP_ATLAS_TILE_SIZE = 64
 WEBP_ATLAS_COLS = 32
@@ -1670,8 +1671,9 @@ def build_webp_avatar_atlas(
 ) -> dict[str, int]:
     """Packs every staged character and AR icon into one WebP sprite atlas.
 
-    Writes ``assets/index/avatars_atlas.webp`` plus ``avatars_atlas.json``, deletes the
-    loose ``image/character`` and ``image/ar`` trees (leaving fight/homepage/map untouched),
+    Writes ``assets/index/avatars_atlas.webp`` plus a PNG twin ``avatars_atlas.png``
+    for WPF icon consumers, the ``avatars_atlas.json`` manifest, deletes the loose
+    ``image/character`` and ``image/ar`` trees (leaving fight/homepage/map untouched),
     and rebuilds ``catalog_icons.json`` against the pruned layout.
     """
     from PIL import Image
@@ -1732,10 +1734,13 @@ def build_webp_avatar_atlas(
     index_dir.mkdir(parents=True, exist_ok=True)
     atlas_path = index_dir / WEBP_ATLAS_FILENAME
     sheet.save(atlas_path, format="WEBP", quality=quality, method=6)
+    atlas_png_path = index_dir / WEBP_ATLAS_PNG_FILENAME
+    sheet.save(atlas_png_path, format="PNG", optimize=True)
 
     manifest = {
         "schema_version": WEBP_ATLAS_SCHEMA_VERSION,
         "atlas": WEBP_ATLAS_FILENAME,
+        "atlas_png": WEBP_ATLAS_PNG_FILENAME,
         "tile_w": tile_size,
         "tile_h": tile_size,
         "cols": cols,
@@ -1776,6 +1781,7 @@ def build_webp_avatar_atlas(
         "columns": cols,
         "rows": rows,
         "atlas_bytes": atlas_path.stat().st_size,
+        "atlas_png_bytes": atlas_png_path.stat().st_size,
         "removed_files": removed_files,
     }
 
